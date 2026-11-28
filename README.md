@@ -6,18 +6,20 @@ Custom firmware for the MKS SERVO42C with closed-loop motion control, configurab
 
 The project targets the original MKS SERVO42C controller equipped with the HC32L130F8UA microcontroller. It includes a complete independent firmware source tree and OpenSERVO42C Studio, a desktop application for configuring the controller over UART.
 
-The goal is to make the SERVO42C useful as a general-purpose motor controller as well as a Step/Dir servo for CNC equipment, with access to the settings and feedback needed to tune it for a particular machine.
+The firmware provides standalone motor control and external Step/Dir operation, with access to the settings and feedback needed to tune the motor for a particular mechanism. Step/Dir operation requires a separate device to generate the command pulses.
 
 ## Firmware
 
 | Control mode | Purpose |
 | --- | --- |
-| CNC | Follow an external Step/Dir controller using encoder feedback. |
+| Closed-loop Step/Dir | Follow command pulses from an external controller using encoder feedback. |
 | Position | Move to an absolute position using the internal motion planner. |
 | Velocity | Run at a commanded signed speed. |
 | Jog | Move at a commanded rate for a limited command duration. |
 | Torque | Apply a signed current demand for a limited command duration. |
 | Open loop | External Step/Dir operation without closed-loop position correction. |
+
+The interface currently labels closed-loop Step/Dir mode as `CNC`. This is only an operating-mode label, not a standalone machine controller or G-code interpreter.
 
 Other features include:
 
