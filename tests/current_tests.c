@@ -21,6 +21,9 @@ static os_pwm_compare reference(os_pair f,os_pair t,int16_t s,int16_t c,uint16_t
 }
 static uint32_t rng(uint32_t *seed){*seed=*seed*1664525u+1013904223u;return *seed;}
 int main(void){
+    assert(os_current_divide(1228800u,1313u)==1228800u/1313u);
+    assert(os_current_divide(2046000u,2047u)==2046000u/2047u);
+    assert(os_current_divide(123u,0u)==0u);
     os_offset_cal c;os_offsets o;os_offset_begin(&c);
     assert(!os_offset_finish(&c,&o));
     assert(os_offset_add(&c,0,4095));assert(os_offset_add(&c,4095,0));

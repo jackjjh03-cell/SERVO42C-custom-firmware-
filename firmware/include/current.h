@@ -16,6 +16,8 @@ bool os_current_feedback(const os_offsets *o,uint16_t slot2,uint16_t slot1,os_pa
 bool os_current_step(os_pair feedback,os_pair target,int16_t sin_q14,int16_t cos_q14,
                      uint16_t gain_q11,uint16_t scale_raw,uint16_t compare_limit,
                      os_pwm_compare *out);
+/* Dedicated unsigned current-loop divider; no concurrent hardware users. */
+uint32_t os_current_divide(uint32_t numerator,uint16_t denominator);
 void os_pwm_inactive(os_pwm_compare *out);
 /* Hardware-only adapter, requires configured ADC and timers. */
 bool os_hc32_adc_snapshot(uint16_t *scale,uint16_t *slot2,uint16_t *slot1);

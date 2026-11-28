@@ -80,7 +80,7 @@ bool os_drive_feedback(os_drive *d,bool adc_valid,uint16_t scale,uint16_t slot2,
     if(!d->configured||!adc_valid||scale<745u||scale>4095u||!os_current_feedback(&d->offsets,slot2,slot1,feedback))return false;
     uint32_t a=mag(feedback->a),b=mag(feedback->b),peak=a>b?a:b;
     if(peak>d->cfg.trip_limit)return false;
-    d->load=(uint16_t)(peak>=d->cfg.phase_limit?1000u:peak*1000u/d->cfg.phase_limit);
+    d->load=(uint16_t)(peak>=d->cfg.phase_limit?1000u:os_current_divide(peak*1000u,d->cfg.phase_limit));
     return true;
 }
 bool os_drive_current_checked(os_drive *d,bool enable,bool angle_valid,uint16_t angle,uint16_t scale,os_pair feedback,os_pwm_compare *p){

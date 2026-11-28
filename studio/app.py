@@ -458,6 +458,7 @@ class Studio:
         self.connected = True; self.link_uncertain=False; self.snapshot = None; self.clear_history()
         self.last_diagnostic_error="None recorded";self.last_diagnostic_report=""
         self.last_live_report=""
+        self.last_good_monitor="No valid monitor snapshot yet."
         self.cancel_calibration.set()
         self.start=time.monotonic()
         self.trials.clear(); self.trial_pending = None; self.trial_monitor=False
@@ -704,6 +705,7 @@ class Studio:
         mode = MODE_LABELS[s["mode"]] if 0<=s["mode"]<len(MODE_LABELS) else "Unknown"
         self.status_text.set("{} · {} · PWM {} · EN {} · Reference {}\nActual {:,}   Target {:,}   Speed {:,} counts/s   Load {:.1f}%\nFaults: {}   Pending: {}   Missed ticks: {}".format(state,mode,"on" if r["flags"]&1 else "off","on" if r["flags"]&2 else "off","valid" if r["flags"]&32 else "unconfirmed",s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]/10,fault_names(s["faults"]),fault_names(r["pending_fault"]),r["missed_ticks"]))
         self.status_text.set(self.status_text.get()+"\nWarnings: {}   Observed: {}   ADC: {}   Phase: {}".format(fault_names(s["warnings"]),fault_names(s["observed"]),"fresh" if r["flags"]&4 else "not fresh","valid" if r["flags"]&8 else "invalid"))
+        self.last_good_monitor=time.strftime("%H:%M:%S")+"\n"+self.status_text.get()+"\nRuntime tick: {} | ADC completions: {}".format(r["tick"],r["adc_count"])
         self.action_hint.set(visuals.next_action(s,r))
         self.update_units()
         self.history.append((time.monotonic()-self.start,s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]))
@@ -762,6 +764,9 @@ class Studio:
             "Connection: "+self.connection_text.get(),
             "Last message: "+self.message.get(),
             "Last transaction error: "+self.last_diagnostic_error,
+            "Serial port: "+self.port.get(),
+            "Host transactions: {} | Read retries: {} | Last request: {} | Last reply: {}".format(getattr(self.client,"transactions","unknown"),getattr(self.client,"read_retries","unknown"),getattr(self.client,"last_request",None),getattr(self.client,"last_reply",None)),
+            "Last good status (cached, not live):\n"+getattr(self,"last_good_monitor","No valid snapshot yet."),
             "Calibration current entered: "+self.cal_current.get(),
             "Disagreement limit entered: "+self.cal_hysteresis.get(),
             "Calibration workflow: "+self.cal_text.get(),

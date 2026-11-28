@@ -1,5 +1,23 @@
 #include "current.h"
 #define ADC_MAX 4095u
+/* The factory current loop uses HC32's hardware unsigned divider. The
+ * target has one serialized current/position owner. Bound the peripheral
+ * wait and retain exact software arithmetic on host or hardware timeout. */
+__attribute__((noinline)) uint32_t os_current_divide(uint32_t n,uint16_t d){
+    if(!d)return 0;
+#if defined(__arm__)
+#define DIV_REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
+    DIV_REG(0x40021810u)&=~1u;
+    DIV_REG(0x40021800u)=n;DIV_REG(0x40021804u)=d;
+    for(unsigned i=0;i<32u;i++){
+        uint32_t status=DIV_REG(0x40021814u);
+        if(status&2u)break;
+        if(status&1u)return DIV_REG(0x40021808u);
+    }
+#undef DIV_REG
+#endif
+    return n/d;
+}
 static bool valid_offset(uint16_t v){return v>=1861u && v<=2234u;}
 void os_offset_begin(os_offset_cal *c){*c=(os_offset_cal){.min={ADC_MAX,ADC_MAX}};}
 bool os_offset_add(os_offset_cal *c,uint16_t slot2,uint16_t slot1){
@@ -48,7 +66,7 @@ bool os_current_step(os_pair feedback,os_pair target,int16_t sin_q14,int16_t cos
     d=clamp(rounded((target.a-d)*gain_q11,11),lim);
     q=clamp(rounded((target.b-q)*gain_q11,11),lim);
     int32_t a=rounded(c*d-s*q,14),b=rounded(s*d+c*q,14);
-    uint32_t factor=(0x12c000u+scale_raw/2u)/scale_raw;
+    uint32_t factor=os_current_divide(0x12c000u+scale_raw/2u,scale_raw);
     uint16_t x=compare_value(a,factor,compare_limit),y=compare_value(b,factor,compare_limit);
     if(a<0)out->a1=x;else out->a0=x;
     if(b<0)out->b0=y;else out->b1=y;

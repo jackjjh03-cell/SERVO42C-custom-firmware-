@@ -88,6 +88,8 @@ class ControllerClient:
         self.reader = FrameReader()
         self.read_retries=0
         self.transactions=0
+        self.last_request=None
+        self.last_reply=None
         if timeout <= 0:
             raise ValueError("timeout must be positive")
 
@@ -121,6 +123,7 @@ class ControllerClient:
         # Allow the final TC IRQ to return the pin to receive mode.
         if self.transactions:time.sleep(0.003)
         self.transactions+=1
+        self.last_request=opcode
         # A partial old frame must not consume the next transaction's response.
         self.reader.buffer.clear()
         try:
@@ -133,6 +136,7 @@ class ControllerClient:
                         continue  # stale reply or adapter echo
                     if not data:
                         raise LinkError("missing response status")
+                    self.last_reply=opcode
                     if data[0]:
                         raise DeviceRejected(opcode, data[0])
                     return data[1:]
