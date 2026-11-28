@@ -41,9 +41,15 @@ def main():
         try:
             root.update();app.connect();until(lambda:app.connected and app.snapshot is not None)
             assert app.connection_text.get()=='CONNECTED 0.1.1'
+            app.open_calibration();until(lambda:app.cal_checks is not None)
+            assert app.cal_tree.get_children()
+            assert app.cal_start_button.cget('state')=='disabled'
             app.copy_diagnostics();until(lambda:'Diagnostics copied' in app.message.get())
             assert 'OpenSERVO42C Studio diagnostic report' in root.clipboard_get()
             assert 'Live controller readings:' in root.clipboard_get()
+            assert 'Last displayed readiness' in root.clipboard_get()
+            assert 'Calibration readiness' in root.clipboard_get()
+            app.calibration_page[0].select(0)
             assert not app.command(p.SET_PID,2048,32,64,2,0)
             assert 'Check command values' in app.message.get()
             app.command(p.SET_PID,2048,32,64,2,500);until(lambda:app.future is None and app.pending is None)

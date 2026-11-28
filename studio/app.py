@@ -314,28 +314,58 @@ class Studio:
         ttk.Button(search,text="Reset skipped candidates",command=self.reset_search).grid(row=3,column=1,sticky="w")
         ttk.Button(search,text="Apply suggested gains to RAM",command=self.apply_suggested).grid(row=4,column=0,sticky="w",pady=5)
         ttk.Label(search,textvariable=self.search_text,justify="left",wraplength=850).grid(row=5,column=0,columnspan=3,sticky="w",pady=12)
-        calibrate = ttk.Frame(advanced_tabs, padding=12); advanced_tabs.add(calibrate,text="Calibration")
+        calibrate = ttk.Frame(advanced_tabs, padding=10); advanced_tabs.add(calibrate,text="Calibration")
         self.cal_active=False; self.cal_need_step=False; self.cal_sweep=None
         self.lut_active=False; self.lut_transfer=None
         self.calibration_page=(tabs,advanced,advanced_tabs,calibrate)
-        self.cal_current=self.field(calibrate,0,"Calibration current (raw counts)","100")
-        self.cal_current_note=tk.StringVar(value="100 counts is an initial test request, not amps. Read readiness to see the configured limit.")
-        ttk.Label(calibrate,textvariable=self.cal_current_note,wraplength=680).grid(row=0,column=2,sticky="w")
-        self.cal_ready_text=tk.StringVar(value="Check readiness before attempting movement.")
-        ttk.Button(calibrate,text="Check readiness",command=self.check_calibration).grid(row=7,column=0,sticky="w",pady=4)
-        ttk.Button(calibrate,text="Save settings (EN off)",command=self.save).grid(row=7,column=1,sticky="w",pady=4)
-        ttk.Label(calibrate,textvariable=self.cal_ready_text,justify="left",wraplength=780).grid(row=8,column=0,columnspan=3,sticky="w")
-        self.cal_hysteresis=self.field(calibrate,1,"Max raw-count disagreement", "16")
-        self.cal_text=tk.StringVar(value="Uncouple the motor from the mechanism. Configure and save drive settings, reboot, enable external EN, and keep motor output disabled. A calibration sweep invalidates the mechanical reference. No flash is written.")
-        ttk.Button(calibrate,text="Start two-direction sweep",command=self.start_calibration).grid(row=2,column=0,sticky="w",pady=6)
-        ttk.Button(calibrate,text="Stop calibration",command=self.stop_calibration).grid(row=2,column=1,sticky="w")
-        ttk.Button(calibrate,text="Export generated LUT",command=self.export_calibration).grid(row=3,column=0,sticky="w")
-        ttk.Button(calibrate,text="Program generated LUT",command=self.start_lut).grid(row=3,column=1,sticky="w")
-        ttk.Button(calibrate,text="Abort LUT programming",command=self.abort_lut).grid(row=4,column=0,sticky="w")
-        ttk.Button(calibrate,text="Copy diagnostics",command=self.copy_diagnostics).grid(row=6,column=0,sticky="w",pady=6)
-        self.lut_progress=ttk.Progressbar(calibrate,maximum=32768,length=280)
-        self.lut_progress.grid(row=4,column=1,sticky="w")
-        ttk.Label(calibrate,textvariable=self.cal_text,justify="left",wraplength=850).grid(row=5,column=0,columnspan=3,sticky="w",pady=12)
+        ttk.Label(calibrate,text="Motor commissioning",style="Heading.TLabel").pack(anchor="w")
+        self.cal_ready_text=tk.StringVar(value="Connect to inspect calibration readiness.")
+        self.cal_ready_summary=tk.StringVar(value="Readiness unknown")
+        self.cal_ready_limit=None
+        self.cal_checks=None
+        controls=ttk.Frame(calibrate);controls.pack(fill="x",pady=(5,2))
+        ttk.Label(controls,text="1. Prepare",style="Heading.TLabel").pack(side="left")
+        ttk.Button(controls,text="Refresh checks",command=self.check_calibration).pack(side="right")
+        ttk.Button(controls,text="Save settings (EN off)",command=self.save).pack(side="right",padx=4)
+        ttk.Label(calibrate,textvariable=self.cal_ready_summary,wraplength=780).pack(anchor="w")
+        readiness=ttk.Frame(calibrate);readiness.pack(fill="both",expand=True,pady=3)
+        self.cal_tree=ttk.Treeview(readiness,columns=("check","result","action"),show="headings",height=4)
+        for key,title,width in (("check","Requirement",160),("result","Result",80),("action","What to do",420)):
+            self.cal_tree.heading(key,text=title);self.cal_tree.column(key,width=width,minwidth=60,stretch=key=="action")
+        scroll=ttk.Scrollbar(readiness,orient="vertical",command=self.cal_tree.yview)
+        self.cal_tree.configure(yscrollcommand=scroll.set)
+        self.cal_tree.tag_configure("ok",foreground="#146b38")
+        self.cal_tree.tag_configure("blocked",foreground="#a52a22")
+        self.cal_tree.pack(side="left",fill="both",expand=True);scroll.pack(side="right",fill="y")
+        current=ttk.Frame(calibrate);current.pack(fill="x",pady=(4,0))
+        ttk.Label(current,text="2. Sweep",style="Heading.TLabel").grid(row=0,column=0,sticky="w")
+        self.cal_current=tk.StringVar(value="100")
+        self.cal_hysteresis=tk.StringVar(value="16")
+        ttk.Label(current,text="Test current (counts)").grid(row=1,column=0,sticky="w")
+        ttk.Entry(current,textvariable=self.cal_current,width=9).grid(row=1,column=1,padx=4,sticky="w")
+        ttk.Label(current,text="Agreement tolerance").grid(row=1,column=2,sticky="w")
+        ttk.Entry(current,textvariable=self.cal_hysteresis,width=7).grid(row=1,column=3,padx=4,sticky="w")
+        self.cal_current_note=tk.StringVar(value="Counts are not amps. Current limit unknown until connected.")
+        ttk.Label(current,textvariable=self.cal_current_note,wraplength=720).grid(row=2,column=0,columnspan=4,sticky="w")
+        self.cal_current.trace_add("write",lambda *_:self.update_cal_current())
+        sweepbar=ttk.Frame(calibrate);sweepbar.pack(fill="x",pady=3)
+        self.cal_start_button=ttk.Button(sweepbar,text="Start calibration",command=self.start_calibration,style="Primary.TButton",state="disabled")
+        self.cal_start_button.pack(side="left")
+        ttk.Button(sweepbar,text="Stop",command=self.stop_calibration,style="Stop.TButton").pack(side="left",padx=4)
+        self.sweep_progress=ttk.Progressbar(sweepbar,maximum=400,length=150)
+        self.sweep_progress.pack(side="left",fill="x",expand=True,padx=5)
+        self.cal_text=tk.StringVar(value="Uncouple and secure the motor. Use a current-limited supply and independent hardware stop.")
+        ttk.Label(calibrate,textvariable=self.cal_text,justify="left",wraplength=780).pack(anchor="w",pady=3)
+        program=ttk.Frame(calibrate);program.pack(fill="x",pady=(4,0))
+        ttk.Label(program,text="3. Store calibration",style="Heading.TLabel").pack(side="left")
+        ttk.Button(program,text="Copy diagnostics",command=self.copy_diagnostics).pack(side="right")
+        programbar=ttk.Frame(calibrate);programbar.pack(fill="x",pady=3)
+        self.cal_program_button=ttk.Button(programbar,text="Program & verify",command=self.start_lut,style="Primary.TButton",state="disabled")
+        self.cal_program_button.pack(side="left")
+        ttk.Button(programbar,text="Export table",command=self.export_calibration).pack(side="left",padx=4)
+        ttk.Button(programbar,text="Abort write",command=self.abort_lut).pack(side="left")
+        self.lut_progress=ttk.Progressbar(programbar,maximum=32768,length=150)
+        self.lut_progress.pack(side="left",fill="x",expand=True,padx=5)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(50, self.pump)
         self.next_poll = 0
@@ -427,11 +457,12 @@ class Studio:
         self.calibration_text.set("Calibration not inspected")
         self.cal_text.set("Inspect calibration before starting a new sweep. Uncouple the motor and verify output independently.")
         for var in (self.position,self.rate,self.torque,self.trial_end,self.relative_distance): var.set("")
-        self.cal_current.set("100");self.cal_ready_text.set("Check readiness before attempting movement.")
+        self.cal_current.set("100");self.reset_readiness()
         self.phase_history.clear();self.phase_last=None;self.phase_sample=None;self.draw_phases()
         self.travel_per_rev.set("")
         self.cal_active=False;self.cal_need_step=False;self.cal_sweep=None
         self.lut_active=False;self.lut_transfer=None;self.lut_progress["value"]=0
+        self.sweep_progress["value"]=0;self.cal_program_button.configure(state="disabled")
         self.trial_text.set('No comparison trials for this connection.')
         self.reset_search()
         self.update_units()
@@ -474,7 +505,7 @@ class Studio:
         self.connected = False; self.snapshot = None; self.trial_monitor=False
         self.link_uncertain=False;self.recovery=None;self.connection_text.set("DISCONNECTED")
         self.status_text.set("Disconnected — motor state unknown")
-        self.cal_ready_text.set("Disconnected — readiness unknown.")
+        self.reset_readiness("Disconnected — readiness unknown.")
         self.phase_history.clear();self.phase_last=None;self.phase_sample=None;self.draw_phases()
         self.travel_per_rev.set("")
         self.calibration_text.set("No calibration snapshot")
@@ -557,7 +588,7 @@ class Studio:
             self.command(p.ARM)
 
     def save(self):
-        if messagebox.askyesno("Save settings", "Motor must be disabled. Saving pauses feedback and invalidates the position reference. Continue?"):
+        if messagebox.askyesno("Save settings", "Motor output and external EN must both be inactive. Saving pauses feedback and invalidates the position reference. Reboot after saving before calibration. Continue?"):
             self.command(p.SAVE_SETTINGS)
 
     def pump(self):
@@ -586,6 +617,7 @@ class Studio:
                         self.pending=(lambda c:c.write(p.LUT_ABORT),None,True,True)
                 if self.cal_active:
                     self.cal_active=False;self.cal_need_step=False
+                    self.reset_readiness("Calibration interrupted — refresh checks.")
                     self.cal_text.set("Calibration interrupted: "+str(exc)+". Verify output independently.")
                     if self.pending is None or not self.pending[2]:
                         self.pending=(lambda c:c.write(p.CAL_STOP),None,True,True)
@@ -622,6 +654,9 @@ class Studio:
             elif self.trial_monitor and self.trial_pending is not None:
                 capture=self.trial_pending
                 self.submit(lambda c:(inspect_trial(c,capture),c.status(),c.run_status()),lambda result:self.trial_progress(capture,result),True)
+            elif self.cal_tree.winfo_ismapped():
+                self.next_poll=time.monotonic()+1.0
+                self.check_calibration(quiet=True)
             elif self.phase_canvas.winfo_ismapped():
                 self.read_phases(quiet=True)
             else:
@@ -839,14 +874,44 @@ class Studio:
         else:self.phase_note.set("No phase feedback yet.")
         c.create_text(cx,bottom+12,text="Current vector",fill="#bac6d4")
 
-    def check_calibration(self):
+    def reset_readiness(self,message="Checking controller readiness…"):
+        self.cal_checks=None;self.cal_ready_limit=None
+        self.cal_ready_summary.set(message);self.cal_ready_text.set(message)
+        self.cal_start_button.configure(state="disabled")
+        self.cal_tree.delete(*self.cal_tree.get_children())
+        self.cal_current_note.set("Counts are not amps. Current limit unknown until connected.")
+
+    def update_cal_current(self):
+        if not hasattr(self,"cal_start_button"):return
         try:current=int(self.cal_current.get())
-        except ValueError:self.cal_ready_text.set("Enter an integer calibration current.");return
+        except ValueError:current=0
+        limit=self.cal_ready_limit
+        if limit is None:
+            self.cal_start_button.configure(state="disabled");return
+        self.cal_current_note.set("{} / {} configured counts ({:.0f}% of limit, not amperes). Tolerance is raw encoder counts.".format(current,limit,100*current/max(1,limit)))
+        if self.cal_checks is not None:
+            checks=[(name,0<current<=limit if name=="Current request" else ok,why) for name,ok,why in self.cal_checks]
+            self.render_cal_checks(checks)
+
+    def render_cal_checks(self,checks):
+        self.cal_checks=checks
+        self.cal_ready_text.set(visuals.checks_text(checks))
+        blocked=[(name,ok,why) for name,ok,why in checks if not ok]
+        self.cal_ready_summary.set("Ready for unloaded sweep" if not blocked else "Blocked: "+", ".join(name for name,_,_ in blocked))
+        self.cal_start_button.configure(state="normal" if not blocked and not self.cal_active and not self.lut_active else "disabled")
+        self.cal_tree.delete(*self.cal_tree.get_children())
+        for name,ok,why in sorted(checks,key=lambda v:v[1]):
+            self.cal_tree.insert("","end",values=(name,"OK" if ok else "BLOCKED","—" if ok else why),tags=("ok" if ok else "blocked",))
+
+    def check_calibration(self,quiet=False):
+        try:current=int(self.cal_current.get())
+        except ValueError:current=0
         def show(result):
             checks,limit=result
-            self.cal_ready_text.set(visuals.checks_text(checks))
-            self.cal_current_note.set("{} of {} configured counts ({:.0f}%). Not amps.".format(current,limit,100*current/max(1,limit)))
-        self.submit(lambda c:visuals.calibration_checks(c,current),show)
+            self.cal_ready_limit=limit
+            self.cal_checks=checks
+            self.update_cal_current()
+        self.submit(lambda c:visuals.calibration_checks(c,current),show,quiet=quiet)
 
     def start_calibration(self):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active or self.pending is not None or self.future is not None and not self.quiet:
@@ -856,30 +921,44 @@ class Studio:
             if not 1<=current<=2047: raise ValueError("Enter a positive calibration current within the configured limit.")
         except ValueError as exc:
             self.message.set(str(exc));return
+        if not self.cal_checks or not all(ok for _,ok,_ in self.cal_checks):
+            self.check_calibration();return
         if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available."):
             return
         self.cal_sweep=sweep
         self.cal_active=True;self.cal_need_step=False
-        self.cal_text.set("Starting calibration. Verify the shaft is free to turn.")
+        self.cal_start_button.configure(state="disabled");self.cal_program_button.configure(state="disabled");self.sweep_progress["value"]=0
+        self.cal_text.set("Rechecking readiness before movement.")
         def begin(c):
-            checks,_=visuals.calibration_checks(c,current)
-            if not all(ok for _,ok,_ in checks):
-                raise ValueError("Calibration blocked: "+"; ".join(why for _,ok,why in checks if not ok))
-            c.write(p.CAL_START,current)
-        if not self.submit(begin,internal=True):
+            checks,limit=visuals.calibration_checks(c,current)
+            if all(ok for _,ok,_ in checks):
+                c.write(p.CAL_START,current)
+                return checks,limit,True
+            return checks,limit,False
+        def started(result):
+            checks,limit,active=result
+            # A concurrent urgent stop always wins over a delayed acknowledgement.
+            if not self.cal_active:return
+            self.cal_active=active
+            self.cal_ready_limit=limit;self.render_cal_checks(checks)
+            self.cal_text.set("Sweep started. Keep clear of the shaft." if active else "Sweep not started. Resolve the blocked readiness checks.")
+        if not self.submit(begin,started,internal=True):
             self.cal_active=False
+            self.reset_readiness()
 
     def calibration_sample(self,status):
         if not self.cal_active: return
         self.cal_need_step=self.cal_sweep.accept(status)
+        self.sweep_progress["value"]=status[0]
         if self.cal_sweep.lut is not None:
-            self.cal_active=False
+            self.cal_active=False;self.cal_program_button.configure(state="normal")
             self.cal_text.set("Sweep complete; output disabled. Maximum disagreement: {} raw counts. Export or program the generated LUT. Board flash has not been changed.".format(self.cal_sweep.peak))
         else:
             self.cal_text.set("Collecting calibration knot {} / 400. Motor energized; use independent hardware stop if necessary.".format(status[0]))
 
     def stop_calibration(self):
         self.cal_active=False;self.cal_need_step=False
+        self.reset_readiness("Stop requested — refresh readiness after confirmation.")
         self.submit(lambda c:c.write(p.CAL_STOP),urgent=True)
         self.cal_text.set("Stop requested. Confirm output is disabled before handling the motor.")
 
