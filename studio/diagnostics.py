@@ -18,7 +18,7 @@ READS = (
     ("PID",p.GET_PID,("kp_q12","ki_q12","kd_q12","deadband","output_limit")),
     ("Motion",p.GET_MOTION,("speed","acceleration","deceleration","jerk","curve")),
     ("Protection",p.GET_CONFIG,("following_error","stall_error","stall_speed","stall_load","fault_dwell","clear_dwell","policy")),
-    ("Acquisition registers",p.GET_ACQUISITION,("timer_count","timer_control","timer_trigger","adc_control","adc_exttrigger1","adc_status","dma_global","dma_config_a","dma_config_b")),
+    ("Acquisition registers",p.GET_ACQUISITION,("timer_period","timer_control","timer_trigger","adc_control","adc_exttrigger1","adc_status","dma_global","dma_config_a","dma_config_b")),
     ("Timing",p.GET_TIMING,("current_peak","current_overruns","position_peak","position_overruns","command_peak","command_overruns")),
 )
 

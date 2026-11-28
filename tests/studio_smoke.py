@@ -54,6 +54,7 @@ def main():
             assert not app.command(p.SET_PID,2048,32,64,2,0)
             assert 'Check command values' in app.message.get()
             app.command(p.SET_PID,2048,32,64,2,500);until(lambda:app.future is None and app.pending is None)
+            assert app.snapshot[1]['flags']&p.RUN_SOFTWARE_HOLD
             app.submit(lambda c:c.read(p.GET_PID),lambda values:app.fill(app.config_vars[1],values))
             until(lambda:app.config_vars[1][0].get()=='2048')
             # Display every tab, and all four graph modes with live history.

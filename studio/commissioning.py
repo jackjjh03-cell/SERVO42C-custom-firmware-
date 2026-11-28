@@ -21,8 +21,19 @@ def prepare(client, recover=True):
     if recover and status["faults"]&16 and run["flags"]&4:
         # Only acknowledge a recovered electrical fault, never an active fault.
         # Firmware enforces independent healthy dwell; rejected ACK is harmless.
-        try:client.write(p.ACK)
-        except DeviceRejected:pass
+        # The firmware requires continuous healthy dwell after inhibiting EN.
+        # Observe actual controller time rather than assuming a host delay
+        # guarantees fresh samples. Never acknowledge a still-observed fault.
+        dwell=client.read(p.GET_CONFIG)[5]
+        if dwell<=5000:
+            deadline=time.monotonic()+dwell/1000+0.3
+            while time.monotonic()<deadline:
+                status=client.status();run=client.run_status()
+                if status['observed']&~8 or not run['flags']&4 or run['pending_fault']:break
+                time.sleep(.05)
+            if not status['observed']&~8 and run['flags']&4 and not run['pending_fault']:
+                try:client.write(p.ACK)
+                except DeviceRejected:pass
         status=client.status();run=client.run_status()
     return status,run
 

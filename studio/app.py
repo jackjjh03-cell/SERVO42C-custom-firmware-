@@ -114,6 +114,16 @@ class Studio:
             ttk.Label(tile,textvariable=var,style="MetricValue.TLabel").pack(anchor="w")
         ttk.Label(monitor, textvariable=self.status_text, justify="left",wraplength=850).pack(anchor="w")
         self.action_hint=tk.StringVar(value="Connect to inspect the controller.")
+        self.setup_state=tk.StringVar(value="Not connected")
+        self.setup_detail=tk.StringVar(value="Connect to read hardware and configuration.")
+        self.telemetry_text=tk.StringVar(value="Raw encoder —  |  ADC —  |  Physical EN —")
+        self.raw_angle=None
+        readiness_card=ttk.Frame(monitor,style="Metric.TFrame",padding=8);readiness_card.pack(fill="x",pady=(3,5))
+        self.encoder_dial=tk.Canvas(readiness_card,width=78,height=78,bg="#29323e",highlightthickness=0);self.encoder_dial.pack(side="left",padx=(0,12))
+        info=ttk.Frame(readiness_card,style="Metric.TFrame");info.pack(side="left",fill="both",expand=True)
+        ttk.Label(info,textvariable=self.setup_state,style="MetricValue.TLabel").pack(anchor="w")
+        ttk.Label(info,textvariable=self.setup_detail,style="MetricLabel.TLabel",wraplength=650).pack(anchor="w")
+        ttk.Label(info,textvariable=self.telemetry_text,style="MetricLabel.TLabel",wraplength=650).pack(anchor="w",pady=(3,0))
         ttk.Label(monitor,textvariable=self.action_hint,wraplength=780).pack(anchor="w",pady=(3,1))
         quick=ttk.Frame(monitor);quick.pack(fill="x",pady=4)
         ttk.Button(quick,text="Calibrate motor",command=self.open_calibration,style="Primary.TButton").pack(side="left")
@@ -206,6 +216,7 @@ class Studio:
             self.config_vars.append(variables)
             ttk.Button(panel, text="Read controller", command=lambda g=get,v=variables: self.submit(lambda c: c.read(g), lambda data: self.fill(v,data))).grid(row=len(labels), column=0, sticky="w", pady=10)
             ttk.Button(panel, text="Apply to RAM", command=lambda o=put,v=variables: self.numeric_command(o,*v)).grid(row=len(labels), column=1, sticky="w")
+            ttk.Button(panel,text="Apply & save",command=lambda o=put,v=variables:self.apply_save(o,v),style="Primary.TButton").grid(row=len(labels),column=2,sticky="w",padx=4)
         inner.select(3)
         ttk.Label(settings, text="Read → edit → Apply to RAM → Save. Setup automatically inhibits EN; Arm and Start calibration release it only after confirmation. Current values are raw ADC counts, not amperes.", wraplength=680).pack(anchor="w", pady=4)
         ttk.Button(settings, text="Save current configuration to controller", command=self.save).pack(anchor="w", pady=8)
@@ -624,6 +635,24 @@ class Studio:
                 return c.status(),c.run_status()
             self.submit(start,self.update_monitor)
 
+    def apply_save(self,opcode,variables):
+        try:
+            values=tuple(int(v.get()) for v in variables)
+            name=next(name for name,_,put,_ in GROUPS if put==opcode)
+            values=profiles.validate_group(name,values)
+        except (ValueError,TypeError,StopIteration) as exc:
+            self.message.set("Check settings: "+str(exc));return
+        if not messagebox.askyesno("Apply and save "+name,"Apply the displayed settings, verify them and save to controller flash? Motor output must already be off. No motion will start."):return
+        def work(c):
+            commissioning.configure(c,opcode,*values)
+            get=next(g for _,g,put,_ in GROUPS if put==opcode)
+            if tuple(c.read(get))!=tuple(values):raise ValueError("Settings readback mismatch; flash not written.")
+            return commissioning.save(c)
+        def done(generation):
+            self.reset_readiness("Settings saved — reboot and reconnect before calibration.")
+            self.message.set("Settings applied, read back and saved (generation {}).".format(generation))
+        self.submit(work,done)
+
     def save(self):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active:
             self.message.set("Connect to motor firmware and finish any active operation before saving.");return
@@ -711,7 +740,7 @@ class Studio:
             elif self.phase_canvas.winfo_ismapped():
                 self.read_phases(quiet=True)
             else:
-                self.submit(lambda c: (c.status(),c.run_status()), self.update_monitor, True)
+                self.submit(lambda c: (c.status(),c.run_status(),c.read(p.GET_BENCH)), self.update_dashboard, True)
         self.root.after(50, self.pump)
 
     def update_monitor(self, data):
@@ -725,10 +754,35 @@ class Studio:
         self.last_good_monitor=time.strftime("%H:%M:%S")+"\n"+self.status_text.get()+"\nRuntime tick: {} | ADC completions: {}".format(r["tick"],r["adc_count"])
         if r["flags"]&p.RUN_SOFTWARE_HOLD:self.status_text.set(self.status_text.get()+"\nSetup inhibit: ACTIVE (physical EN cannot override it)")
         self.action_hint.set(visuals.next_action(s,r))
+        if s["faults"]&~72 or r["pending_fault"]:
+            self.setup_state.set("Hardware fault — output inhibited");self.setup_detail.set("Check current feedback and use Prepare & save configuration when healthy.")
+        elif not r["flags"]&8:
+            self.setup_state.set("Calibration required");self.setup_detail.set("Raw sensor and corrected commutation angle are separate; open Calibrate motor.")
+        elif r["flags"]&1:
+            self.setup_state.set("Motor energized");self.setup_detail.set("Use Disable output to stop; hardware stop remains independent.")
+        elif r["flags"]&p.RUN_SOFTWARE_HOLD:
+            self.setup_state.set("Safe setup — output inhibited");self.setup_detail.set("Edit and save settings. Explicit Arm releases inhibit only if physical EN permits.")
+        else:
+            self.setup_state.set("Output disabled");self.setup_detail.set("Review reference and travel limits before arming.")
         self.update_units()
         self.history.append((time.monotonic()-self.start,s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]))
         if not self.graph_paused.get() and self.graph.winfo_ismapped():
             self.draw_graph()
+
+    def update_dashboard(self,data):
+        s,r,bench=data;self.update_monitor((s,r))
+        b=dict(zip(p.BENCH_FIELDS,bench));flags=b["flags"]
+        self.raw_angle=b["raw_angle"] if flags&2 else None
+        self.telemetry_text.set("Raw encoder: {}  |  ADC: {}  |  Physical EN pin: {}".format("{:.1f}°".format(self.raw_angle*360/16384) if self.raw_angle is not None else "invalid","fresh" if flags&8 else "stale / invalid","HIGH" if flags&4 else "LOW"))
+        self.encoder_dial.delete("all");self.encoder_dial.create_oval(7,7,71,71,outline="#718198",width=2)
+        for i in range(12):
+            import math
+            a=i*math.pi/6
+            self.encoder_dial.create_line(39+26*math.sin(a),39-26*math.cos(a),39+31*math.sin(a),39-31*math.cos(a),fill="#aebccd")
+        if self.raw_angle is not None:
+            a=self.raw_angle*2*math.pi/16384
+            self.encoder_dial.create_line(39,39,39+25*math.sin(a),39-25*math.cos(a),fill="#66bdf7",width=3)
+        self.encoder_dial.create_oval(36,36,42,42,fill="#aebccd",outline="")
 
     def update_units(self):
         if not self.snapshot:
@@ -969,12 +1023,14 @@ class Studio:
         self.cal_checks=checks
         self.cal_ready_text.set(visuals.checks_text(checks))
         blocked=[(name,ok,why) for name,ok,why in checks if not ok]
-        self.cal_ready_summary.set("Ready for unloaded sweep" if not blocked else "Blocked: "+", ".join(name for name,_,_ in blocked))
         actionable=commissioning.sweep_checks(checks,self.snapshot[1]) if self.snapshot else checks
+        remaining=[name for name,ok,_ in actionable if not ok]
+        self.cal_ready_summary.set("Ready for unloaded sweep" if not remaining else "Next: "+", ".join(remaining))
         self.cal_start_button.configure(state="normal" if all(ok for _,ok,_ in actionable) and self.connected and not self.link_uncertain and not self.recovery and not self.cal_active and not self.lut_active else "disabled")
         self.cal_tree.delete(*self.cal_tree.get_children())
         for name,ok,why in sorted(checks,key=lambda v:v[1]):
-            self.cal_tree.insert("","end",values=(name,"OK" if ok else "BLOCKED","—" if ok else why),tags=("ok" if ok else "blocked",))
+            managed=not ok and name=="External enable" and bool(self.snapshot and self.snapshot[1]["flags"]&p.RUN_SOFTWARE_HOLD)
+            self.cal_tree.insert("","end",values=(name,"OK" if ok else "AUTO" if managed else "BLOCKED","—" if ok else why),tags=("ok" if ok or managed else "blocked",))
 
     def check_calibration(self,quiet=False):
         if not self.connected or self.link_uncertain or self.recovery:
@@ -1202,7 +1258,10 @@ class Studio:
         def applied(gains):
             self.fill(self.config_vars[1],gains)
             self.search_text.set("Candidate {} applied and read back. Return to the same starting point, arm manually and record a trial.".format(gains[:3]))
-        self.submit(lambda c:apply_trial_gains(c,candidate,baseline),applied)
+        def apply(c):
+            commissioning.prepare(c)
+            return apply_trial_gains(c,candidate,baseline)
+        self.submit(apply,applied)
 
     def skip_gains(self):
         if self.search_candidate is None:
