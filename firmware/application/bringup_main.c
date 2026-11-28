@@ -61,6 +61,9 @@ static void read_encoder(void){
 #if OS_MOTOR_RUNTIME
 static uint32_t position_adc;
 static uint8_t current_backlog;
+/* Latched first failure, not a later idle sample. Cleared only on reset or
+ * a newly accepted arm/sweep. Captured after the power stage is inhibited. */
+static uint32_t failure[11];
 static os_trace trace;
 static os_cal_sweep sweep;
 static os_lut_upload upload;
@@ -91,8 +94,22 @@ static void service_enable_edge(void){
 void enable_irq(void){service_enable_edge();}
 /* IRQs 4 and SysTick run at the same priority: neither can preempt the other.
  * Foreground dispatch takes PRIMASK only while it accesses the shared owner. */
-static void timing_trip(void){
+static void capture_failure(uint32_t reason,uint32_t dma_status){
+    if(failure[0])return;
+    failure[0]=reason;failure[1]=ticks;failure[2]=run.drive.pending_fault;
+    failure[3]=dma_status;failure[4]=sample.scale;failure[5]=sample.slot1;failure[6]=sample.slot2;
+    failure[7]=bench.raw_angle;failure[8]=((uint32_t)sweep.index<<16)|sweep.wait;
+    failure[9]=run.adc_count-position_adc;failure[10]=timing[0].peak;
+}
+static size_t failure_reply(const uint8_t *in,size_t n,uint8_t *out){
+    if(!os_frame_valid(in,n))return 0;
+    out[6]=OS_OK;if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
+    for(unsigned i=0;i<11u;i++)os_wire_put32(out+7u+4u*i,failure[i]);
+    return os_frame_reply(in,out,45);
+}
+static void timing_trip(uint32_t reason){
     os_gate_close(&run.gate,&io);run.drive.pending_fault|=OS_F_TIMING;
+    capture_failure(reason,(REG(0x40021014u)>>16)&7u);
 }
 #endif
 static uint32_t lock(void){uint32_t m;__asm volatile("mrs %0, primask\ncpsid i":"=r"(m)::"memory");return m;}
@@ -148,10 +165,16 @@ void current_irq(void){
      * Genuine DMA error states are handled by the next IRQ, not mislabelled
      * as timing. Full-rate protection is maintained throughout. */
     bool late=timing_end(0,start);
+    if(run.drive.pending_fault&OS_F_ELECTRICAL){
+        /* Preserve the triggering sample; do not mistake a later normal
+         * idle reading for the cause of the original electrical fault. */
+        uint32_t reason=status!=5u?1u:!adc_valid?2u:sample.scale<745u?3u:4u;
+        capture_failure(reason,status);
+    }else if(run.drive.pending_fault&OS_F_ENCODER)capture_failure(5u,status);
     if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE)){
         if(((REG(0x40021014u)>>16)&7u)==5u){if(current_backlog<3u)current_backlog++;}
         else current_backlog=0;
-        if(late||current_backlog>=3u){timing_trip();os_cal_stop(&sweep,&run,&io,false);}
+        if(late||current_backlog>=3u){timing_trip(late?6u:7u);os_cal_stop(&sweep,&run,&io,false);}
     }else current_backlog=0;
     if(trace.running&&(!run.gate.enabled||run.drive.pending_fault))trace.unqualified=true;
     fast=run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE);
@@ -183,7 +206,10 @@ void systick_irq(void){
     bench.scale=(uint16_t)sample.scale;bench.slot1=(uint16_t)sample.slot1;bench.slot2=(uint16_t)sample.slot2;
     bench.pulse=(uint16_t)REG(0x40003000u);bench.uart_dropped=uart.dropped;
     bench.flags=(uint8_t)((bench.flags&3u)|((REG(0x40020d44u)&128u)?4u:0u)|(fresh&&adc_valid?8u:0u));
-    if(sweep.flags&OS_CAL_ACTIVE)os_cal_tick(&sweep,&run,&io,ticks,fresh,(bench.flags&2u)!=0u,bench.raw_angle);
+    if(sweep.flags&OS_CAL_ACTIVE){
+        os_cal_tick(&sweep,&run,&io,ticks,fresh,(bench.flags&2u)!=0u,bench.raw_angle);
+        if(run.drive.pending_fault)capture_failure(fresh?9u:8u,(REG(0x40021014u)>>16)&7u);
+    }
     else os_run_tick(&run,&io,ticks,bench.cal_angle,fresh&&(bench.flags&1u)!=0u,bench.pulse,input_enabled(),false,false);
     bench.missed_ticks=run.missed_ticks;
     bool recording=trace.running;
@@ -191,7 +217,7 @@ void systick_irq(void){
     os_trace_tick(&trace,&run.drive.control,ticks);
     os_hc32_indicator(run.drive.control.state==OS_FAULT);
     if(timing_end(1,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){
-        timing_trip();os_cal_stop(&sweep,&run,&io,false);
+        timing_trip(10u);os_cal_stop(&sweep,&run,&io,false);
         if(recording)trace.unqualified=true;
     }
     if(!run.gate.enabled&&!(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
@@ -337,10 +363,13 @@ void os_target_main(void){
             else if(in[4]>=OS_TRACE_START&&in[4]<=OS_TRACE_READ)len=os_trace_dispatch(&trace,in,n,out);
             else if(in[4]==30u)len=timing_reply(in,n,out);
             else if(in[4]==50u&&status==OS_BOARD_OK)len=acquisition_reply(in,n,out);
+            else if(in[4]==52u&&status==OS_BOARD_OK)len=failure_reply(in,n,out);
             else
 #endif
 #if OS_MOTOR_RUNTIME
-            if(in[4]==35u)len=calibration_reply(in,n,out);
+            if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=2;out[10]=0;len=os_frame_reply(in,out,5);
+            }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
             else len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);
@@ -351,7 +380,7 @@ void os_target_main(void){
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=1;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=2;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -378,10 +407,11 @@ void os_target_main(void){
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
             /* ARM/CAL_START starts with inactive compares. Restore full-rate
              * feedback before releasing the serialized command. */
+            if(len&&out[6]==OS_OK&&(in[4]==OS_CAL_START||in[4]==OS_ARM)){failure[0]=0;current_backlog=0;}
             if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
             if(len)(void)os_uart_send(&uart,&io,out,len);
             /* Save pauses SysTick, so do not mix flash maintenance with command timing. */
-            if(in[4]!=OS_SAVE_SETTINGS&&!(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH)&&timing_end(2,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){timing_trip();os_cal_stop(&sweep,&run,&io,false);}
+            if(in[4]!=OS_SAVE_SETTINGS&&!(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH)&&timing_end(2,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){timing_trip(11u);os_cal_stop(&sweep,&run,&io,false);}
             if(trace.running&&(!run.gate.enabled||run.drive.pending_fault||run.drive.control.live_pid))trace.unqualified=true;
             unlock(m);
 #else

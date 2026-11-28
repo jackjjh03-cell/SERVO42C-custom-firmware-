@@ -30,3 +30,6 @@ Read-only, both images after successful board initialization. Nine 32-bit little
 
 ### Software enable hold (51)
 MOTOR only, one-byte payload 0 release / 1 hold. Accepted only with output gate closed, no active motion, teaching, sweep or upload. GET_RUN flags bit 6 reports hold and bit 7 reports capability. The hold is volatile, defaults released, and ANDs with physical EN permission; never forces enable and never arms output. All existing save, LUT, acknowledge and reference interlocks use the effective EN input.
+
+### First failure snapshot (52, MOTOR 0.1.2)
+Read-only, 11 little-endian uint32 fields: reason, tick, pending fault, DMA STAT, last accepted ADC scale/slot1/slot2, raw angle, sweep index (high 16) and wait (low 16), ADC completions since last position tick, current ISR peak clocks. Zero reason means no captured fault. The first snapshot is latched until reset or a newly accepted arm/calibration; subsequent idle measurements cannot overwrite it. Reason codes are decoded by Studio. ADC fields are the last accepted sample, not guaranteed to contain a rejected out-of-range DMA word.

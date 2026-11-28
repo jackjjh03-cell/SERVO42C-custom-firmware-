@@ -19,6 +19,7 @@ READS = (
     ("Motion",p.GET_MOTION,("speed","acceleration","deceleration","jerk","curve")),
     ("Protection",p.GET_CONFIG,("following_error","stall_error","stall_speed","stall_load","fault_dwell","clear_dwell","policy")),
     ("Acquisition registers",p.GET_ACQUISITION,("timer_period","timer_control","timer_trigger","adc_control","adc_exttrigger1","adc_status","dma_global","dma_config_a","dma_config_b")),
+    ("First failure snapshot",p.GET_FAILURE,("reason","tick","pending_fault","dma_status","scale","slot1","slot2","raw_angle","sweep_index_wait","adc_since_tick","current_peak")),
     ("Timing",p.GET_TIMING,("current_peak","current_overruns","position_peak","position_overruns","command_peak","command_overruns")),
 )
 
@@ -39,6 +40,10 @@ def collect_snapshot(client,current=0):
             lines.append("{}: {}".format(name,", ".join("{}=0x{:08X}".format(k,v) for k,v in zip(fields,values))))
         else:
             lines.append("{}: {}".format(name,", ".join("{}={}".format(k,v) for k,v in zip(fields,values))))
+        if opcode==p.GET_FAILURE:
+            reasons={0:'None captured',1:'DMA transfer error',2:'ADC result outside 12-bit range',3:'ADC scale below minimum',4:'Electrical current or PWM protection',5:'Encoder protection',6:'Current ISR exceeded 1 ms',7:'Sustained DMA completion backlog',8:'Calibration acquisition/tick freshness failure',9:'Calibration position, timing or output protection',10:'Position ISR exceeded 1 ms',11:'Command handler exceeded 1 ms'}
+            lines.append('First failure: '+reasons.get(values[0],'Unknown reason {}'.format(values[0])))
+            if values[0]:lines.append('Failure sweep knot: {} | Wait ticks: {} | ADC completions since position tick: {}'.format(values[8]>>16,values[8]&65535,values[9]))
         if opcode==p.GET_BENCH:
             flags=values[-1]
             lines.append("Hardware flags: raw_valid={}, calibrated_valid={}, EN_pin_high={}, ADC_valid={}".format(bool(flags&2),bool(flags&1),bool(flags&4),bool(flags&8)))

@@ -108,5 +108,7 @@ CAL_READINESS_DATA = struct.Struct('<HH') # blocker bitmask, phase current limit
 SET_ENABLE_HOLD = 51
 RUN_SOFTWARE_HOLD = 64
 RUN_HOLD_SUPPORTED = 128
+GET_FAILURE = 52
+FAILURE_DATA = struct.Struct('<11I')
 GET_ACQUISITION = 50
 ACQUISITION_DATA = struct.Struct('<9I')

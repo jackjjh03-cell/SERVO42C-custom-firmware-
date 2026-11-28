@@ -24,6 +24,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("Calibration readiness (firmware):",report)
         self.assertIn("ADC continuity:",report)
         self.assertIn("Acquisition registers:",report)
+        self.assertIn('First failure: None captured',report)
     def test_adc_rate(self):
         class Running(Fake):
             def read(self,op):
@@ -34,6 +35,14 @@ class DiagnosticsTests(unittest.TestCase):
                     return tuple(values)
                 return super().read(op)
         self.assertIn("10000.0 samples/s",diagnostics.collect(Running()))
+    def test_latched_failure_reason(self):
+        class Failed(Fake):
+            def read(self,op):
+                if op==p.GET_FAILURE:return (7,100,32,5,1326,2048,2073,15974,1210,20,2450)
+                return super().read(op)
+        report=diagnostics.collect(Failed())
+        self.assertIn('Sustained DMA completion backlog',report)
+        self.assertIn('Wait ticks: 1210',report)
     def test_stop_on_transport_failure(self):
         c=Fake(True);report=diagnostics.collect(c)
         self.assertEqual(c.calls[-1],p.GET_DRIVE)
