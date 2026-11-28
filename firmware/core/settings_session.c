@@ -14,6 +14,7 @@ bool os_settings_boot(os_settings_session *session,os_run *r,const os_board_io *
 }
 bool os_settings_commit(os_settings_session *session,os_run *r,const os_settings_io *store,bool quiesced){
     os_controller *c=&r->drive.control;
+    r->boot_hold_pending=false;
     if(!quiesced||r->gate.enabled||r->enable||r->teaching||!os_setup_allowed(c)||r->drive.pending_fault)return false;
     os_settings s={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,r->drive.cfg,session->enable_high,session->calibration_state,session->calibration_crc};
     if(!os_settings_valid(&s))return false;
@@ -39,7 +40,7 @@ size_t os_storage_dispatch(os_settings_session *session,os_run *r,const os_setti
             if(r->gate.enabled||r->enable||r->teaching||!os_setup_allowed(c)||r->drive.pending_fault||!os_settings_valid(&s))out[6]=OS_REJECTED;
             else{
                 /* Geometry and polarity changes require a new commissioning pass. */
-                r->drive.cfg=d;session->enable_high=s.enable_high;
+                r->boot_hold_pending=false;r->drive.cfg=d;session->enable_high=s.enable_high;
                 c->hal_validated=false;c->healthy_ms=0;r->adc_good=false;
                 r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;
                 r->drive.remainder=0;r->drive.fast_phase_valid=false;

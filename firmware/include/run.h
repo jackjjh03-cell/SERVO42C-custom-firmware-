@@ -9,7 +9,7 @@ typedef struct {
     os_output_gate gate;
     uint32_t last_tick, adc_count, last_count, missed_ticks;
     bool tick_seen, adc_seen, adc_good, enable, reference_confirmed;
-    bool teaching,software_hold;
+    bool teaching,software_hold,boot_hold_pending;
     uint8_t captured;
     uint16_t electrical_good_ms;
     int32_t taught_min, taught_max;
@@ -22,6 +22,7 @@ void os_run_adc(os_run *r,const os_board_io *io,bool enable,bool angle_valid,uin
 bool os_run_select_mode(os_run *r,os_mode mode);
 bool os_run_ack(os_run *r);
 bool os_run_arm(os_run *r,const os_board_io *io);
+bool os_run_boot_hold(os_run *r,const os_board_io *io);
 bool os_run_confirm_reference(os_run *r,int32_t position);
 void os_run_disable(os_run *r,const os_board_io *io);
 bool os_run_teach_begin(os_run *r,const os_board_io *io);

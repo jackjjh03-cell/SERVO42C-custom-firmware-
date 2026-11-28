@@ -77,7 +77,7 @@ bool os_drive_confirm_reference(os_drive *d,int32_t position,uint16_t angle,uint
 }
 void os_drive_disable(os_drive *d){d->fast_phase_valid=false;os_disable(&d->control);}
 bool os_drive_feedback(os_drive *d,bool adc_valid,uint16_t scale,uint16_t slot2,uint16_t slot1,os_pair *feedback){
-    if(!d->configured||!adc_valid||scale<745u||scale>4095u||!os_current_feedback(&d->offsets,slot2,slot1,feedback))return false;
+    if(!d->configured||!adc_valid||scale<745u||scale>4095u||!slot1||!slot2||slot1>=4095u||slot2>=4095u||!os_current_feedback(&d->offsets,slot2,slot1,feedback))return false;
     uint32_t a=mag(feedback->a),b=mag(feedback->b),peak=a>b?a:b;
     if(peak>d->cfg.trip_limit)return false;
     d->load=(uint16_t)(peak>=d->cfg.phase_limit?1000u:os_current_divide(peak*1000u,d->cfg.phase_limit));

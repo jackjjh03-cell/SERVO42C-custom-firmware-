@@ -8,6 +8,7 @@ bool os_run_init(os_run *r,const os_board_io *io,const os_drive_config *cfg,cons
     *r=(os_run){0};os_gate_close(&r->gate,io);return os_drive_init(&r->drive,cfg,offsets);
 }
 void os_run_disable(os_run *r,const os_board_io *io){
+    r->boot_hold_pending=false;
     /* An immediate re-arm must not reuse the last active pulse target.
      * Require a fresh ADC completion and an output-disabled position tick. */
     if(r->drive.control.state==OS_ACTIVE){r->tick_seen=false;r->adc_good=false;}
@@ -82,8 +83,22 @@ __attribute__((noinline)) bool os_run_ack(os_run *r){
 }
 bool os_run_arm(os_run *r,const os_board_io *io){
     if(r->software_hold||r->teaching||!r->enable||!r->tick_seen||!r->adc_seen||!r->adc_good||r->gate.enabled||!os_drive_arm(&r->drive))return false;
+    r->boot_hold_pending=false;
     if(!os_gate_open(&r->gate,io,true)){trip(r,io,OS_F_ELECTRICAL);os_drive_disable(&r->drive);return false;}
     return true;
+}
+
+bool os_run_boot_hold(os_run *r,const os_board_io *io){
+    if(!r->boot_hold_pending)return false;
+    os_controller *c=&r->drive.control;
+    /* Never invent an absolute reference or re-arm a faulted drive. */
+    if(!c->hal_validated||c->mode!=OS_STEP_DIR||c->limits.enabled||c->faults||c->position_lost||
+       r->drive.pending_fault||r->software_hold||r->teaching||c->state!=OS_OFF){
+        r->boot_hold_pending=false;return false;
+    }
+    if(!r->enable||!r->adc_good||!r->tick_seen||!r->adc_seen||!r->drive.phase_valid||
+       c->healthy_ms<c->cfg.clear_ms||c->latest.speed_counts_s!=0||r->drive.inhibit_requested)return false;
+    r->boot_hold_pending=false;return os_run_arm(r,io);
 }
 
 static bool teach_ready(const os_run *r){

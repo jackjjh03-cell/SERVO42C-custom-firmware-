@@ -25,6 +25,19 @@ static uint8_t command(os_run *r,const os_board_io *io,uint8_t op,const uint8_t 
     return out[6];
 }
 int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
+    assert(os_run_init(&r,&io,&cfg,&offsets));r.boot_hold_pending=true;
+    for(unsigned i=0;i<100;i++){tick(&r,&io,i,false);assert(!os_run_boot_hold(&r,&io));}
+    assert(r.boot_hold_pending&&!r.gate.enabled);
+    tick(&r,&io,100,true);assert(os_run_boot_hold(&r,&io)&&r.gate.enabled&&!r.boot_hold_pending);
+    assert(r.drive.control.latest.actual==r.drive.control.latest.target);
+    os_run_disable(&r,&io);closed(&r,&m);tick(&r,&io,101,true);assert(!os_run_boot_hold(&r,&io));
+    assert(os_run_init(&r,&io,&cfg,&offsets));r.boot_hold_pending=true;r.drive.control.hal_validated=false;
+    for(unsigned i=0;i<100;i++)tick(&r,&io,i,true);
+    assert(!os_run_boot_hold(&r,&io)&&!r.boot_hold_pending);closed(&r,&m);
+    assert(os_run_init(&r,&io,&cfg,&offsets));r.boot_hold_pending=true;r.drive.control.limits.enabled=true;
+    assert(!os_run_boot_hold(&r,&io));closed(&r,&m);
+    assert(os_run_init(&r,&io,&cfg,&offsets));r.boot_hold_pending=true;r.drive.control.faults=OS_F_ELECTRICAL;
+    assert(!os_run_boot_hold(&r,&io)&&!r.boot_hold_pending);closed(&r,&m);
     start(&r,&io,0);os_run_tick(&r,&io,100,0,true,0,true,false,false);closed(&r,&m);assert(r.drive.control.faults&OS_F_TIMING);
     start(&r,&io,0);tick(&r,&io,102,true);closed(&r,&m);assert(r.missed_ticks==2&&r.drive.control.faults&OS_F_TIMING);
     start(&r,&io,UINT32_MAX-99u);tick(&r,&io,0,true);assert(r.gate.enabled&&!r.missed_ticks);

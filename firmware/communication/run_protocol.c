@@ -27,7 +27,7 @@ size_t os_run_dispatch(os_run *r,const os_board_io *io,const uint8_t *in,size_t 
     case OS_SET_ENABLE_HOLD:
         if(in[5]!=1u||in[6]>1u)p[0]=OS_BAD_LENGTH;
         else if(r->gate.enabled||r->teaching||c->state==OS_ACTIVE)p[0]=OS_REJECTED;
-        else {r->software_hold=in[6]!=0u;if(r->software_hold)os_run_enable(r,io,false);}
+        else {r->software_hold=in[6]!=0u;if(r->software_hold){r->boot_hold_pending=false;os_run_enable(r,io,false);}}
         break;
     case OS_GET_RUN:
         if(in[5]){p[0]=OS_BAD_LENGTH;break;}

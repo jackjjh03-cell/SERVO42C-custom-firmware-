@@ -210,7 +210,10 @@ void systick_irq(void){
         os_cal_tick(&sweep,&run,&io,ticks,fresh,(bench.flags&2u)!=0u,bench.raw_angle);
         if(run.drive.pending_fault)capture_failure(fresh?9u:8u,(REG(0x40021014u)>>16)&7u);
     }
-    else os_run_tick(&run,&io,ticks,bench.cal_angle,fresh&&(bench.flags&1u)!=0u,bench.pulse,input_enabled(),false,false);
+    else {
+        os_run_tick(&run,&io,ticks,bench.cal_angle,fresh&&(bench.flags&1u)!=0u,bench.pulse,input_enabled(),false,false);
+        if(os_run_boot_hold(&run,&io))os_feedback_dma_rearm(&io);
+    }
     bench.missed_ticks=run.missed_ticks;
     bool recording=trace.running;
     if(!run.gate.enabled||run.drive.pending_fault)os_trace_invalidate(&trace);
@@ -297,6 +300,11 @@ void os_target_main(void){
         const os_settings fallback={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,{16,1000,500,2048,300,25,false,600},0,0,0};
         if(!os_settings_boot(&session,&run,&io,&store,&fallback,&offsets,OS_MOTOR_RUNTIME!=0))os_target_panic();
         calibration=os_hc32_check_calibration(session.calibration_state,session.calibration_crc);
+#if OS_MOTOR_RUNTIME
+        /* Only this firmware's completed CRC-verified commissioning may authorize a power-on hold. */
+        run.boot_hold_pending=session.loaded&&session.calibration_state==OS_CAL_VERIFIED&&
+            calibration.flags==(OS_CAL_MARKERS|OS_CAL_WINDING)&&!run.drive.control.limits.enabled;
+#endif
         os_board_step_init(&io,false);REG(0x40003050u)|=1u; /* counter only */
         if(OS_MOTOR_RUNTIME){os_board_enable_irq_init(&io);irq_enable(1,0);}
         irq_enable(4,0);os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);
