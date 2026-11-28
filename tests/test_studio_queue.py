@@ -17,7 +17,7 @@ class QueueTests(unittest.TestCase):
     def app(self):
         a=Studio.__new__(Studio)
         a.connected=True;a.link_uncertain=False;a.recovery=None;a.closing=False;a.cal_active=False;a.lut_active=False
-        a.cancel_trial=Event();a.future=None;a.pending=None;a.quiet=True
+        a.cancel_trial=Event();a.cancel_calibration=Event();a.future=None;a.pending=None;a.quiet=True
         a.worker=Worker();a.message=Message();a.client=None
         return a
 
@@ -28,7 +28,7 @@ class QueueTests(unittest.TestCase):
             self.assertTrue(a.submit(lambda c:None,quiet=True,internal=True))
             self.assertFalse(a.submit(lambda c:None));self.assertIsNone(a.pending)
             self.assertTrue(a.submit(lambda c:None,urgent=True))
-            self.assertTrue(a.pending[2]);self.assertTrue(a.cancel_trial.is_set())
+            self.assertTrue(a.pending[2]);self.assertTrue(a.cancel_trial.is_set());self.assertTrue(a.cancel_calibration.is_set())
 
     def test_urgent_replaces_pending_normal(self):
         a=self.app();a.submit(lambda c:None,quiet=True)

@@ -15,12 +15,14 @@ Studio communicates with the controller over UART and handles settings, live fee
 | **Motor setup** | Read, edit and apply Protection, PID, Motion, Drive and Travel settings. Save the active configuration to flash. |
 | **Advanced / Teach travel** | Confirm a known reference, move the motor by hand with output disabled, capture minimum and maximum positions and apply inward margins. |
 | **Advanced / Diagnostics** | Inspect calibration structure, encoder/ADC readings, board state, timing peaks, missed ticks, UART drops and storage status. |
+| **Tuning / PID editor** | Adjust proportional, integral, derivative, deadband and output-limit values with sliders or numeric entries. Preview calculated output before applying. |
+| **Tuning / Phases** | View measured signed phase currents and their vector. Stale samples are not plotted as live data. |
 | **Tuning / Response trace** | Record controller-side samples, retrieve them and calculate response metrics. Export the recording to CSV. |
 | **Tuning / PID trials** | Run controlled position moves, compare eligible trials and copy the best measured gains into the PID editor. |
 | **Tuning / Gain search** | Generate supervised PID gain candidates within reviewed bounds. Apply a candidate explicitly and measure its response. |
 | **Advanced / Calibration** | Collect a two-direction encoder sweep, generate a correction table, export it or program it into the controller. |
 
-The connection bar remains available across all pages, including the Disable output command. Serial port discovery, connection status and interrupted calibration/upload recovery are built into the application.
+The connection bar remains available across all pages, including the Disable output command. **Copy full report** is available in the footer on every page. Paste the resulting plain-text report into a support conversation. It includes firmware readiness, current configuration, ADC continuity, acquisition registers and the last error. During an active sweep or flash transfer, or after link loss, the report explicitly distinguishes cached readings from live data. Serial port discovery, connection status and interrupted calibration/upload recovery are built into the application.
 
 ## Install and launch
 
@@ -125,7 +127,7 @@ The Gain Search page suggests further Kp, Ki and Kd combinations inside user-def
 
 The calibration page collects a forward and reverse motor sweep and constructs a 32 KiB encoder correction table from the recorded knots. The table can be exported as a binary file or uploaded to the controller with progress and verification.
 
-Calibration requires a secured, uncoupled motor, appropriate current settings and independent power removal. Keep a complete original flash backup before replacing the board-specific table. Do not interrupt power during programming. A new calibration invalidates the mechanical reference.
+Calibration requires a secured, uncoupled motor, appropriate current settings and independent power removal. From Dashboard select **Calibrate motor**. The commissioning screen refreshes readiness from the firmware; blocked checks include corrective instructions. Save initial settings with external EN inactive, reboot and reconnect, then assert EN only for the unloaded sweep. The current field is in raw ADC counts and displays its percentage of the configured phase limit, not amperes. Start is disabled until checks pass, and the firmware checks again before energizing. After a successful sweep, deactivate external EN, choose Program & verify, and reboot after programming completes. Confirm calibration is valid in a fresh report before attempting movement. Keep a complete original flash backup before replacing the board-specific table. Do not interrupt power during programming. A new calibration invalidates the mechanical reference.
 
 ## Files and preferences
 

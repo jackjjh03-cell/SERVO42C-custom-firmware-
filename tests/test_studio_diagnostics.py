@@ -24,6 +24,16 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("Calibration readiness (firmware):",report)
         self.assertIn("ADC continuity:",report)
         self.assertIn("Acquisition registers:",report)
+    def test_adc_rate(self):
+        class Running(Fake):
+            def read(self,op):
+                if op==p.GET_BENCH:
+                    self.calls.append(op)
+                    second=self.calls.count(op)==2
+                    values=[0]*18;values[0]=200 if second else 100;values[2]=2000 if second else 1000;values[-1]=10
+                    return tuple(values)
+                return super().read(op)
+        self.assertIn("10000.0 samples/s",diagnostics.collect(Running()))
     def test_stop_on_transport_failure(self):
         c=Fake(True);report=diagnostics.collect(c)
         self.assertEqual(c.calls[-1],p.GET_DRIVE)

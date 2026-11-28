@@ -44,7 +44,7 @@ class Studio:
         self.client = None  # accessed by serial worker only
         self.connected = False
         self.link_uncertain=False; self.recovery=None
-        self.last_diagnostic_error='None recorded'; self.last_diagnostic_report=''
+        self.last_diagnostic_error='None recorded'; self.last_diagnostic_report=''; self.last_live_report=''
         self.preferences_path=preferences_path or preferences.path()
         prefs=preferences.load(self.preferences_path)
         self.future = None
@@ -454,6 +454,7 @@ class Studio:
     def on_connected(self, discovery):
         self.connected = True; self.link_uncertain=False; self.snapshot = None; self.clear_history()
         self.last_diagnostic_error="None recorded";self.last_diagnostic_report=""
+        self.last_live_report=""
         self.cancel_calibration.set()
         self.start=time.monotonic()
         self.trials.clear(); self.trial_pending = None; self.trial_monitor=False
@@ -750,7 +751,7 @@ class Studio:
             self.root.clipboard_append(report)
             self.message.set("Diagnostics copied. Paste the report into your support conversation.")
         if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
-            cached=self.last_diagnostic_report.partition("\n\nLive controller readings:\n")[2]
+            cached=self.last_live_report
             copy(context+"\n\nLive read unavailable; no commands sent.\n"+("CACHED earlier readings, not current:\n"+cached if cached else "No earlier live readings available."))
             return
         try:current=int(self.cal_current.get())
@@ -763,6 +764,7 @@ class Studio:
                 self.phase_sample=None;self.draw_phases()
             elif checks is not None and not self.recovery:
                 self.cal_ready_limit=limit;self.cal_checks=checks;self.update_cal_current()
+            self.last_live_report=report
             copy(context+"\n\nLive controller readings:\n"+report)
         if not self.submit(lambda c:diagnostic_report.collect_snapshot(c,current),completed,internal=True):
             copy(context+"\n\nController busy; no additional reads sent.")

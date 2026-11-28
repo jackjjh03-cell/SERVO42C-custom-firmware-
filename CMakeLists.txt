@@ -139,3 +139,8 @@ set_tests_properties(studio_session PROPERTIES WORKING_DIRECTORY "${CMAKE_CURREN
 
 add_test(NAME studio_presentation COMMAND ${Python3_EXECUTABLE} -m unittest discover -s tests -p test_studio_presentation.py)
 set_tests_properties(studio_presentation PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_test(NAME studio_diagnostics COMMAND ${Python3_EXECUTABLE} -m unittest discover -s tests -p test_studio_diagnostics.py)
+set_tests_properties(studio_diagnostics PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME studio_visuals COMMAND ${Python3_EXECUTABLE} -m unittest discover -s tests -p test_studio_visuals.py)
+set_tests_properties(studio_visuals PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
