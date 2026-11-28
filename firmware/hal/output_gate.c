@@ -1,7 +1,7 @@
 #include "output_gate.h"
 #if defined(__arm__)
-#define R(a) (*(volatile uint32_t *)(uintptr_t)(a))
-#define W(a,v) ((void)io, R(a)=(v))
+#define R(a) ((void)io, *(volatile uint32_t *)(uintptr_t)(a))
+#define W(a,v) ((void)io, *(volatile uint32_t *)(uintptr_t)(a)=(v))
 #else
 #define R(a) io->read(io->ctx,(a))
 #define W(a,v) io->write(io->ctx,(a),(v))

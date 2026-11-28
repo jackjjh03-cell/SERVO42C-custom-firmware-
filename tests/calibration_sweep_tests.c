@@ -60,12 +60,12 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
         assert(cmd(&s,&r,&io,t,OS_CAL_STATUS,0)==OS_OK);
     }
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
-    os_cal_adc(&s,&r,&io,true,true,true,2000,1400,2048);assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&(r.drive.pending_fault&OS_F_ELECTRICAL));
+    assert(!r.gate.enabled);os_cal_adc(&s,&r,&io,true,true,true,2000,1400,2048);assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&(r.drive.pending_fault&OS_F_ELECTRICAL));
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     for(unsigned i=1;i<=10u;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,i,true,true,16380);}
     assert(r.gate.enabled);os_run_enable_edge(&r,&io,true);os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled);
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
-    os_cal_tick(&s,&r,&io,1,false,true,16380);assert(s.flags==OS_CAL_ABORTED&&(r.drive.pending_fault&OS_F_TIMING));
+    assert(!r.gate.enabled);os_cal_tick(&s,&r,&io,1,false,true,16380);assert(s.flags==OS_CAL_ABORTED&&(r.drive.pending_fault&OS_F_TIMING));
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     os_cal_tick(&s,&r,&io,1,true,false,16380);assert(s.flags==OS_CAL_ABORTED&&(r.drive.pending_fault&OS_F_ENCODER));
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);

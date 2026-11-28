@@ -169,7 +169,12 @@ void systick_irq(void){
     service_enable_edge();
     uint32_t completed=run.adc_count-position_adc;position_adc=run.adc_count;
     bool fresh=completed!=0u;
-    if(sweep.flags&OS_CAL_ACTIVE){if(sweep.wait>1200u&&sweep.wait<1210u&&completed<2u)fresh=false;}
+    if(sweep.flags&OS_CAL_ACTIVE){
+        /* Start may land just before SysTick. The first partial millisecond
+         * is not a complete acquisition window; all nine subsequent are. */
+        if(sweep.wait==1210u)fresh=true;
+        else if(sweep.wait>1200u&&completed<2u)fresh=false;
+    }
     /* A calibration sweep commands a known electrical phase and checks
      * raw motion on this tick; only normal energized commutation needs
      * a full-rate SPI angle. Idle and sweep reads stay at 1 kHz. */
