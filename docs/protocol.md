@@ -33,3 +33,6 @@ MOTOR only, one-byte payload 0 release / 1 hold. Accepted only with output gate 
 
 ### First failure snapshot (52, MOTOR 0.1.2)
 Read-only, 11 little-endian uint32 fields: reason, tick, pending fault, DMA STAT, last accepted ADC scale/slot1/slot2, raw angle, sweep index (high 16) and wait (low 16), ADC completions since last position tick, current ISR peak clocks. Zero reason means no captured fault. The first snapshot is latched until reset or a newly accepted arm/calibration; subsequent idle measurements cannot overwrite it. Reason codes are decoded by Studio. ADC fields are the last accepted sample, not guaranteed to contain a rejected out-of-range DMA word.
+
+### Electrical failure register snapshot (53, MOTOR 0.1.3)
+Read-only eight uint32 little-endian fields: direct injected ADC result registers 0–2 at capture, PWM compare A0/A1/B0/B1 before gate-close reset, ADC status at capture. All zero if no failure snapshot is latched. Compare values represent the programmed registers, not measured PWM waveforms. Direct ADC registers may have advanced to another conversion; do not treat them as necessarily simultaneous with the DMA sample in opcode 52. Reason 12 in opcode 52 indicates an ADC feedback channel at either rail.

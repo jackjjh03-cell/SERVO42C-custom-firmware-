@@ -107,8 +107,10 @@ def next_action(status,run):
         return "Calibrated feedback unavailable. Open Calibrate motor to inspect readiness."
     if status["faults"]:
         return "With external EN inactive, inspect and acknowledge the fault."
-    if status["position_lost"] or not run["flags"]&32:
-        return "Position reference unconfirmed. Disable output and external EN, then set a known reference."
     if run["flags"]&1:
+        if status.get("mode")==0 and not run["flags"]&32:
+            return "Relative Step/Dir enabled. Absolute machine reference is not established; hardware stop remains independent."
         return "Motor output active. Keep the mechanism clear; hardware stop remains independent."
+    if status["position_lost"] or (status.get("mode")!=0 and not run["flags"]&32):
+        return "Position reference unconfirmed. Disable output and external EN, then set a known reference."
     return "Motor output off. Select the required mode and review limits before arming."

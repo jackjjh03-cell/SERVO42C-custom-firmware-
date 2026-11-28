@@ -39,3 +39,7 @@ class VisualTests(unittest.TestCase):
     def test_next_action(self):
         self.assertIn("Current feedback",visuals.next_action({"faults":8},{"flags":0}))
         self.assertIn("Calibrate motor",visuals.next_action({"faults":8},{"flags":4,"pending_fault":0}))
+
+    def test_relative_hold_does_not_require_absolute_reference(self):
+        self.assertIn("Relative Step/Dir enabled",visuals.next_action({"faults":0,"mode":0,"position_lost":0},{"flags":15,"pending_fault":0}))
+        self.assertIn("reference unconfirmed",visuals.next_action({"faults":0,"mode":1,"position_lost":0},{"flags":14,"pending_fault":0}))

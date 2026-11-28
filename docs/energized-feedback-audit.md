@@ -19,3 +19,6 @@ No static review or host register mock can establish why the two actual 12-bit r
 ## Scope of this update
 
 Studio reconnect and windowed launcher only; no change to the published MOTOR/BRINGUP images or current protection. No claim of physical motor qualification.
+
+## 0.1.3 follow-up
+Startup holding is a one-shot relative Step/Dir arm after a loaded settings record and managed, CRC-verified calibration pass startup checks, physical EN permits motion, and the shaft is stationary with healthy feedback dwell. No automatic arm for legacy, dirty or missing calibration, enabled absolute travel limits, faults or explicit disable. A power-on hold does not establish an absolute mechanical reference. The output remains off during initial commissioning. ADC rail codes (0/4095) explicitly trip regardless of configured threshold. The first electrical failure additionally retains pre-shutdown PWM compare readback and contemporaneous direct ADC registers (not guaranteed the same conversion as DMA). This does not establish the analog cause of saturation or qualify the power stage. Do not use this revision as proof that the motor fault is fixed.
