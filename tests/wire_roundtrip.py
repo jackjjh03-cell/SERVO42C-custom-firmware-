@@ -65,7 +65,7 @@ def runtime_roundtrip():
         c=ControllerClient(Pipe())
         recovery,version,monitor=probe(c)
         assert recovery is None and version==(0,1,1,0)
-        assert monitor[0]['state']==0 and monitor[1]['flags']==0
+        assert monitor[0]['state']==0 and monitor[1]['flags']==p.RUN_HOLD_SUPPORTED
         c.write(p.SET_PID,2048,32,64,2,500)
         assert c.read(p.GET_PID)==(2048,32,64,2,500)
         c.write(p.SET_LIMITS,-1000,1000,1)
