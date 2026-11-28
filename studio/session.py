@@ -24,7 +24,7 @@ def probe(client):
                 return label, None, None
         # A sweep may have ended during the probe. Read again, never write.
         version = client.read(p.HELLO)
-    if version[:3] not in ((0,1,1),(0,1,2)):
+    if version[:3] not in ((0,1,1),(0,1,2),(0,1,3)):
         raise LinkError('Unsupported OpenSERVO42C firmware version: {}'.format(version[:3]))
     if version[3] & p.CAP_DIAGNOSTIC_ONLY:
         return 'Diagnostic firmware', version, None

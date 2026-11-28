@@ -12,7 +12,9 @@ static void write(void *p,uint32_t addr,uint32_t v){mock *m=p;unsigned i=idx(add
 int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_output_gate g={0};os_pwm_compare a={900,1200,1200,950},b={1200,900,950,1200},bad={900,900,1200,1200};
     assert(!os_gate_open(&g,&io,false));assert(!g.enabled);
     assert(os_gate_open(&g,&io,true));assert(os_gate_update(&g,&io,true,&a));assert(os_gate_update(&g,&io,true,&b));
-    assert(!os_gate_update(&g,&io,true,&bad));assert(!g.enabled);assert(!os_gate_update(&g,&io,true,&a));
+    assert(!os_gate_update(&g,&io,true,&bad));assert(!g.enabled);
+    assert(g.last_before_close.a0==b.a0&&g.last_before_close.a1==b.a1&&g.last_before_close.b0==b.b0&&g.last_before_close.b1==b.b1);
+    assert(!os_gate_update(&g,&io,true,&a));assert(g.last_before_close.a1==b.a1);
     assert(os_gate_open(&g,&io,true));assert(!os_gate_update(&g,&io,false,&a));assert(!g.enabled);
     m.fail=true;assert(!os_gate_open(&g,&io,true));assert(!g.enabled&&!(m.values[0]&0x1000u));
     puts("output gate tests passed");return 0;}

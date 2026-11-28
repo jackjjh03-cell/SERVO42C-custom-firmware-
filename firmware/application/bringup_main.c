@@ -64,6 +64,7 @@ static uint8_t current_backlog;
 /* Latched first failure, not a later idle sample. Cleared only on reset or
  * a newly accepted arm/sweep. Captured after the power stage is inhibited. */
 static uint32_t failure[11];
+static uint32_t failure_electrical[8];
 static os_trace trace;
 static os_cal_sweep sweep;
 static os_lut_upload upload;
@@ -100,12 +101,23 @@ static void capture_failure(uint32_t reason,uint32_t dma_status){
     failure[3]=dma_status;failure[4]=sample.scale;failure[5]=sample.slot1;failure[6]=sample.slot2;
     failure[7]=bench.raw_angle;failure[8]=((uint32_t)sweep.index<<16)|sweep.wait;
     failure[9]=run.adc_count-position_adc;failure[10]=timing[0].peak;
+    /* Direct ADC registers at capture, not guaranteed same conversion as DMA. */
+    failure_electrical[0]=REG(0x40002490u);failure_electrical[1]=REG(0x40002494u);failure_electrical[2]=REG(0x40002498u);
+    failure_electrical[3]=run.gate.last_before_close.a0;failure_electrical[4]=run.gate.last_before_close.a1;
+    failure_electrical[5]=run.gate.last_before_close.b0;failure_electrical[6]=run.gate.last_before_close.b1;
+    failure_electrical[7]=REG(0x400024b0u);
 }
 static size_t failure_reply(const uint8_t *in,size_t n,uint8_t *out){
     if(!os_frame_valid(in,n))return 0;
     out[6]=OS_OK;if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
     for(unsigned i=0;i<11u;i++)os_wire_put32(out+7u+4u*i,failure[i]);
     return os_frame_reply(in,out,45);
+}
+static size_t electrical_reply(const uint8_t *in,size_t n,uint8_t *out){
+    if(!os_frame_valid(in,n))return 0;
+    out[6]=OS_OK;if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
+    for(unsigned i=0;i<8u;i++)os_wire_put32(out+7u+4u*i,failure[0]?failure_electrical[i]:0u);
+    return os_frame_reply(in,out,33);
 }
 static void timing_trip(uint32_t reason){
     os_gate_close(&run.gate,&io);run.drive.pending_fault|=OS_F_TIMING;
@@ -168,7 +180,8 @@ void current_irq(void){
     if(run.drive.pending_fault&OS_F_ELECTRICAL){
         /* Preserve the triggering sample; do not mistake a later normal
          * idle reading for the cause of the original electrical fault. */
-        uint32_t reason=status!=5u?1u:!adc_valid?2u:sample.scale<745u?3u:4u;
+        uint32_t reason=status!=5u?1u:!adc_valid?2u:sample.scale<745u?3u:
+            (!sample.slot1||!sample.slot2||sample.slot1==4095u||sample.slot2==4095u)?12u:4u;
         capture_failure(reason,status);
     }else if(run.drive.pending_fault&OS_F_ENCODER)capture_failure(5u,status);
     if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE)){
@@ -372,11 +385,12 @@ void os_target_main(void){
             else if(in[4]==30u)len=timing_reply(in,n,out);
             else if(in[4]==50u&&status==OS_BOARD_OK)len=acquisition_reply(in,n,out);
             else if(in[4]==52u&&status==OS_BOARD_OK)len=failure_reply(in,n,out);
+            else if(in[4]==53u&&status==OS_BOARD_OK)len=electrical_reply(in,n,out);
             else
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=2;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=3;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
