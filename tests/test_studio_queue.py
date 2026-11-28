@@ -19,6 +19,7 @@ class QueueTests(unittest.TestCase):
         a.connected=True;a.link_uncertain=False;a.recovery=None;a.closing=False;a.cal_active=False;a.lut_active=False
         a.cancel_trial=Event();a.cancel_calibration=Event();a.future=None;a.pending=None;a.quiet=True
         a.worker=Worker();a.message=Message();a.client=None
+        a.reopen_pending=False;a.disconnect_pending=False
         return a
 
     def test_calibration_excludes_user_commands(self):
@@ -36,6 +37,12 @@ class QueueTests(unittest.TestCase):
         self.assertTrue(a.submit(move));self.assertTrue(a.submit(stop,urgent=True))
         self.assertIs(a.pending[0],stop);self.assertFalse(a.submit(move))
         self.assertIs(a.pending[0],stop)
+
+    def test_reconnect_and_disconnect_admission(self):
+        for flag in ('reopen_pending','disconnect_pending'):
+            a=self.app();setattr(a,flag,True)
+            self.assertFalse(a.submit(lambda c:None));self.assertIsNone(a.future)
+            self.assertTrue(a.submit(lambda c:None,urgent=True))
 
     def test_closing_admission(self):
         a=self.app();a.closing=True
