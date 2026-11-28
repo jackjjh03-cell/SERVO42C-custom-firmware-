@@ -1,2 +1,2 @@
 6b3fb3849f31756a54259e7ecf8b553a611d528e2858dfa2bf3f67cdeecf3f9a  BRINGUP-development.hex
-93921fcc2e456270b7ff5d7c53458defdd9dbf780c9ec9ba7280217980f4a9fc  MOTOR-development.hex
+9d8a2b39e3859e5af1f4186bc9de55983cccb21a6f689fc1bba605fb4e3d8261  MOTOR-development.hex
