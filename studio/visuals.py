@@ -1,0 +1,52 @@
+"""Display-only models and calibration checks. No command writes."""
+import math
+from . import protocol as p, profiles
+from .client import DeviceRejected
+
+def pid_curve(values):
+    """Firmware PID arithmetic for a prescribed synthetic error/motion trace.
+    This is controller output, not a prediction of motor response."""
+    kp,ki,kd,deadband,limit=profiles.validate_group("PID",values)
+    q=4096; integral=0; prev=None; rows=[]
+    for i in range(201):
+        target=1000
+        actual=0 if i<30 else min(1000,(i-30)*10)
+        error=target-actual; delta=0 if prev is None else actual-prev;prev=actual
+        pd=kp*error-kd*delta
+        nxt=max(-limit*q,min(limit*q,integral+ki*error))
+        if abs(pd+nxt)<=limit*q or (pd+nxt>limit*q and error<0) or (pd+nxt<-limit*q and error>0):
+            integral=nxt
+        if i>=130 and abs(error)<=deadband:
+            integral=0;pterm=iterm=dterm=out=0
+        else:
+            pterm=kp*error/q;iterm=integral/q;dterm=-kd*delta/q
+            out=math.trunc(max(-limit*q,min(limit*q,pd+integral))/q)
+        rows.append((i,pterm,iterm,dterm,out))
+    return rows
+
+def phase_feedback(bench):
+    b=dict(zip(p.BENCH_FIELDS,bench))
+    valid=bool(b["flags"]&8) and b["board_status"]==0
+    a=b["offset2"]-b["slot2"];c=b["slot1"]-b["offset1"]
+    return b, (a,c) if valid else None
+
+def calibration_checks(client,current):
+    b=dict(zip(p.BENCH_FIELDS,client.read(p.GET_BENCH)))
+    s=client.status();r=client.run_status()
+    d=client.read(p.GET_DRIVE);storage=client.read(p.GET_STORAGE)
+    limits=client.read(p.GET_LIMITS)
+    checks=[
+      ("Board startup",b["board_status"]==0,"Board startup failed."),
+      ("Raw encoder",bool(b["flags"]&2),"No valid raw encoder reading."),
+      ("Current feedback",bool(b["flags"]&8) and bool(r["flags"]&4),"ADC feedback is stale; firmware/hardware investigation required."),
+      ("Settings saved",bool(storage[0]),"With EN inactive, save motor configuration, then reboot."),
+      ("External enable",bool(r["flags"]&2),"External EN must be active for the sweep."),
+      ("Output disabled",not (r["flags"]&1) and s["state"]!=2,"Disable motor output first."),
+      ("Travel limits off",not limits[2] and not (r["flags"]&16),"Disable travel limits and finish teaching."),
+      ("Faults",not ((s["faults"]&~72) or r["pending_fault"]),"A non-calibration fault or pending fault is present."),
+      ("Current request",0<current<=d[2],"Choose a positive current no higher than the configured phase limit."),
+    ]
+    return checks,d[2]
+
+def checks_text(checks):
+    return "\n".join(("OK  " if ok else "BLOCKED  ")+name+("" if ok else ": "+why) for name,ok,why in checks)

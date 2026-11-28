@@ -17,7 +17,7 @@ from .gain_search import suggest
 from .trial_capture import begin_trial, finish_trial, inspect_trial, apply_trial_gains
 from .sweep import Sweep
 from .lut_transfer import LutTransfer
-from . import profiles, units, diagnostics as diagnostic_report
+from . import profiles, units, diagnostics as diagnostic_report, visuals
 from .presentation import MODE_LABELS, drive_summary, metric_values, relative_target
 
 GROUPS = (
@@ -110,6 +110,10 @@ class Studio:
             var=tk.StringVar(value="—");self.metric_vars.append(var)
             ttk.Label(tile,textvariable=var,style="MetricValue.TLabel").pack(anchor="w")
         ttk.Label(monitor, textvariable=self.status_text, justify="left",wraplength=850).pack(anchor="w")
+        quick=ttk.Frame(monitor);quick.pack(fill="x",pady=4)
+        ttk.Button(quick,text="Calibrate motor",command=self.open_calibration,style="Primary.TButton").pack(side="left")
+        ttk.Button(quick,text="Phase monitor",command=self.open_phases).pack(side="left",padx=4)
+        ttk.Button(quick,text="Copy diagnostics",command=self.copy_diagnostics).pack(side="left",padx=4)
         unit_bar=ttk.Frame(monitor);unit_bar.pack(fill="x",pady=5)
         self.display_unit=tk.StringVar(value="Revolutions");self.travel_per_rev=tk.StringVar(value="")
         ttk.Label(unit_bar,text="Display units").pack(side="left")
@@ -207,6 +211,43 @@ class Studio:
         tune_tabs=ttk.Notebook(tuning_page);tune_tabs.pack(fill="both",expand=True)
         advanced=ttk.Frame(tabs,padding=8);tabs.add(advanced,text="Advanced")
         advanced_tabs=ttk.Notebook(advanced);advanced_tabs.pack(fill="both",expand=True)
+        pid_panel=ttk.Frame(tune_tabs,padding=10);tune_tabs.add(pid_panel,text="PID editor")
+        self.pid_preview_vars=self.config_vars[1]
+        ttk.Label(pid_panel,text="PID gain editor",style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(pid_panel,text="Drag or type a value. Nothing is sent until Apply. Gains use Q12: 4096 = 1.0.",wraplength=750).pack(anchor="w",pady=3)
+        gains=ttk.Frame(pid_panel);gains.pack(fill="x")
+        self.pid_scales=[]
+        for i,(label,helptext) in enumerate((("Kp","Correction from position error"),("Ki","Accumulated error per 1 ms tick"),("Kd","Damping from measured motion"),("Deadband","Ignore small stationary errors"),("Output limit","Maximum controller demand"))):
+            var=self.pid_preview_vars[i]
+            ttk.Label(gains,text=label,width=13).grid(row=i,column=0,sticky="w")
+            scale=ttk.Scale(gains,from_=0 if i!=4 else 1,to=(16384,1024,16384,256,2047)[i],command=lambda value,v=var:v.set(str(round(float(value)))))
+            scale.grid(row=i,column=1,sticky="ew",padx=6)
+            self.pid_scales.append(scale)
+            ttk.Entry(gains,textvariable=var,width=10).grid(row=i,column=2,padx=4)
+            ttk.Label(gains,text=helptext).grid(row=i,column=3,sticky="w")
+            var.trace_add("write",lambda *_:self.refresh_pid_preview())
+        gains.columnconfigure(1,weight=1)
+        pidbar=ttk.Frame(pid_panel);pidbar.pack(fill="x",pady=5)
+        ttk.Button(pidbar,text="Read gains",command=lambda:self.submit(lambda c:c.read(p.GET_PID),lambda v:self.fill(self.pid_preview_vars,v))).pack(side="left")
+        ttk.Button(pidbar,text="Apply to RAM",command=lambda:self.numeric_command(p.SET_PID,*self.pid_preview_vars),style="Primary.TButton").pack(side="left",padx=4)
+        ttk.Button(pidbar,text="Save configuration",command=self.save).pack(side="left")
+        self.pid_preview=tk.Canvas(pid_panel,height=180,background="#151a21",highlightthickness=0)
+        self.pid_preview.pack(fill="both",expand=True,pady=4)
+        self.pid_preview.bind("<Configure>",lambda _:self.refresh_pid_preview())
+        self.pid_preview_note=tk.StringVar(value="Read gains to begin.")
+        ttk.Label(pid_panel,textvariable=self.pid_preview_note,wraplength=780).pack(anchor="w")
+        phases=ttk.Frame(tune_tabs,padding=10);tune_tabs.add(phases,text="Phases")
+        self.phase_page=(tabs,tuning_page,tune_tabs,phases)
+        self.phase_history=deque(maxlen=120);self.phase_last=None;self.phase_sample=None
+        ttk.Label(phases,text="Two-phase winding feedback",style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(phases,text="Measured signed ADC counts, not amperes. Serial snapshots are not PWM-rate waveforms.",wraplength=780).pack(anchor="w",pady=4)
+        self.phase_note=tk.StringVar(value="Connect to read live feedback.")
+        ttk.Label(phases,textvariable=self.phase_note,wraplength=780).pack(anchor="w")
+        self.phase_canvas=tk.Canvas(phases,height=250,background="#151a21",highlightthickness=0)
+        self.phase_canvas.pack(fill="both",expand=True,pady=5)
+        self.phase_canvas.bind("<Configure>",lambda _:self.draw_phases())
+        ttk.Button(phases,text="Read now",command=self.read_phases).pack(anchor="w")
+        self.phase_canvas.bind("<Map>",lambda _:self.draw_phases())
         teach = ttk.Frame(advanced_tabs, padding=12); advanced_tabs.add(teach, text="Teach travel")
         ttk.Label(teach, text="Disable motor output and external EN. Establish a known reference, then move the mechanism by hand to each endpoint. Apply limits before saving. Saving invalidates the position reference.", wraplength=850).grid(row=0, column=0, columnspan=3, sticky="w", pady=8)
         self.reference = self.field(teach, 1, "Known reference (counts)", "0")
@@ -276,7 +317,13 @@ class Studio:
         calibrate = ttk.Frame(advanced_tabs, padding=12); advanced_tabs.add(calibrate,text="Calibration")
         self.cal_active=False; self.cal_need_step=False; self.cal_sweep=None
         self.lut_active=False; self.lut_transfer=None
-        self.cal_current=self.field(calibrate,0,"Calibration current (raw counts)","")
+        self.calibration_page=(tabs,advanced,advanced_tabs,calibrate)
+        self.cal_current=self.field(calibrate,0,"Calibration current (raw counts)","100")
+        self.cal_current_note=tk.StringVar(value="100 counts is an initial test request, not amps. Read readiness to see the configured limit.")
+        ttk.Label(calibrate,textvariable=self.cal_current_note,wraplength=680).grid(row=0,column=2,sticky="w")
+        self.cal_ready_text=tk.StringVar(value="Check readiness before attempting movement.")
+        ttk.Button(calibrate,text="Check readiness",command=self.check_calibration).grid(row=7,column=0,sticky="w",pady=4)
+        ttk.Label(calibrate,textvariable=self.cal_ready_text,justify="left",wraplength=780).grid(row=8,column=0,columnspan=3,sticky="w")
         self.cal_hysteresis=self.field(calibrate,1,"Max raw-count disagreement", "16")
         self.cal_text=tk.StringVar(value="Uncouple the motor from the mechanism. Configure and save drive settings, reboot, enable external EN, and keep motor output disabled. A calibration sweep invalidates the mechanical reference. No flash is written.")
         ttk.Button(calibrate,text="Start two-direction sweep",command=self.start_calibration).grid(row=2,column=0,sticky="w",pady=6)
@@ -378,7 +425,9 @@ class Studio:
         self.trace_text.set("No recorded trace for this connection.")
         self.calibration_text.set("Calibration not inspected")
         self.cal_text.set("Inspect calibration before starting a new sweep. Uncouple the motor and verify output independently.")
-        for var in (self.position,self.rate,self.torque,self.trial_end,self.cal_current,self.relative_distance): var.set("")
+        for var in (self.position,self.rate,self.torque,self.trial_end,self.relative_distance): var.set("")
+        self.cal_current.set("100");self.cal_ready_text.set("Check readiness before attempting movement.")
+        self.phase_history.clear();self.phase_last=None;self.phase_sample=None;self.draw_phases()
         self.travel_per_rev.set("")
         self.cal_active=False;self.cal_need_step=False;self.cal_sweep=None
         self.lut_active=False;self.lut_transfer=None;self.lut_progress["value"]=0
@@ -570,6 +619,8 @@ class Studio:
             elif self.trial_monitor and self.trial_pending is not None:
                 capture=self.trial_pending
                 self.submit(lambda c:(inspect_trial(c,capture),c.status(),c.run_status()),lambda result:self.trial_progress(capture,result),True)
+            elif self.phase_canvas.winfo_ismapped():
+                self.read_phases(quiet=True)
             else:
                 self.submit(lambda c: (c.status(),c.run_status()), self.update_monitor, True)
         self.root.after(50, self.pump)
@@ -698,6 +749,99 @@ class Studio:
             self.detail_text.set("\n".join(lines))
         self.submit(read,show,quiet=quiet,internal=bool(recovery) and not self.link_uncertain)
 
+    def open_calibration(self):
+        tabs,advanced,book,page=self.calibration_page
+        tabs.select(advanced);book.select(page)
+        if self.connected:self.check_calibration()
+
+    def open_phases(self):
+        tabs,tuning,book,page=self.phase_page
+        tabs.select(tuning);book.select(page)
+        if self.connected:self.read_phases()
+
+    def refresh_pid_preview(self):
+        if not hasattr(self,"pid_preview") or not hasattr(self,"pid_preview_note"):return
+        if getattr(self,"pid_drawing",False):return
+        self.pid_drawing=True
+        try:
+            c=self.pid_preview;c.delete("all")
+            try:values=tuple(int(v.get()) for v in self.pid_preview_vars);rows=visuals.pid_curve(values)
+            except (ValueError,TypeError):
+                self.pid_preview_note.set("Read gains or enter valid integer values.");return
+            for slider,value in zip(self.pid_scales,values):
+                if value>float(slider.cget("to")):slider.configure(to=value)
+                # ttk.Scale.set invokes command; suppress it during entry synchronization.
+                if abs(slider.get()-value)>.5:
+                    cmd=slider.cget("command");slider.configure(command="")
+                    slider.set(value);slider.configure(command=cmd)
+            w=max(200,c.winfo_width());h=max(100,c.winfo_height())
+            left=48;right=w-14;top=22;bottom=h-25;mid=(top+bottom)/2
+            peak=max(values[4],max(abs(v) for row in rows for v in row[1:]),1)
+            c.create_line(left,mid,right,mid,fill="#536477")
+            c.create_text(left-4,top,anchor="e",text=str(round(peak)),fill="#bac6d4")
+            c.create_text(left-4,bottom,anchor="e",text=str(-round(peak)),fill="#bac6d4")
+            for n,(name,color) in enumerate((("P","#60a5fa"),("I","#fbbf24"),("D","#c084fc"),("Output","#34d399")),1):
+                points=[coord for row in rows for coord in (left+(right-left)*row[0]/200,mid-(bottom-top)*row[n]/(2*peak))]
+                c.create_line(*points,fill=color,width=2)
+                c.create_text(left+(n-1)*65,8,anchor="w",text=name,fill=color)
+            c.create_text(left,bottom+10,anchor="w",text="0 ms",fill="#bac6d4")
+            c.create_text(right,bottom+10,anchor="e",text="200 ms",fill="#bac6d4")
+            self.pid_preview_note.set("Calculated P/I/D contributions and limited output for a fixed example error trace. Not a predicted motor response. Kp {:.3f} | Ki {:.3f} | Kd {:.3f} (Q12 converted).".format(*(v/4096 for v in values[:3])))
+        finally:self.pid_drawing=False
+
+    def read_phases(self,quiet=False):
+        if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:return
+        def read(c):
+            b=c.read(p.GET_BENCH)
+            return b
+        def show(raw):
+            b,ab=visuals.phase_feedback(raw)
+            if b["adc_samples"]==self.phase_last:ab=None
+            self.phase_last=b["adc_samples"];self.phase_sample=(b,ab)
+            self.phase_history.append(ab)
+            self.draw_phases()
+        self.submit(read,show,quiet=quiet,internal=self.recovery in ("Diagnostic firmware","Bench diagnostics only"))
+
+    def draw_phases(self):
+        c=self.phase_canvas;c.delete("all")
+        w=max(250,c.winfo_width());h=max(150,c.winfo_height())
+        left=45;right=max(left+50,int(w*.62));top=25;bottom=h-25;mid=(top+bottom)/2
+        rows=list(self.phase_history)
+        peak=max([16]+[abs(v) for row in rows if row is not None for v in row])
+        c.create_line(left,mid,right,mid,fill="#536477")
+        c.create_text(left-4,top,text=str(peak),anchor="e",fill="#bac6d4")
+        c.create_text(left-4,bottom,text=str(-peak),anchor="e",fill="#bac6d4")
+        for n,color in enumerate(("#60a5fa","#fbbf24")):
+            prev=None
+            for i,row in enumerate(rows):
+                if row is None:prev=None;continue
+                pt=(left+(right-left)*i/max(1,len(rows)-1),mid-(bottom-top)*row[n]/(2*peak))
+                if prev:c.create_line(*prev,*pt,width=2,fill=color)
+                prev=pt
+            c.create_text(left+n*75,10,text="Phase "+("A" if n==0 else "B"),anchor="w",fill=color)
+        cx=(right+w)/2;cy=mid;radius=max(15,min((w-right)/2-12,(bottom-top)/2-6))
+        c.create_oval(cx-radius,cy-radius,cx+radius,cy+radius,outline="#536477")
+        c.create_line(cx-radius,cy,cx+radius,cy,fill="#60a5fa")
+        c.create_line(cx,cy-radius,cx,cy+radius,fill="#fbbf24")
+        if self.phase_sample:
+            b,ab=self.phase_sample
+            if ab is None:self.phase_note.set("ADC stale or invalid — no live current vector. Samples: {}. Encoder raw: {}.".format(b["adc_samples"],b["raw_angle"]))
+            else:
+                a,z=ab;scale=max(peak,(a*a+z*z)**.5,1)
+                c.create_line(cx,cy,cx+radius*a/scale,cy-radius*z/scale,fill="#34d399",width=3,arrow="last")
+                self.phase_note.set("Phase A: {:+d} | Phase B: {:+d} raw counts | ADC samples: {}".format(a,z,b["adc_samples"]))
+        else:self.phase_note.set("No phase feedback yet.")
+        c.create_text(cx,bottom+12,text="Current vector",fill="#bac6d4")
+
+    def check_calibration(self):
+        try:current=int(self.cal_current.get())
+        except ValueError:self.cal_ready_text.set("Enter an integer calibration current.");return
+        def show(result):
+            checks,limit=result
+            self.cal_ready_text.set(visuals.checks_text(checks))
+            self.cal_current_note.set("{} of {} configured counts ({:.0f}%). Not amps.".format(current,limit,100*current/max(1,limit)))
+        self.submit(lambda c:visuals.calibration_checks(c,current),show)
+
     def start_calibration(self):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active or self.pending is not None or self.future is not None and not self.quiet:
             self.message.set("Connect and wait for the current operation.");return
@@ -711,7 +855,12 @@ class Studio:
         self.cal_sweep=sweep
         self.cal_active=True;self.cal_need_step=False
         self.cal_text.set("Starting calibration. Verify the shaft is free to turn.")
-        if not self.submit(lambda c:c.write(p.CAL_START,current),internal=True):
+        def begin(c):
+            checks,_=visuals.calibration_checks(c,current)
+            if not all(ok for _,ok,_ in checks):
+                raise ValueError("Calibration blocked: "+"; ".join(why for _,ok,why in checks if not ok))
+            c.write(p.CAL_START,current)
+        if not self.submit(begin,internal=True):
             self.cal_active=False
 
     def calibration_sample(self,status):
