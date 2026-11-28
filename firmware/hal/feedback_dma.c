@@ -22,6 +22,15 @@ void os_feedback_dma_start(const os_board_io *io,uint32_t destination){
     F(0x40021010u,0x80000000u,0x80000000u);
     F(0x40021014u,0x80000u,0x80000u);F(0x400024bcu,1u,1u);F(0x40000c0cu,1u,1u);
 }
+/* The factory disables channel bit 19 when the drive is inactive. Keep
+ * ADC triggering configured, but request one coherent DMA sample per tick. */
+void os_feedback_dma_pause(const os_board_io *io){F(0x40021014u,0x80000u,0);}
+void os_feedback_dma_rearm(const os_board_io *io){
+    if(!(R(0x40021014u)&0x80000u)){
+        F(0x40021014u,0x70000u,0);F(0x400024b4u,0x20u,0);
+        F(0x40021014u,0x80000u,0x80000u);
+    }
+}
 void os_feedback_dma_stop(const os_board_io *io){
     F(0x400024bcu,1u,0);
     F(0x40021014u,0x80000u,0);F(0x40021014u,0x70000u,0);F(0x400024b4u,0x20u,0);

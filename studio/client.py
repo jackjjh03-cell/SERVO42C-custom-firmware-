@@ -10,6 +10,10 @@ class LinkError(Exception):
     """Transport failed; the outcome of a sent write may be unknown."""
 
 
+class ReplyTimeout(LinkError):
+    """No matching reply received; only read-only requests may be retried."""
+
+
 class DeviceRejected(Exception):
     def __init__(self, opcode, status):
         self.opcode, self.status = opcode, status
@@ -82,6 +86,8 @@ class ControllerClient:
         self.clock = clock
         self.sequence = 0
         self.reader = FrameReader()
+        self.read_retries=0
+        self.transactions=0
         if timeout <= 0:
             raise ValueError("timeout must be positive")
 
@@ -112,6 +118,9 @@ class ControllerClient:
         seq = self.sequence
         self.sequence = (seq + 1) & 255
         packet = p.frame(seq, opcode, payload)
+        # Allow the final TC IRQ to return the pin to receive mode.
+        if self.transactions:time.sleep(0.003)
+        self.transactions+=1
         # A partial old frame must not consume the next transaction's response.
         self.reader.buffer.clear()
         try:
@@ -131,11 +140,16 @@ class ControllerClient:
             raise
         except Exception as exc:
             raise LinkError("serial I/O failed; command outcome unknown") from exc
-        raise LinkError("reply timeout for command {}; not retried".format(opcode))
+        raise ReplyTimeout("reply timeout for command {}".format(opcode))
 
     def read(self, opcode):
         fmt = READ_FORMATS[opcode]
-        data = self.request(opcode)
+        try:data = self.request(opcode)
+        except ReplyTimeout:
+            # Retry only read-only requests, once, with a new sequence.
+            self.read_retries+=1
+            time.sleep(0.025)
+            data = self.request(opcode)
         if len(data) != fmt.size:
             raise LinkError("unexpected reply size for command {}".format(opcode))
         return fmt.unpack(data)

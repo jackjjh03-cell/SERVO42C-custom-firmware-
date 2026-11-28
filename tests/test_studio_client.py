@@ -57,6 +57,18 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(port.writes), 1)
         self.assertEqual(p.decode(port.writes[0])[2], p.POSITION_DATA.pack(1000))
 
+    def test_read_timeout_recovers_once(self):
+        seen=[]
+        def respond(seq,op,data):
+            seen.append(seq)
+            return [] if len(seen)==1 else [reply(seq,op,bytes((0,1,1,0)))]
+        client,port=self.client(respond)
+        self.assertEqual(client.read(p.HELLO),(0,1,1,0))
+        self.assertEqual(seen,[0,1]);self.assertEqual(client.read_retries,1)
+    def test_read_timeout_is_bounded(self):
+        client,port=self.client(lambda *args:[])
+        with self.assertRaises(LinkError):client.read(p.HELLO)
+        self.assertEqual(len(port.writes),2)
     def test_rejection(self):
         client, port = self.client(lambda seq, op, data: [reply(seq, op, status=2)])
         with self.assertRaises(DeviceRejected) as ctx:

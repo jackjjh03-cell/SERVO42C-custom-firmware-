@@ -52,7 +52,7 @@ Use a serial adapter appropriate for the controller's UART electrical levels, wi
 
 Select the serial port and click **Connect**. Studio identifies the controller and reads its state without automatically arming it or sending motion commands.
 
-If communication is lost, Studio marks the connection state as unknown and blocks ordinary commands until recovery or reconnection. It does not automatically resend failed writes. A serial disable command depends on a functioning connection and is not an emergency stop.
+If communication is lost, Studio marks the connection state as unknown and blocks ordinary commands until recovery or reconnection. It does not automatically resend failed writes. A read-only request with no matching response is retried once using a fresh sequence number; report counters show how often this happens. A serial disable command depends on a functioning connection and is not an emergency stop.
 
 ## Diagnostic firmware
 

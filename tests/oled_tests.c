@@ -54,9 +54,9 @@ int main(void){fake f={0};os_board_io io={&f,read,write,0,delay};
     assert(!motor_key(&b,2)&&b.screen==OS_OLED_DIAG);
     assert(!motor_key(&b,4)&&b.selected==1&&b.screen==OS_OLED_SETUP);
     assert(!motor_key(&b,1)&&b.selected==2);
-    assert(motor_key(&b,2)==OS_OLED_MODE&&b.screen==OS_OLED_STATUS);
+    assert(motor_key(&b,2)==OS_OLED_ACK&&b.screen==OS_OLED_STATUS);
     assert(!motor_key(&b,4)&&b.selected==0);
-    for(unsigned nkey=1;nkey<=3u;nkey++)assert(!motor_key(&b,1)&&b.selected==nkey);
+    for(unsigned nkey=1;nkey<=2u;nkey++)assert(!motor_key(&b,1)&&b.selected==nkey);
     assert(motor_key(&b,2)==OS_OLED_ACK&&b.screen==OS_OLED_STATUS);
     assert(!motor_key(&b,4)&&b.screen==OS_OLED_SETUP);
     assert(!motor_key(&b,3)&&b.selected==0); /* chord ignored */
@@ -74,9 +74,10 @@ int main(void){fake f={0};os_board_io io={&f,read,write,0,delay};
     bench_key(&diag,3,false);assert(diag.screen==OS_BENCH_POWER);
     /* Top item is the exact inverse of the same label on the following row. */
     uint8_t top[72],row[72];
-    for(unsigned mode=0;mode<2u;mode++)for(unsigned sel=0;sel<4u;sel++){
+    for(unsigned mode=0;mode<2u;mode++)for(unsigned sel=0;sel<(mode?4u:3u);sel++){
+        unsigned count=mode?4u:3u;
         os_oled_menu_render((uint8_t)sel,mode!=0,0,top);
-        os_oled_menu_render((uint8_t)((sel+3u)&3u),mode!=0,1,row);
+        os_oled_menu_render((uint8_t)((sel+count-1u)%count),mode!=0,1,row);
         for(unsigned px=0;px<72u;px++)assert((unsigned)top[px]+row[px]==255u);
         assert(top[0]==255u&&row[0]==0);
     }

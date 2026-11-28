@@ -14,6 +14,11 @@ int main(void){fake f={0};os_board_io io={&f,read,write,0,0};
     assert(read(&f,0x400024bcu)&1u); /* JQR TIM0 trigger, not just the timer master signal */
     write(&f,0x40021014u,read(&f,0x40021014u)|0x50000u);
     assert(os_feedback_dma_complete(&io));assert(!os_feedback_dma_complete(&io));
+    os_feedback_dma_pause(&io);assert(!(read(&f,0x40021014u)&0x80000u));
+    assert(read(&f,0x400024bcu)&1u);assert(read(&f,0x40000c0cu)&1u);
+    os_feedback_dma_rearm(&io);assert(read(&f,0x40021014u)&0x80000u);
+    write(&f,0x40021014u,read(&f,0x40021014u)|0x50000u);
+    os_feedback_dma_rearm(&io);assert(os_feedback_dma_complete(&io));
     os_feedback_dma_stop(&io);assert(!(read(&f,0x40021014u)&0x80000u));assert(!(read(&f,0x400024bcu)&1u));
     os_feedback_dma_start(&io,0x20000100u);assert(read(&f,0x400024bcu)&1u);
     os_controller c;os_init(&c);os_bench b={.ms=0x12345678,.core_hz=48000000,.adc_samples=99,.raw_angle=16383,.offset1=2048,.offset2=2000,.flags=15};

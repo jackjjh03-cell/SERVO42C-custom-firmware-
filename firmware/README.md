@@ -42,7 +42,7 @@ Settings are grouped into Protection, PID, Motion, Drive and Travel. Studio can 
 
 The controller also supports read-only engineering diagnostics, bounded trace capture and encoder calibration commands. Studio handles the larger tasks such as comparing PID trials and generating the encoder correction table.
 
-The OLED provides operating state, mode, position, load, fault/reference information, a highlighted scrolling menu for mode selection and fault acknowledgment. Diagnostic pages show encoder, ADC and board status information.
+The OLED provides operating state, mode, position, load, fault/reference information, a highlighted scrolling menu for status, diagnostics and fault acknowledgment; operating mode is selected in Studio. Diagnostic pages show encoder, ADC and board status information.
 
 ## Target memory layout
 

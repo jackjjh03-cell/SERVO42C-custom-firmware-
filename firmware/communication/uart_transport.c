@@ -18,11 +18,18 @@ bool os_uart_init(os_uart *u,const os_board_io *io,uint32_t peripheral_hz,uint32
 }
 void os_uart_irq(os_uart *u,const os_board_io *io,uint32_t now_ms){
     uint32_t flags=R(U+0x10);
-    if(flags&2u){
+    /* TC can remain set while its interrupt is disabled. In receive
+     * mode it must not swallow RX bytes or reset the incoming frame. */
+    if(u->tx_len&&(flags&2u)){
         if(u->tx_next<u->tx_len){F(U,255u,u->tx[u->tx_next]);u->tx_next++;F(U+0x14,2u,0);}
         else{u->tx_len=0;u->tx_next=0;receive(io);os_stream_reset(&u->rx);}
-    }else if(flags&1u){
+    }else if(!u->tx_len&&(flags&0x15u)){
         uint8_t byte=(uint8_t)R(U);
+        if(flags&0x14u){
+            if(!u->ready)os_stream_reset(&u->rx);
+            if(u->dropped!=UINT32_MAX)u->dropped++;
+            F(U+0x14,0x15u,0);return;
+        }
         if(u->ready||u->tx_len){if(u->dropped!=UINT32_MAX)u->dropped++;}
         else{size_t n=os_stream_feed(&u->rx,byte,now_ms);if(n)u->ready=(uint8_t)n;}
         F(U+0x14,1u,0);

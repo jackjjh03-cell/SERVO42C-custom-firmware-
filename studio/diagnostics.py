@@ -63,6 +63,7 @@ def collect_snapshot(client,current=0):
         lines.extend(("", "Calibration readiness (firmware):",visuals.checks_text(checks)))
     else:
         lines.extend(("", "Calibration readiness: unavailable (old firmware or failed read)."))
+    lines.append("Host serial transactions: {} | Read timeout retries: {}".format(getattr(client,"transactions","unknown"),getattr(client,"read_retries","unknown")))
     if link_error:lines.append("Connection uncertain: "+link_error)
     return "\n".join(lines),checks,limit,link_error
 

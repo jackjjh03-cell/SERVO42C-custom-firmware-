@@ -114,6 +114,9 @@ void current_irq(void){
 #if OS_MOTOR_RUNTIME
     uint32_t start=timing_start();
 #endif
+    /* Disabled output: one DMA sequence per position tick. Freeze the
+     * buffer before reading it; idle acquisition must not starve UART. */
+    if(!OS_MOTOR_RUNTIME||!run.gate.enabled)os_feedback_dma_pause(&io);
     /* Read completed DMA words before clearing the completion flags. */
     if(((REG(0x40021014u)>>16)&7u)==5u){
         __asm volatile("dmb":::"memory");
@@ -136,9 +139,13 @@ void current_irq(void){
     if(run.gate.enabled&&(late||((REG(0x40021014u)>>16)&7u)!=0u))timing_trip();
     if(trace.running&&(!run.gate.enabled||run.drive.pending_fault))trace.unqualified=true;
 #endif
+    if(!OS_MOTOR_RUNTIME||!run.gate.enabled){os_feedback_dma_pause(&io);REG(0xe000e280u)=1u<<4;}
 }
 void systick_irq(void){
     ticks++;
+#if !OS_MOTOR_RUNTIME
+    if(run.drive.configured)os_feedback_dma_rearm(&io);
+#endif
 #if OS_MOTOR_RUNTIME
     if(!run.drive.configured)return;
     uint32_t start=timing_start();
@@ -162,6 +169,7 @@ void systick_irq(void){
         timing_trip();
         if(recording)trace.unqualified=true;
     }
+    if(!run.gate.enabled)os_feedback_dma_rearm(&io);
 #endif
 }
 void uart_irq(void){os_uart_irq(&uart,&io,ticks);}
@@ -343,6 +351,9 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
+            /* ARM/CAL_START starts with inactive compares. Restore full-rate
+             * feedback before releasing the serialized command. */
+            if(run.gate.enabled)os_feedback_dma_rearm(&io);
             if(len)(void)os_uart_send(&uart,&io,out,len);
             /* Save pauses SysTick, so do not mix flash maintenance with command timing. */
             if(in[4]!=OS_SAVE_SETTINGS&&!(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH)&&timing_end(2,start)&&run.gate.enabled)timing_trip();
@@ -363,8 +374,7 @@ void os_target_main(void){
             if(old!=buttons.screen||selected!=buttons.selected||action){page=0;display_tick=now_display-40u;}
             if(action&&status==OS_BOARD_OK&&!(sweep.flags&OS_CAL_ACTIVE)&&!upload.active){
                 m=lock();service_enable_edge();os_run_enable(&run,&io,input_enabled());
-                if(action==OS_OLED_MODE)(void)os_run_select_mode(&run,run.drive.control.mode==OS_OPEN_LOOP?OS_STEP_DIR:(os_mode)(run.drive.control.mode+1));
-                else (void)os_run_ack(&run);
+                if(action==OS_OLED_ACK)(void)os_run_ack(&run);
                 unlock(m);
             }
 #else
