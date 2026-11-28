@@ -53,6 +53,21 @@ def save(client):
     if not loaded:raise ValueError("Save not verified; inspect controller.")
     return generation
 
+def prepare_lut(client,expected_drive,cancelled=lambda:False):
+    # The table must belong to the same motor configuration that was used
+    # for the sweep. Save RAM settings before any LUT journal/erase command.
+    if cancelled():raise ValueError('Programming cancelled; calibration table unchanged.')
+    status,run=prepare(client)
+    reasons=visuals.storage_blockers(status,run,program=True)
+    if reasons:raise ValueError(' '.join(reasons))
+    if client.read(p.LUT_STATUS)[1]:raise ValueError('Abort the existing transfer before restarting.')
+    if expected_drive is None or tuple(client.read(p.GET_DRIVE))!=tuple(expected_drive):
+        raise ValueError('Drive configuration changed since sweep. Run a new calibration before programming.')
+    if cancelled():raise ValueError('Programming cancelled; calibration table unchanged.')
+    try:generation=save(client)
+    except DeviceRejected as exc:raise ValueError('Configuration flash save rejected: '+str(exc)+'. Sweep retained; calibration table not written.') from exc
+    return generation
+
 def release(client):
     run=client.run_status()
     if run["flags"]&p.RUN_SOFTWARE_HOLD:client.write(p.SET_ENABLE_HOLD,0)

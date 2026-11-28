@@ -51,7 +51,10 @@ uint16_t os_cal_blockers(const os_cal_sweep *s,const os_run *r,bool raw_valid){
         (r->teaching?4u:0u) | ((!r->enable||r->software_hold)?8u:0u) |
         (!r->adc_good?16u:0u) | (!raw_valid?32u:0u) |
         (!r->tick_seen?64u:0u) | (!r->drive.configured?128u:0u) |
-        (!c->hal_validated?256u:0u) | (c->limits.enabled?512u:0u) |
+        /* Bit 8 was the saved-at-boot interlock. A sweep uses validated RAM
+         * settings and independent hardware guards, not calibrated motion.
+         * Normal ARM retains the boot validation requirement. */
+        (c->limits.enabled?512u:0u) |
         ((c->faults&~(uint32_t)(OS_F_ENCODER|OS_F_REFERENCE))?1024u:0u) |
         (r->drive.pending_fault?2048u:0u) | (r->drive.inhibit_requested?4096u:0u));
 }

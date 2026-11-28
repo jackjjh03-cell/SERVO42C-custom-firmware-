@@ -39,14 +39,16 @@ BLOCKERS=(
     ("Raw encoder","No valid raw encoder sample."),
     ("Control tick","Wait for a fresh position control tick."),
     ("Drive configured","Drive configuration is unavailable."),
-    ("Settings loaded at boot","Click Prepare & save configuration, then power cycle and reconnect."),
+    ("Settings loaded at boot","Older firmware requires saved settings before a sweep. Update MOTOR firmware to calibrate directly."),
     ("Travel limits off","Disable travel limits for the unloaded sweep."),
     ("Latched faults","A fault other than encoder/reference prevents calibration."),
     ("Pending faults","A pending fault prevents calibration."),
     ("Inhibit request","Disable output and resolve the inhibit before continuing."),
 )
 def firmware_checks(mask,limit,current):
-    checks=[(name,not bool(mask&(1<<i)),why) for i,(name,why) in enumerate(BLOCKERS)]
+    # Bit 8 is retired for the initial sweep; still honor older firmware
+    # which explicitly reports this bit as a blocker.
+    checks=[(name,not bool(mask&(1<<i)),why) for i,(name,why) in enumerate(BLOCKERS) if i!=8 or mask&256]
     if mask&~8191:checks.append(("Unknown blocker",False,"Update Studio to match firmware."))
     checks.append(("Current request",0<current<=limit,"Choose a positive current within the phase limit."))
     return checks

@@ -32,9 +32,9 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     for(uint8_t geom=25;geom<=50;geom+=25){
         init(&s,&r,&io,geom);uint32_t t=UINT32_MAX-50u;
         assert(os_cal_blockers(&s,&r,true)==0);
-        r.adc_good=false;r.drive.control.hal_validated=false;assert(os_cal_blockers(&s,&r,true)==(16u|256u));
+        r.adc_good=false;r.drive.control.hal_validated=false;assert(os_cal_blockers(&s,&r,true)==16u);
         assert(cmd(&s,&r,&io,t,OS_CAL_READINESS,0)==OS_OK);assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);
-        r.adc_good=true;r.drive.control.hal_validated=true;
+        r.adc_good=true;assert(!r.drive.control.hal_validated&&os_cal_blockers(&s,&r,true)==0);
         assert(cmd(&s,&r,&io,t,OS_CAL_START,501)==OS_REJECTED);
         r.drive.control.limits.enabled=true;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);r.drive.control.limits.enabled=false;
         r.drive.control.faults|=OS_F_ELECTRICAL;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);r.drive.control.faults=OS_F_ENCODER;
@@ -49,6 +49,7 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
             assert((s.phase&1023u)==(knot*(geom==25?256u:512u)&1023u));
         }
         assert(s.flags==(OS_CAL_DONE|OS_CAL_READY)&&!r.gate.enabled&&r.drive.control.position_lost);
+        assert(!r.drive.control.hal_validated&&!os_run_arm(&r,&io));
         assert(cmd(&s,&r,&io,t,OS_CAL_STATUS,0)==OS_OK);
     }
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);

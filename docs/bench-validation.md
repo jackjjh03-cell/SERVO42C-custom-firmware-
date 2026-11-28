@@ -38,3 +38,6 @@ The factory current controller uses the hardware divider at 0x40021800–0x40021
 
 ### Guided setup transaction
 Studio automatically verifies output off, asserts software EN inhibit, confirms effective EN inactive, and only then changes configuration or writes flash. No automatic arming. Explicit Arm/Start sweep releases software inhibit and checks physical EN. Electrical recovery with missing calibration uses an independent healthy idle dwell and clears only the electrical bit, preserving encoder interlock. An active electrical fault still blocks movement and settings.
+
+### First calibration without saved settings
+The initial sweep no longer requires a settings record to have been loaded at boot (readiness bit 8 is retired). The validated RAM drive configuration, fresh feedback, external enable, inactive travel limits and all electrical/timing protections remain mandatory. Normal ARM is unchanged. Studio checks the drive configuration against the sweep snapshot, saves settings with effective EN inhibited, and only then begins the LUT transaction. The user reboots once after both records are verified. A rejected save leaves the sweep in RAM and does not erase the LUT.

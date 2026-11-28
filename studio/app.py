@@ -332,7 +332,7 @@ class Studio:
         ttk.Button(search,text="Apply suggested gains to RAM",command=self.apply_suggested).grid(row=4,column=0,sticky="w",pady=5)
         ttk.Label(search,textvariable=self.search_text,justify="left",wraplength=850).grid(row=5,column=0,columnspan=3,sticky="w",pady=12)
         calibrate = ttk.Frame(advanced_tabs, padding=10); advanced_tabs.add(calibrate,text="Calibration")
-        self.cal_active=False; self.cal_need_step=False; self.cal_sweep=None
+        self.cal_active=False; self.cal_need_step=False; self.cal_sweep=None;self.cal_sweep_drive=None
         self.lut_active=False; self.lut_transfer=None
         self.calibration_page=(tabs,advanced,advanced_tabs,calibrate)
         ttk.Label(calibrate,text="Motor commissioning",style="Heading.TLabel").pack(anchor="w")
@@ -343,9 +343,9 @@ class Studio:
         controls=ttk.Frame(calibrate);controls.pack(fill="x",pady=(5,2))
         ttk.Label(controls,text="1. Prepare",style="Heading.TLabel").pack(side="left")
         ttk.Button(controls,text="Refresh checks",command=self.check_calibration).pack(side="right")
-        ttk.Button(controls,text="Prepare & save configuration",command=self.save).pack(side="right",padx=4)
+        ttk.Button(controls,text="Save settings (optional)",command=self.save).pack(side="right",padx=4)
         ttk.Button(controls,text="Drive settings",command=lambda:(tabs.select(settings),inner.select(3))).pack(side="right",padx=4)
-        ttk.Label(calibrate,text="Settings and programming automatically inhibit output. Starting an unloaded sweep releases that inhibit only after confirmation.",wraplength=740).pack(anchor="w",pady=3)
+        ttk.Label(calibrate,text="Start directly when readiness passes. Save & program stores both settings and calibration; reboot only after programming.",wraplength=740).pack(anchor="w",pady=3)
         ttk.Label(calibrate,textvariable=self.cal_ready_summary,wraplength=780).pack(anchor="w")
         readiness=ttk.Frame(calibrate);readiness.pack(fill="both",expand=True,pady=3)
         self.cal_tree=ttk.Treeview(readiness,columns=("check","result","action"),show="headings",height=4)
@@ -379,7 +379,7 @@ class Studio:
         ttk.Label(program,text="3. Store calibration",style="Heading.TLabel").pack(side="left")
         ttk.Button(program,text="Copy diagnostics",command=self.copy_diagnostics).pack(side="right")
         programbar=ttk.Frame(calibrate);programbar.pack(fill="x",pady=3)
-        self.cal_program_button=ttk.Button(programbar,text="Program & verify",command=self.start_lut,style="Primary.TButton",state="disabled")
+        self.cal_program_button=ttk.Button(programbar,text="Save & program calibration",command=self.start_lut,style="Primary.TButton",state="disabled")
         self.cal_program_button.pack(side="left")
         ttk.Button(programbar,text="Export table",command=self.export_calibration).pack(side="left",padx=4)
         ttk.Button(programbar,text="Abort write",command=self.abort_lut).pack(side="left")
@@ -499,7 +499,7 @@ class Studio:
         self.cal_current.set("100");self.reset_readiness()
         self.phase_history.clear();self.phase_last=None;self.phase_sample=None;self.draw_phases()
         self.travel_per_rev.set("")
-        self.cal_active=False;self.cal_need_step=False;self.cal_sweep=None
+        self.cal_active=False;self.cal_need_step=False;self.cal_sweep=None;self.cal_sweep_drive=None
         self.lut_active=False;self.lut_transfer=None;self.lut_progress["value"]=0
         self.sweep_progress["value"]=0;self.cal_program_button.configure(state="disabled")
         self.trial_text.set('No comparison trials for this connection.')
@@ -1061,7 +1061,7 @@ class Studio:
             self.check_calibration();return
         if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available."):
             return
-        self.cal_sweep=sweep
+        self.cal_sweep=sweep;self.cal_sweep_drive=None
         self.cancel_calibration.clear()
         self.cal_active=True;self.cal_need_step=False
         self.cal_start_button.configure(state="disabled");self.cal_program_button.configure(state="disabled");self.sweep_progress["value"]=0
@@ -1070,14 +1070,16 @@ class Studio:
             if not self.cancel_calibration.is_set():commissioning.release(c)
             checks,limit=visuals.calibration_checks(c,current)
             if all(ok for _,ok,_ in checks) and not self.cancel_calibration.is_set():
-                c.write(p.CAL_START,current)
-                return checks,limit,True
-            return checks,limit,False
+                drive=tuple(c.read(p.GET_DRIVE))
+                if not self.cancel_calibration.is_set():
+                    c.write(p.CAL_START,current)
+                    return checks,limit,True,drive
+            return checks,limit,False,None
         def started(result):
-            checks,limit,active=result
+            checks,limit,active,drive=result
             # A concurrent urgent stop always wins over a delayed acknowledgement.
             if not self.cal_active:return
-            self.cal_active=active
+            self.cal_active=active;self.cal_sweep_drive=drive
             self.cal_ready_limit=limit;self.render_cal_checks(checks)
             self.cal_text.set("Sweep started. Keep clear of the shaft." if active else "Sweep not started. Resolve the blocked readiness checks.")
         if not self.submit(begin,started,internal=True):
@@ -1090,7 +1092,7 @@ class Studio:
         self.sweep_progress["value"]=status[0]
         if self.cal_sweep.lut is not None:
             self.cal_active=False;self.cal_program_button.configure(state="normal")
-            self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Click Program & verify; Studio automatically inhibits EN. Board flash has not been changed.".format(self.cal_sweep.peak))
+            self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Click Save & program calibration. Studio stores settings automatically. Board flash has not been changed.".format(self.cal_sweep.peak))
         else:
             self.cal_text.set("Collecting calibration knot {} / 400. Motor energized; use independent hardware stop if necessary.".format(status[0]))
 
@@ -1116,23 +1118,22 @@ class Studio:
             self.message.set("Connect and wait for the current operation.");return
         if self.cal_sweep is None or self.cal_sweep.lut is None:
             self.message.set("Complete a valid sweep on this controller first.");return
-        if not messagebox.askyesno("Replace calibration LUT","This replaces the board-specific lookup table. Keep a full original flash backup and recovery programmer. Studio will inhibit EN automatically. Keep the motor uncoupled and do not remove power. Restore the original backup before returning to factory or older firmware. Continue?"):
+        if not messagebox.askyesno("Replace calibration LUT","This replaces the board-specific lookup table. Keep a full original flash backup and recovery programmer. Studio will inhibit EN, save the active motor configuration, and then program the calibration. Keep the motor uncoupled and do not remove power. Restore the original backup before returning to factory or older firmware. Continue?"):
             return
+        expected_drive=self.cal_sweep_drive
         def preflight(c):
-            status,run=commissioning.prepare(c)
-            reasons=visuals.storage_blockers(status,run,program=True)
-            if not c.read(p.GET_STORAGE)[0]:reasons.append("Save settings before programming.")
-            if c.read(p.LUT_STATUS)[1]:reasons.append("Abort the existing transfer before restarting.")
-            return reasons
-        def ready(reasons):
-            if reasons:
-                self.cal_text.set("Not programmed: "+" ".join(reasons));return
+            try:return commissioning.prepare_lut(c,expected_drive,self.cancel_calibration.is_set),None
+            except ValueError as exc:return None,str(exc)
+        def ready(result):
+            generation,error=result
+            if error:
+                self.cal_text.set("Not programmed: "+error);self.message.set(error);return
             # The transfer independently rechecks EN and storage before its first write.
             if self.cancel_calibration.is_set() or not self.connected or self.link_uncertain:return
             self.lut_transfer=LutTransfer(self.cal_sweep.lut);self.lut_active=True
             self.cal_start_button.configure(state="disabled");self.cal_program_button.configure(state="disabled")
             self.lut_progress["value"]=0
-            self.cal_text.set("Programming calibration. Output must remain disabled.")
+            self.cal_text.set("Settings saved (generation {}). Programming calibration; keep power on.".format(generation))
         self.cancel_calibration.clear()
         self.submit(preflight,ready)
 
@@ -1141,7 +1142,7 @@ class Studio:
         count,done=result;self.lut_progress["value"]=count
         if done:
             self.lut_active=False
-            self.cal_text.set("Calibration programmed and verified. Reboot the controller to validate the new table; Studio will inhibit EN for fault acknowledgment and reference setup. Mechanical reference is invalid until confirmed.")
+            self.cal_text.set("Settings and calibration programmed and verified. Power cycle once, reconnect and confirm the table. Mechanical reference is invalid until confirmed.")
         else:
             self.cal_text.set("Programming LUT: {} / 32768 bytes acknowledged. Keep power on and EN inactive.".format(count))
 
@@ -1151,7 +1152,7 @@ class Studio:
         def aborted(_):
             if self.cal_sweep is not None and self.cal_sweep.lut is not None and not self.link_uncertain and not self.recovery:
                 self.cal_program_button.configure(state="normal")
-            self.cal_text.set("Abort acknowledged. A partial table remains invalid. Program & verify restarts from the beginning.")
+            self.cal_text.set("Abort acknowledged. A partial table remains invalid. Save & program calibration restarts from the beginning.")
         self.submit(lambda c:c.write(p.LUT_ABORT),aborted,urgent=True)
         self.cal_text.set("Abort requested. Verify the controller before restarting.")
 

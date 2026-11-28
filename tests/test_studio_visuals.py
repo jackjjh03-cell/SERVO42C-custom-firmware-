@@ -25,6 +25,8 @@ class VisualTests(unittest.TestCase):
         checks=visuals.firmware_checks(16|256,500,100)
         self.assertEqual([name for name,ok,_ in checks if not ok],["Current feedback","Settings loaded at boot"])
         self.assertFalse(visuals.firmware_checks(0,500,501)[-1][1])
+        self.assertNotIn('Settings loaded at boot',[name for name,_,_ in visuals.firmware_checks(0,500,100)])
+        self.assertTrue(all(ok for _,ok,_ in visuals.firmware_checks(0,500,100)))
 
     def test_storage_preflight(self):
         status={"state":3,"faults":8}

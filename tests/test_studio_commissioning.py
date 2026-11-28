@@ -18,6 +18,8 @@ class Controller:
             self.generation+=1
     def read(self,op):
         if op==p.GET_STORAGE:return (bool(self.generation),0,self.generation)
+        if op==p.GET_DRIVE:return (16,1000,500,2048,300,25,0,600,0)
+        if op==p.LUT_STATUS:return (0,0,p.LUT_LEGACY)
         raise AssertionError(op)
 
 @patch('studio.commissioning.time.sleep',lambda _:None)
@@ -46,5 +48,18 @@ class CommissioningTests(unittest.TestCase):
         d=Controller(faults=24)
         with self.assertRaises(ValueError):c.save(d)
         self.assertNotIn(p.SAVE_SETTINGS,[op for op,_ in d.writes])
+    def test_first_sweep_program_prepares_storage(self):
+        d=Controller()
+        self.assertEqual(c.prepare_lut(d,d.read(p.GET_DRIVE)),1)
+        self.assertEqual(d.writes,[(p.SET_ENABLE_HOLD,(1,)),(p.SAVE_SETTINGS,())])
+        self.assertTrue(d.flags&64)
+    def test_changed_drive_never_saves_for_lut(self):
+        d=Controller()
+        with self.assertRaises(ValueError):c.prepare_lut(d,(1,))
+        self.assertNotIn(p.SAVE_SETTINGS,[op for op,_ in d.writes])
+    def test_cancelled_lut_never_writes(self):
+        d=Controller()
+        with self.assertRaises(ValueError):c.prepare_lut(d,d.read(p.GET_DRIVE),lambda:True)
+        self.assertEqual(d.writes,[])
     def test_start_only_manages_inhibit(self):
         self.assertEqual(c.sweep_checks([("External enable",False,""),("Current feedback",False,"")],{"flags":64}),[("External enable",True,""),("Current feedback",False,"")])
