@@ -18,6 +18,7 @@ from .trial_capture import begin_trial, finish_trial, inspect_trial, apply_trial
 from .sweep import Sweep
 from .lut_transfer import LutTransfer
 from . import profiles, units
+from .presentation import MODE_LABELS, drive_summary, metric_values, relative_target
 
 GROUPS = (
     ("Protection", p.GET_CONFIG, p.SET_CONFIG, ("Following error (counts)", "Stall error (counts)", "Stall speed (counts/s)", "Stall load (permille)", "Fault dwell (ms)", "Clear dwell (ms)", "Policy (0 monitor, 1 warn, 2 protect)")),
@@ -53,11 +54,27 @@ class Studio:
         self.history = deque(maxlen=1200)
         self.config_vars = []
         self.start = time.monotonic()
-        root.title("OpenSERVO42C Studio — development")
+        root.title("OpenSERVO42C Studio")
         root.geometry("{}x{}".format(min(980, max(700, root.winfo_screenwidth()-40)), min(700, max(480, root.winfo_screenheight()-100))))
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure("TFrame", background="#20252d")
+        style.configure("TButton", background="#354252", foreground="#f1f5f9", padding=(10,6), borderwidth=0)
+        style.map("TButton", background=[("disabled","#2a3039"),("active","#465a71"),("pressed","#273343")], foreground=[("disabled","#88929f")])
+        style.configure("Primary.TButton", background="#2465a3", foreground="white")
+        style.map("Primary.TButton", background=[("active","#347bbd"),("pressed","#1c4d7d")])
+        style.configure("Stop.TButton", background="#9e3d42", foreground="white")
+        style.map("Stop.TButton", background=[("active","#bd5055"),("pressed","#793035")])
+        style.configure("TEntry", fieldbackground="#151a21", foreground="#f1f5f9", insertcolor="white", padding=5)
+        style.configure("TCombobox", fieldbackground="#151a21", foreground="#f1f5f9", arrowcolor="#e2e8ef", padding=5)
+        style.map("TCombobox", fieldbackground=[("readonly","#151a21")], foreground=[("readonly","#f1f5f9")])
+        style.configure("TCheckbutton", background="#20252d", foreground="#e2e8ef")
+        style.map("TCheckbutton", background=[("active","#303844")])
+        style.configure("Metric.TFrame", background="#29323e")
+        style.configure("MetricLabel.TLabel", background="#29323e", foreground="#bac6d4", font=("TkDefaultFont",10))
+        style.configure("MetricValue.TLabel", background="#29323e", foreground="#f1f5f9", font=("TkDefaultFont",19,"bold"))
+        style.configure("Heading.TLabel", font=("TkDefaultFont",15,"bold"))
+        style.configure("TNotebook.Tab", padding=(14,8))
         style.configure("TLabel", background="#20252d", foreground="#e2e8ef")
         style.configure("TLabelframe", background="#20252d", foreground="#e2e8ef")
         style.configure("TLabelframe.Label", background="#20252d", foreground="#e2e8ef")
@@ -72,18 +89,28 @@ class Studio:
         self.port_picker=ttk.Combobox(bar,textvariable=self.port,width=18)
         self.port_picker.pack(side="left",padx=5)
         ttk.Button(bar,text="Refresh ports",command=self.refresh_ports).pack(side="left",padx=4)
-        ttk.Button(bar, text="Connect", command=self.connect).pack(side="left")
+        ttk.Button(bar, text="Connect", command=self.connect, style="Primary.TButton").pack(side="left")
         ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
-        ttk.Button(bar, text="Disable output", command=self.disable).pack(side="right")
+        ttk.Button(bar, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
         ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
-        ttk.Label(root, textvariable=self.message, padding=10, wraplength=940).pack(fill="x")
+        ttk.Label(root, textvariable=self.message, padding=10, wraplength=680).pack(side="bottom",fill="x")
         tabs = ttk.Notebook(root); tabs.pack(fill="both", expand=True, padx=10, pady=5)
-        monitor = ttk.Frame(tabs, padding=12); tabs.add(monitor, text="Monitor")
+        monitor = ttk.Frame(tabs, padding=12); tabs.add(monitor, text="Dashboard")
         self.status_text = tk.StringVar(value="No controller data")
-        ttk.Label(monitor, textvariable=self.status_text, justify="left").pack(anchor="w")
+        ttk.Label(monitor, text="Motor overview", style="Heading.TLabel").pack(anchor="w", pady=(0,7))
+        metrics=ttk.Frame(monitor);metrics.pack(fill="x",pady=(0,8))
+        self.metric_vars=[]
+        for i,label in enumerate(("Actual position","Target position","Following error","Speed","Load")):
+            metrics.columnconfigure(i,weight=1,uniform="metric")
+            tile=ttk.Frame(metrics,style="Metric.TFrame",padding=8)
+            tile.grid(row=0,column=i,sticky="nsew",padx=(0,4))
+            ttk.Label(tile,text=label,style="MetricLabel.TLabel").pack(anchor="w")
+            var=tk.StringVar(value="—");self.metric_vars.append(var)
+            ttk.Label(tile,textvariable=var,style="MetricValue.TLabel").pack(anchor="w")
+        ttk.Label(monitor, textvariable=self.status_text, justify="left",wraplength=850).pack(anchor="w")
         unit_bar=ttk.Frame(monitor);unit_bar.pack(fill="x",pady=5)
-        self.display_unit=tk.StringVar(value="Counts");self.travel_per_rev=tk.StringVar(value="")
+        self.display_unit=tk.StringVar(value="Revolutions");self.travel_per_rev=tk.StringVar(value="")
         ttk.Label(unit_bar,text="Display units").pack(side="left")
         unit_menu=ttk.Combobox(unit_bar,textvariable=self.display_unit,values=units.UNITS,state="readonly",width=14)
         unit_menu.pack(side="left",padx=4);unit_menu.bind("<<ComboboxSelected>>",lambda _:self.update_units())
@@ -109,9 +136,9 @@ class Studio:
         ttk.Label(monitor,textvariable=self.graph_caption).pack(anchor="w")
         ttk.Button(monitor, text="Export recent samples to CSV", command=self.export_csv).pack(anchor="w", pady=5)
         motion = ttk.Frame(tabs, padding=12); tabs.add(motion, text="Motion")
-        self.mode = tk.StringVar(value=MODE_NAMES[0])
-        ttk.Combobox(motion, textvariable=self.mode, values=MODE_NAMES, state="readonly", width=18).grid(row=0, column=0, sticky="w")
-        ttk.Button(motion, text="Select mode", command=lambda: self.command(p.SELECT_MODE, MODE_NAMES.index(self.mode.get()))).grid(row=0, column=1)
+        self.mode = tk.StringVar(value=MODE_LABELS[0])
+        ttk.Combobox(motion, textvariable=self.mode, values=MODE_LABELS, state="readonly", width=24).grid(row=0, column=0, sticky="w")
+        ttk.Button(motion, text="Select mode", command=lambda: self.command(p.SELECT_MODE, MODE_LABELS.index(self.mode.get()))).grid(row=0, column=1)
         ttk.Button(motion, text="Arm", command=self.arm).grid(row=1, column=0, sticky="w", pady=8)
         ttk.Button(motion, text="Acknowledge fault", command=lambda: self.command(p.ACK)).grid(row=1, column=1)
         self.position = self.field(motion, 2, "Absolute target (selected units)", "0")
@@ -125,29 +152,61 @@ class Studio:
         ttk.Button(motion, text="Zero velocity/jog demand", command=lambda: self.command(p.SET_RATE, 0, 0)).grid(row=6, column=0, pady=8)
         ttk.Button(motion, text="Zero torque demand", command=lambda: self.command(p.SET_TORQUE, 0, 0)).grid(row=6, column=1)
         unit_controls=ttk.Frame(motion);unit_controls.grid(row=7,column=0,columnspan=3,sticky="w",pady=6)
-        self.motion_unit=tk.StringVar(value="Counts")
+        self.motion_unit=tk.StringVar(value="Revolutions")
         ttk.Label(unit_controls,text="Motion input units").pack(side="left")
         unit_select=ttk.Combobox(unit_controls,textvariable=self.motion_unit,values=units.UNITS,state="readonly",width=14)
         unit_select.pack(side="left",padx=4)
-        unit_select.bind("<<ComboboxSelected>>",lambda _: (self.position.set(""),self.rate.set("")))
+        unit_select.bind("<<ComboboxSelected>>",lambda _: (self.position.set(""),self.rate.set(""),self.relative_distance.set("")))
         ttk.Label(unit_controls,text="Travel per motor rev (mm)").pack(side="left",padx=4)
         ttk.Entry(unit_controls,textvariable=self.travel_per_rev,width=10).pack(side="left")
-        ttk.Label(motion, text="Development firmware: do not use on a loaded machine.\nSerial disable is not a hardware emergency stop.", wraplength=800).grid(row=8, column=0, columnspan=3, sticky="w", pady=10)
-        settings = ttk.Frame(tabs, padding=12); tabs.add(settings, text="Settings")
+        self.relative_distance=self.field(motion,8,"Relative distance (selected units)","")
+        ttk.Button(motion,text="Move by distance",command=self.move_relative,style="Primary.TButton").grid(row=8,column=2,sticky="w")
+        ttk.Button(motion,text="Set current position to zero",command=self.zero_position).grid(row=9,column=0,sticky="w",pady=8)
+        ttk.Label(motion, text="Select mode while disabled. External EN must be active before arming. Serial disable is not a hardware emergency stop.", wraplength=680).grid(row=10, column=0, columnspan=3, sticky="w", pady=8)
+        settings = ttk.Frame(tabs, padding=12); tabs.insert(1,settings,text="Motor setup")
         inner = ttk.Notebook(settings); inner.pack(fill="both", expand=True)
+        self.setup_tabs=inner
         for name, get, put, labels in GROUPS:
             panel = ttk.Frame(inner, padding=10); inner.add(panel, text=name)
-            variables = [self.field(panel, i, label, "") for i, label in enumerate(labels)]
+            if name=="Drive":
+                # Keep the wire-format variables, but present meaningful motor labels.
+                variables=[]
+                for i,label in enumerate(labels):
+                    if i in (5,6,8):
+                        var=tk.StringVar(value="");variables.append(var)
+                        choices={5:("1.8° (200 steps/rev)","0.9° (400 steps/rev)"),6:("Normal","Reversed"),8:("Active low","Active high")}[i]
+                        codes={5:("25","50"),6:("0","1"),8:("0","1")}[i]
+                        ttk.Label(panel,text={5:"Motor step angle",6:"Direction",8:"Enable input polarity"}[i]).grid(row=i,column=0,sticky="w",padx=4,pady=3)
+                        display=tk.StringVar()
+                        menu=ttk.Combobox(panel,textvariable=display,values=choices,state="readonly",width=22)
+                        menu.grid(row=i,column=1,sticky="w",padx=5)
+                        def reflect(*_, v=var, d=display, c=codes, labels=choices):
+                            d.set(labels[c.index(v.get())] if v.get() in c else "")
+                        var.trace_add("write",reflect)
+                        menu.bind("<<ComboboxSelected>>",lambda _,v=var,d=display,c=codes,labels=choices:v.set(c[labels.index(d.get())]))
+                    else:
+                        variables.append(self.field(panel,i,label,""))
+                self.drive_summary_text=tk.StringVar(value="Read Drive settings to calculate pulses/rev.")
+                ttk.Label(panel,textvariable=self.drive_summary_text,wraplength=620).grid(row=len(labels)+1,column=0,columnspan=3,sticky="w",pady=5)
+                for var in (variables[0],variables[5],self.travel_per_rev):
+                    var.trace_add("write",lambda *_:self.update_drive_summary())
+            else:
+                variables = [self.field(panel, i, label, "") for i, label in enumerate(labels)]
             self.config_vars.append(variables)
             ttk.Button(panel, text="Read controller", command=lambda g=get,v=variables: self.submit(lambda c: c.read(g), lambda data: self.fill(v,data))).grid(row=len(labels), column=0, sticky="w", pady=10)
             ttk.Button(panel, text="Apply to RAM", command=lambda o=put,v=variables: self.numeric_command(o,*v)).grid(row=len(labels), column=1, sticky="w")
-        ttk.Label(settings, text="Read → edit → Apply to RAM for each group → Save to retain after reboot. Imported profiles only fill the editors.", wraplength=850).pack(anchor="w", pady=4)
+        inner.select(3)
+        ttk.Label(settings, text="Read controller → edit → Apply to RAM → Save to retain after reboot. Raw current values are ADC counts, not amperes.", wraplength=680).pack(anchor="w", pady=4)
         ttk.Button(settings, text="Save current configuration to controller", command=self.save).pack(anchor="w", pady=8)
         profile_bar=ttk.Frame(settings);profile_bar.pack(fill="x",pady=4)
         ttk.Button(profile_bar,text="Read all RAM settings",command=self.read_profile).pack(side="left")
         ttk.Button(profile_bar,text="Export controller profile",command=self.export_profile).pack(side="left",padx=4)
         ttk.Button(profile_bar,text="Load profile into editors",command=self.import_profile).pack(side="left")
-        teach = ttk.Frame(tabs, padding=12); tabs.add(teach, text="Teach travel")
+        tuning_page=ttk.Frame(tabs,padding=8);tabs.add(tuning_page,text="Tuning")
+        tune_tabs=ttk.Notebook(tuning_page);tune_tabs.pack(fill="both",expand=True)
+        advanced=ttk.Frame(tabs,padding=8);tabs.add(advanced,text="Advanced")
+        advanced_tabs=ttk.Notebook(advanced);advanced_tabs.pack(fill="both",expand=True)
+        teach = ttk.Frame(advanced_tabs, padding=12); advanced_tabs.add(teach, text="Teach travel")
         ttk.Label(teach, text="Disable motor output and external EN. Establish a known reference, then move the mechanism by hand to each endpoint. Apply limits before saving. Saving invalidates the position reference.", wraplength=850).grid(row=0, column=0, columnspan=3, sticky="w", pady=8)
         self.reference = self.field(teach, 1, "Known reference (counts)", "0")
         ttk.Button(teach, text="Confirm reference", command=lambda: self.numeric_command(p.CONFIRM_REFERENCE, self.reference)).grid(row=1, column=2)
@@ -161,14 +220,14 @@ class Studio:
         ttk.Button(teach, text="Apply taught limits", command=lambda: self.numeric_command(p.TEACH_APPLY,self.lower,self.upper)).grid(row=7,column=0,sticky="w",pady=8)
         ttk.Button(teach, text="Cancel teaching", command=self.cancel_teach).grid(row=7,column=1)
         ttk.Label(teach, textvariable=self.status_text, justify="left", wraplength=850).grid(row=8,column=0,columnspan=3,sticky="w",pady=12)
-        diagnostics = ttk.Frame(tabs, padding=12); tabs.add(diagnostics, text="Diagnostics")
+        diagnostics = ttk.Frame(advanced_tabs, padding=12); advanced_tabs.add(diagnostics, text="Diagnostics")
         self.calibration_text = tk.StringVar(value="Calibration not inspected")
         ttk.Button(diagnostics, text="Inspect calibration", command=lambda: self.submit(lambda c: c.read(p.GET_CALIBRATION), self.show_calibration)).pack(anchor="w")
         ttk.Label(diagnostics, textvariable=self.calibration_text, justify="left", wraplength=850).pack(anchor="w", pady=10)
         self.detail_text=tk.StringVar(value="No diagnostic snapshot")
         ttk.Button(diagnostics,text="Read hardware and timing snapshot",command=self.read_diagnostics).pack(anchor="w")
         ttk.Label(diagnostics,textvariable=self.detail_text,justify="left",wraplength=850).pack(anchor="w",pady=8)
-        tuning = ttk.Frame(tabs, padding=12); tabs.add(tuning, text="Tuning trace")
+        tuning = ttk.Frame(tune_tabs, padding=12); tune_tabs.add(tuning, text="Response trace")
         self.trace_count = self.field(tuning, 0, "Samples (1–160)", "160")
         self.trace_interval = self.field(tuning, 1, "Sample interval (ms)", "5")
         self.trace_tolerance = self.field(tuning, 2, "Settling tolerance (counts)", "16")
@@ -180,7 +239,7 @@ class Studio:
         ttk.Button(tuning,text="Retrieve and analyze",command=self.get_trace).grid(row=4,column=1,sticky="w")
         ttk.Button(tuning,text="Export trace CSV",command=self.export_trace).grid(row=5,column=0,sticky="w")
         ttk.Label(tuning,textvariable=self.trace_text,justify="left",wraplength=850).grid(row=6,column=0,columnspan=3,sticky="w",pady=12)
-        trials = ttk.Frame(tabs, padding=12); tabs.add(trials, text="PID trials")
+        trials = ttk.Frame(tune_tabs, padding=12); tune_tabs.add(trials, text="PID trials")
         self.trials = []; self.trial_pending = None; self.trial_monitor=False
         self.trial_end = self.field(trials, 0, "Test endpoint (absolute counts)", "")
         self.trial_count = self.field(trials, 1, "Samples (1–160)", "160")
@@ -199,7 +258,7 @@ class Studio:
         ttk.Checkbutton(trials,text="Watch recording and retrieve after manual disable",variable=self.auto_retrieve).grid(row=8,column=0,columnspan=3,sticky="w")
         self.trial_text = tk.StringVar(value="Arm position mode at a known starting point with travel limits and protect policy enabled. Record one test move, wait for the trace to finish, disable output, then retrieve. Return to the same start and repeat with other gains. Low effort is not a noise measurement.")
         ttk.Label(trials,textvariable=self.trial_text,justify="left",wraplength=850).grid(row=9,column=0,columnspan=3,sticky="w",pady=12)
-        search = ttk.Frame(tabs, padding=12); tabs.add(search,text="Gain search")
+        search = ttk.Frame(tune_tabs, padding=12); tune_tabs.add(search,text="Gain search")
         self.search_caps = self.field(search,0,"Upper Kp, Ki, Kd (Q12)","")
         self.search_step = self.field(search,1,"Initial step (% of upper bounds)","10")
         self.search_repeats = self.field(search,6,"Required runs per gain set (1–10)","2")
@@ -211,7 +270,7 @@ class Studio:
         ttk.Button(search,text="Reset skipped candidates",command=self.reset_search).grid(row=3,column=1,sticky="w")
         ttk.Button(search,text="Apply suggested gains to RAM",command=self.apply_suggested).grid(row=4,column=0,sticky="w",pady=5)
         ttk.Label(search,textvariable=self.search_text,justify="left",wraplength=850).grid(row=5,column=0,columnspan=3,sticky="w",pady=12)
-        calibrate = ttk.Frame(tabs, padding=12); tabs.add(calibrate,text="Calibration")
+        calibrate = ttk.Frame(advanced_tabs, padding=12); advanced_tabs.add(calibrate,text="Calibration")
         self.cal_active=False; self.cal_need_step=False; self.cal_sweep=None
         self.lut_active=False; self.lut_transfer=None
         self.cal_current=self.field(calibrate,0,"Calibration current (raw counts)","")
@@ -314,7 +373,8 @@ class Studio:
         self.trace_text.set("No recorded trace for this connection.")
         self.calibration_text.set("Calibration not inspected")
         self.cal_text.set("Inspect calibration before starting a new sweep. Uncouple the motor and verify output independently.")
-        for var in (self.position,self.rate,self.torque,self.trial_end,self.cal_current): var.set("")
+        for var in (self.position,self.rate,self.torque,self.trial_end,self.cal_current,self.relative_distance): var.set("")
+        self.travel_per_rev.set("")
         self.cal_active=False;self.cal_need_step=False;self.cal_sweep=None
         self.lut_active=False;self.lut_transfer=None;self.lut_progress["value"]=0
         self.trial_text.set('No comparison trials for this connection.')
@@ -327,6 +387,7 @@ class Studio:
         self.recovery, version, monitor = discovery
         if self.recovery:
             self.connection_text.set("RECOVERY ONLY")
+            self.snapshot=None;self.update_units()
             self.status_text.set(self.recovery+" — normal controls unavailable")
             self.message.set("Interrupted commissioning or board fault. Verify hardware; Disable output is available. No commands sent automatically.")
         else:
@@ -351,6 +412,7 @@ class Studio:
         self.connected = False; self.snapshot = None; self.trial_monitor=False
         self.link_uncertain=False;self.recovery=None;self.connection_text.set("DISCONNECTED")
         self.status_text.set("Disconnected — motor state unknown")
+        self.travel_per_rev.set("")
         self.calibration_text.set("No calibration snapshot")
         self.update_units();self.detail_text.set("Disconnected");self.draw_graph()
 
@@ -501,7 +563,7 @@ class Studio:
         s, r = data
         states = ("Off", "Ready", "Active", "Fault")
         state = states[s["state"]] if s["state"] < len(states) else "Unknown"
-        mode = MODE_NAMES[s["mode"]] if s["mode"] < len(MODE_NAMES) else "Unknown"
+        mode = MODE_LABELS[s["mode"]] if 0<=s["mode"]<len(MODE_LABELS) else "Unknown"
         self.status_text.set("{} · {} · PWM {} · EN {} · Reference {}\nActual {:,}   Target {:,}   Speed {:,} counts/s   Load {:.1f}%\nFaults: {}   Pending: {}   Missed ticks: {}".format(state,mode,"on" if r["flags"]&1 else "off","on" if r["flags"]&2 else "off","valid" if r["flags"]&32 else "unconfirmed",s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]/10,fault_names(s["faults"]),fault_names(r["pending_fault"]),r["missed_ticks"]))
         self.status_text.set(self.status_text.get()+"\nWarnings: {}   Observed: {}   ADC: {}   Phase: {}".format(fault_names(s["warnings"]),fault_names(s["observed"]),"fresh" if r["flags"]&4 else "not fresh","valid" if r["flags"]&8 else "invalid"))
         self.update_units()
@@ -511,11 +573,44 @@ class Studio:
 
     def update_units(self):
         if not self.snapshot:
-            self.unit_text.set("No current position data. Wire commands and CSV use counts.");return
+            for var in self.metric_vars: var.set("—")
+            self.unit_text.set("No current position data. Graph and CSV use counts.");return
         s,_=self.snapshot
         try:
-            self.unit_text.set(units.readout(s["actual"],s["target"],s["speed_counts_s"],self.display_unit.get(),self.travel_per_rev.get()))
-        except ValueError as exc:self.unit_text.set(str(exc))
+            values=metric_values(s,self.display_unit.get(),self.travel_per_rev.get())
+            for var,value in zip(self.metric_vars,values):var.set(value)
+            self.unit_text.set("Position readouts use selected units. Speed is RPM. Graph and CSV use native counts.")
+        except ValueError as exc:
+            for var in self.metric_vars:var.set("—")
+            self.unit_text.set(str(exc))
+
+    def update_drive_summary(self):
+        if len(self.config_vars)<4:return
+        v=self.config_vars[3]
+        self.drive_summary_text.set(drive_summary(v[0].get(),v[5].get(),self.travel_per_rev.get()))
+
+    def move_relative(self):
+        try:
+            delta=units.command_counts(self.relative_distance.get(),self.motion_unit.get(),self.travel_per_rev.get())
+            if not delta:raise ValueError("Enter a nonzero relative distance.")
+        except ValueError as exc:
+            self.message.set(str(exc));return
+        if not self.connected or self.link_uncertain or self.recovery:
+            self.message.set("Connect to the motor controller first.");return
+        if not messagebox.askyesno("Relative move","Move {} {} from the position read immediately before the command? Confirm clearance and independent stop.".format(self.relative_distance.get(),self.motion_unit.get())):return
+        def move(c):
+            status=c.status()
+            run=c.run_status()
+            target=relative_target(status,run,delta)
+            c.write(p.MOVE_ABS,target)
+            return target
+        self.submit(move,lambda target:self.message.set("Relative move accepted. Target: {} counts.".format(target)))
+
+    def zero_position(self):
+        if not self.snapshot or self.snapshot[0]["state"]!=0 or self.snapshot[1]["flags"]&3:
+            self.message.set("Disable motor output and external EN before setting zero.");return
+        if messagebox.askyesno("Set reference","Set the present shaft position to zero? Previously configured absolute travel limits must still match the physical reference."):
+            self.command(p.CONFIRM_REFERENCE,0)
 
     def read_diagnostics(self):
         recovery=self.recovery

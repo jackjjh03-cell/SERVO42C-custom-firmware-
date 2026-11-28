@@ -136,3 +136,6 @@ set_tests_properties(export_hex PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SO
 
 add_test(NAME studio_session COMMAND ${Python3_EXECUTABLE} -m unittest discover -s tests -p test_studio_session.py)
 set_tests_properties(studio_session PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_test(NAME studio_presentation COMMAND ${Python3_EXECUTABLE} -m unittest discover -s tests -p test_studio_presentation.py)
+set_tests_properties(studio_presentation PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

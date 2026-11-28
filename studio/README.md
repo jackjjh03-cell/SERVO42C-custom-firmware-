@@ -10,15 +10,15 @@ Studio communicates with the controller over UART and handles settings, live fee
 
 | Page | What it does |
 | --- | --- |
-| **Monitor** | Live operating state, mode, actual/target position, speed, load, faults and reference state. Selectable position, following-error, speed and load plots. |
+| **Dashboard** | Live operating state, mode, actual/target position, speed, load, faults and reference state. Selectable position, following-error, speed and load plots. |
 | **Motion** | Select the controller mode, arm or disable output, acknowledge faults and send position, velocity, jog and torque demands. |
-| **Settings** | Read, edit and apply Protection, PID, Motion, Drive and Travel settings. Save the active configuration to flash. |
-| **Teach travel** | Confirm a known reference, move the motor by hand with output disabled, capture minimum and maximum positions and apply inward margins. |
-| **Diagnostics** | Inspect calibration structure, encoder/ADC readings, board state, timing peaks, missed ticks, UART drops and storage status. |
-| **Tuning trace** | Record controller-side samples, retrieve them and calculate response metrics. Export the recording to CSV. |
-| **PID trials** | Run controlled position moves, compare eligible trials and copy the best measured gains into the PID editor. |
-| **Gain search** | Generate supervised PID gain candidates within reviewed bounds. Apply a candidate explicitly and measure its response. |
-| **Calibration** | Collect a two-direction encoder sweep, generate a correction table, export it or program it into the controller. |
+| **Motor setup** | Read, edit and apply Protection, PID, Motion, Drive and Travel settings. Save the active configuration to flash. |
+| **Advanced / Teach travel** | Confirm a known reference, move the motor by hand with output disabled, capture minimum and maximum positions and apply inward margins. |
+| **Advanced / Diagnostics** | Inspect calibration structure, encoder/ADC readings, board state, timing peaks, missed ticks, UART drops and storage status. |
+| **Tuning / Response trace** | Record controller-side samples, retrieve them and calculate response metrics. Export the recording to CSV. |
+| **Tuning / PID trials** | Run controlled position moves, compare eligible trials and copy the best measured gains into the PID editor. |
+| **Tuning / Gain search** | Generate supervised PID gain candidates within reviewed bounds. Apply a candidate explicitly and measure its response. |
+| **Advanced / Calibration** | Collect a two-direction encoder sweep, generate a correction table, export it or program it into the controller. |
 
 The connection bar remains available across all pages, including the Disable output command. Serial port discovery, connection status and interrupted calibration/upload recovery are built into the application.
 
@@ -54,7 +54,7 @@ If communication is lost, Studio marks the connection state as unknown and block
 
 ## Monitoring and motion
 
-The Monitor page offers four graph views and selectable time windows from 10 seconds to 5 minutes. Freeze the plot to inspect its current history or clear it before another run. Export recent samples as CSV for further analysis.
+The Dashboard has large position, target, error, RPM and load readouts. It offers four graph views and selectable time windows from 10 seconds to 5 minutes. Freeze the plot to inspect its current history or clear it before another run. Export recent samples as CSV for further analysis.
 
 Display and motion-input units can be selected independently:
 
@@ -68,7 +68,7 @@ Display and motion-input units can be selected independently:
 
 The plots and CSV data use controller-native counts, counts/s and normalized load (load graphs use percent). Linear units require the actual travel per motor revolution, including any gearing or transmission ratio.
 
-The Motion page supports absolute position moves, signed velocity commands, time-limited jog and torque commands. Select the relevant mode before arming. Converted motion values are confirmed before transmission.
+The Motion page supports absolute position and relative-distance moves, reference zeroing, signed velocity commands, time-limited jog and torque commands. Select the relevant mode before arming. Converted motion values are confirmed before transmission.
 
 ## Controller settings
 
@@ -79,6 +79,8 @@ The Motion page supports absolute position moves, signed velocity commands, time
 | Motion | Speed, acceleration, deceleration, jerk and curve type |
 | Drive | Microsteps, maximum encoder delta, phase current, current gain, PWM limit, motor geometry, direction, trip current and EN polarity |
 | Travel | Minimum and maximum absolute positions, limit enable |
+
+Motor setup presents step angle, direction and enable polarity as readable selections, and calculates pulses/revolution and steps/mm from the editor values and entered travel. Current settings remain raw ADC units.
 
 Use **Read controller** or **Read all RAM settings** before editing. Make the desired changes and select **Apply to RAM** in the relevant group. Select **Save current configuration to controller** to retain settings across power cycles. Saving invalidates the position reference.
 

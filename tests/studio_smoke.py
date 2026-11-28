@@ -48,7 +48,16 @@ def main():
             until(lambda:app.config_vars[1][0].get()=='2048')
             # Display every tab, and all four graph modes with live history.
             notebook=next(w for w in root.winfo_children() if w.winfo_class()=='TNotebook')
-            for tab in notebook.tabs():notebook.select(tab);root.update()
+            assert [notebook.tab(t,"text") for t in notebook.tabs()]==["Dashboard","Motor setup","Motion","Tuning","Advanced"]
+            def visit(book):
+                for tab in book.tabs():
+                    book.select(tab);root.update()
+                    for child in book.nametowidget(tab).winfo_children():
+                        if child.winfo_class()=="TNotebook":visit(child)
+            visit(notebook)
+            assert app.metric_vars[3].get().endswith(" rpm")
+            app.config_vars[3][0].set("16");app.config_vars[3][5].set("25");app.travel_per_rev.set("8")
+            assert "3,200" in app.drive_summary_text.get() and "400.0000" in app.drive_summary_text.get()
             notebook.select(0);root.update()
             app.history.extend([(1,10,15,100,200),(2,13,18,-30,450)])
             app.graph_range.set('10 s')
