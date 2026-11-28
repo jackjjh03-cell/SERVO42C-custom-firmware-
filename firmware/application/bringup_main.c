@@ -343,8 +343,8 @@ void os_target_main(void){
             button_tick=now_display;
             uint8_t pressed=(uint8_t)(((REG(0x40020d04u)&512u)?0u:1u)|((REG(0x40020d04u)&1024u)?0u:2u)|((REG(0x40020d44u)&16u)?0u:4u));
 #if OS_MOTOR_RUNTIME
-            uint8_t old=buttons.screen,action=os_oled_button_sample(&buttons,pressed);
-            if(old!=buttons.screen||action){page=0;display_tick=now_display-40u;}
+            uint8_t old=buttons.screen,selected=buttons.selected,action=os_oled_button_sample(&buttons,pressed);
+            if(old!=buttons.screen||selected!=buttons.selected||action){page=0;display_tick=now_display-40u;}
             if(action&&status==OS_BOARD_OK&&!(sweep.flags&OS_CAL_ACTIVE)&&!upload.active){
                 m=lock();service_enable_edge();os_run_enable(&run,&io,input_enabled());
                 if(action==OS_OLED_MODE)(void)os_run_select_mode(&run,run.drive.control.mode==OS_OPEN_LOOP?OS_STEP_DIR:(os_mode)(run.drive.control.mode+1));
@@ -364,10 +364,14 @@ void os_target_main(void){
                     (uint8_t)(run.gate.enabled?OS_ACTIVE:c->state),(uint8_t)c->mode,(uint8_t)status,(uint8_t)((run.reference_confirmed?1u:0u)|(run.gate.enabled?2u:0u)|(run.enable?4u:0u))};
                 unlock(m);
             }
-            uint8_t pixels[72];os_oled_render(&view,buttons.screen,page,pixels);
+            uint8_t pixels[72];
+            if(buttons.screen==OS_OLED_SETUP)os_oled_menu_render(buttons.selected,false,page,pixels);
+            else os_oled_render(&view,buttons.screen,page,pixels);
 #else
             if(!page){display_bench=bench;display_faults=run.drive.control.faults;}
-            uint8_t pixels[72];os_oled_bench_render(&display_bench,calibration.flags,display_faults,buttons.screen,page,pixels);
+            uint8_t pixels[72];
+            if(buttons.screen==OS_BENCH_MENU)os_oled_menu_render(buttons.selected,true,page,pixels);
+            else os_oled_bench_render(&display_bench,calibration.flags,display_faults,buttons.screen,page,pixels);
 #endif
             oled=os_oled_page(&io,page,pixels);page=(page+1u)%5u;
         }

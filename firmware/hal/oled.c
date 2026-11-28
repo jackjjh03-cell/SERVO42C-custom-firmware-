@@ -80,15 +80,6 @@ __attribute__((noinline)) void os_oled_render(const os_oled_view *v,uint8_t scre
     }
     static const char *const states[]={"OFF","READY","ACTIVE","FAULT"};
     static const char *const modes[]={"STEP-DIR CL","POSITION","VELOCITY","JOG","TORQUE","STEP-DIR OL"};
-    if(screen==OS_OLED_SETUP){
-        switch(page){
-        case 0:text(pixels,0,"SETUP");break;
-        case 1:text(pixels,0,v->mode<6u?modes[v->mode]:"UNKNOWN");break;
-        case 2:text(pixels,0,(v->flags&6u)?"DISABLE EN":"NEXT MODE");break;
-        case 3:text(pixels,0,v->faults?"ENTER ACK":"NO FAULT");break;
-        case 4:text(pixels,0,"MENU EXIT");break;
-        }return;
-    }
     switch(page){
     case 0:text(pixels,0,v->board_status?"BOARD ERROR":v->state==2u&&!(v->flags&2u)?"INHIBITED":v->state<4u?states[v->state]:"UNKNOWN");break;
     case 1:text(pixels,0,v->mode<6u?modes[v->mode]:"UNKNOWN");break;
@@ -97,35 +88,52 @@ __attribute__((noinline)) void os_oled_render(const os_oled_view *v,uint8_t scre
     case 4:if(v->faults)number(pixels,"FAULT ",v->faults,false);else text(pixels,0,(v->flags&1u)?"REF OK":"NO REF");break;
     }
 }
-uint8_t os_oled_button_sample(os_oled_buttons *b,uint8_t pressed){
-    pressed&=7u;
-    uint8_t action=OS_OLED_NONE;
-    if(pressed==b->previous&&pressed!=b->stable){
-        uint8_t old=b->stable;b->stable=pressed;
-        /* Require a full release before each single-key action. */
-        if(!old){
-            if(pressed==4u)b->screen=b->screen==OS_OLED_SETUP?OS_OLED_STATUS:(uint8_t)(b->screen+1u);
-            else if(b->screen==OS_OLED_SETUP){
-                if(pressed==1u)action=OS_OLED_MODE;
-                else if(pressed==2u)action=OS_OLED_ACK;
-            }
-        }
-    }
-    b->previous=pressed;return action;
+/* Menu rows rotate, with the selected item always in row zero. */
+void os_oled_menu_render(uint8_t selected,bool diagnostic,unsigned page,uint8_t pixels[72]){
+    static const char *const motor[]={"STATUS","DIAGNOSTICS","NEXT MODE","CLEAR FAULT"};
+    static const char *const bench[]={"OVERVIEW","ENCODER","POWER ADC","INPUTS"};
+    const char *const *items=diagnostic?bench:motor;
+    for(unsigned i=0;i<72u;i++)pixels[i]=0;
+    if(page<4u){
+        text(pixels,1,items[(selected+page)&3u]);
+        if(!page)for(unsigned i=0;i<72u;i++)pixels[i]=(uint8_t)~pixels[i];
+    }else if(page==4u)text(pixels,0,"NEXT  ENTER");
 }
-
-/* These functions are referenced only by the inhibited acquisition image.
- * Next/menu and previous are navigation only. Require key release. */
-bool os_oled_bench_buttons(os_oled_buttons *b,uint8_t pressed){
-    pressed&=7u;bool changed=false;
+static uint8_t key_event(os_oled_buttons *b,uint8_t pressed){
+    pressed&=7u;uint8_t key=0;
     if(pressed==b->previous&&pressed!=b->stable){
         uint8_t old=b->stable;b->stable=pressed;
-        if(!old&&(pressed==1u||pressed==2u||pressed==4u)){
-            b->screen=(uint8_t)((b->screen+(pressed==2u?OS_BENCH_PAGE_COUNT-1u:1u))%OS_BENCH_PAGE_COUNT);
-            changed=true;
-        }
+        if(!old&&(pressed==1u||pressed==2u||pressed==4u))key=pressed;
     }
-    b->previous=pressed;return changed;
+    b->previous=pressed;return key;
+}
+uint8_t os_oled_button_sample(os_oled_buttons *b,uint8_t pressed){
+    uint8_t key=key_event(b,pressed);
+    if(key==4u){
+        if(b->screen==OS_OLED_SETUP)b->screen=b->return_screen;
+        else{b->return_screen=b->screen;b->selected=b->screen;b->screen=OS_OLED_SETUP;}
+    }else if(b->screen==OS_OLED_SETUP){
+        if(key==1u)b->selected=(uint8_t)((b->selected+1u)&3u);
+        else if(key==2u){
+            if(b->selected<2u)b->screen=b->selected;
+            else if(b->selected==2u){b->screen=OS_OLED_STATUS;return OS_OLED_MODE;}
+            else{b->screen=OS_OLED_STATUS;return OS_OLED_ACK;}
+        }
+    }else if(key==1u)b->screen=(uint8_t)(b->screen==OS_OLED_STATUS?OS_OLED_DIAG:OS_OLED_STATUS);
+    return OS_OLED_NONE;
+}
+bool os_oled_bench_buttons(os_oled_buttons *b,uint8_t pressed){
+    uint8_t key=key_event(b,pressed);
+    if(key==4u){
+        if(b->screen==OS_BENCH_MENU)b->screen=b->return_screen;
+        else{b->return_screen=b->screen;b->selected=b->screen;b->screen=OS_BENCH_MENU;}
+    }else if(b->screen==OS_BENCH_MENU){
+        if(key==1u)b->selected=(uint8_t)((b->selected+1u)&3u);
+        else if(key==2u)b->screen=b->selected;
+        else return false;
+    }else if(key==1u)b->screen=(uint8_t)((b->screen+1u)&3u);
+    else return false;
+    return true;
 }
 void os_oled_bench_render(const os_bench *b,uint8_t cal,uint32_t faults,uint8_t screen,unsigned page,uint8_t pixels[72]){
     for(unsigned i=0;i<72u;i++)pixels[i]=0;
@@ -135,7 +143,7 @@ void os_oled_bench_render(const os_bench *b,uint8_t cal,uint32_t faults,uint8_t 
         case 1:text(pixels,0,"OUTPUT OFF");break;
         case 2:number(pixels,"BOARD ",b->board_status,false);break;
         case 3:number(pixels,"FAULT ",faults,false);break;
-        case 4:text(pixels,0,"NEXT MENU");break;
+        case 4:text(pixels,0,"MENU SELECT");break;
         }
     }else if(screen==OS_BENCH_ENCODER){
         switch(page){

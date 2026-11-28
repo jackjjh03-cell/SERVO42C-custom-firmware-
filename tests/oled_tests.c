@@ -19,14 +19,18 @@ static void write(void *ctx,uint32_t a,uint32_t v){fake *f=ctx;
     if((old&8u)&&!(v&8u)){f->status=f->status==8u?(f->nack?32u:24u):40u;f->ctrl|=8u;}
 }
 static void delay(void *ctx,uint32_t us){fake *f=ctx;assert(us==100000u);f->delays++;}
-static void bench_key(os_oled_buttons *b,uint8_t key,uint8_t expected){
-    assert(!os_oled_bench_buttons(b,0));
-    assert(!os_oled_bench_buttons(b,0));
+static uint8_t motor_key(os_oled_buttons *b,uint8_t key){
+    os_oled_button_sample(b,0);os_oled_button_sample(b,0);
+    assert(!os_oled_button_sample(b,key));
+    uint8_t action=os_oled_button_sample(b,key);
+    for(unsigned i=0;i<30u;i++)assert(!os_oled_button_sample(b,key));
+    return action;
+}
+static void bench_key(os_oled_buttons *b,uint8_t key,bool changed){
+    os_oled_bench_buttons(b,0);os_oled_bench_buttons(b,0);
     assert(!os_oled_bench_buttons(b,key));
-    assert(os_oled_bench_buttons(b,key));
-    assert(b->screen==expected);
+    assert(os_oled_bench_buttons(b,key)==changed);
     for(unsigned i=0;i<30u;i++)assert(!os_oled_bench_buttons(b,key));
-    assert(b->screen==expected);
 }
 int main(void){fake f={0};os_board_io io={&f,read,write,0,delay};
     assert(!os_oled_init(&io,1000000u)&&!f.n);
@@ -44,39 +48,38 @@ int main(void){fake f={0};os_board_io io={&f,read,write,0,delay};
     for(unsigned i=66;i<72;i++)assert(pixels[i]==0);
     os_oled_render(&v,true,2,pixels);assert(pixels[66]!=0||pixels[67]!=0);
     os_oled_render(&v,false,9,pixels);for(unsigned i=0;i<72;i++)assert(!pixels[i]);
-    os_oled_buttons b={0};assert(!os_oled_button_sample(&b,4)&&b.screen==OS_OLED_STATUS);
-    os_oled_button_sample(&b,0);os_oled_button_sample(&b,4);assert(b.screen==OS_OLED_STATUS);
-    os_oled_button_sample(&b,4);assert(b.screen==OS_OLED_DIAG);
-    os_oled_button_sample(&b,4);assert(b.screen==OS_OLED_DIAG);
-    os_oled_button_sample(&b,0);os_oled_button_sample(&b,0);
-    os_oled_button_sample(&b,4);os_oled_button_sample(&b,4);assert(b.screen==OS_OLED_SETUP);
-    os_oled_button_sample(&b,1);assert(!os_oled_button_sample(&b,1)); /* no release */
-    os_oled_button_sample(&b,0);os_oled_button_sample(&b,0);
-    assert(!os_oled_button_sample(&b,1));assert(os_oled_button_sample(&b,1)==OS_OLED_MODE);
-    assert(!os_oled_button_sample(&b,1));
-    os_oled_button_sample(&b,0);os_oled_button_sample(&b,0);
-    os_oled_button_sample(&b,2);assert(os_oled_button_sample(&b,2)==OS_OLED_ACK);
-    os_oled_button_sample(&b,0);os_oled_button_sample(&b,0);
-    os_oled_button_sample(&b,3);assert(!os_oled_button_sample(&b,3));
-    os_oled_button_sample(&b,0);os_oled_button_sample(&b,0);
-    os_oled_button_sample(&b,4);os_oled_button_sample(&b,4);assert(b.screen==OS_OLED_STATUS);
-    os_oled_render(&v,OS_OLED_SETUP,0,pixels);assert(pixels[0]);
+    os_oled_buttons b={0};
+    assert(!motor_key(&b,4)&&b.screen==OS_OLED_SETUP&&b.selected==0);
+    assert(!motor_key(&b,1)&&b.selected==1);
+    assert(!motor_key(&b,2)&&b.screen==OS_OLED_DIAG);
+    assert(!motor_key(&b,4)&&b.selected==1&&b.screen==OS_OLED_SETUP);
+    assert(!motor_key(&b,1)&&b.selected==2);
+    assert(motor_key(&b,2)==OS_OLED_MODE&&b.screen==OS_OLED_STATUS);
+    assert(!motor_key(&b,4)&&b.selected==0);
+    for(unsigned nkey=1;nkey<=3u;nkey++)assert(!motor_key(&b,1)&&b.selected==nkey);
+    assert(motor_key(&b,2)==OS_OLED_ACK&&b.screen==OS_OLED_STATUS);
+    assert(!motor_key(&b,4)&&b.screen==OS_OLED_SETUP);
+    assert(!motor_key(&b,3)&&b.selected==0); /* chord ignored */
+    assert(!motor_key(&b,4)&&b.screen==OS_OLED_STATUS);
     os_oled_buttons diag={0};
-    assert(!os_oled_bench_buttons(&diag,4));assert(os_oled_bench_buttons(&diag,4)&&diag.screen==OS_BENCH_ENCODER);
-    assert(!os_oled_bench_buttons(&diag,4));
-    os_oled_bench_buttons(&diag,0);os_oled_bench_buttons(&diag,0);
-    assert(!os_oled_bench_buttons(&diag,2));assert(os_oled_bench_buttons(&diag,2)&&diag.screen==OS_BENCH_OVERVIEW);
-    /* Next and previous traverse all four pages, including wraparound.
-     * Menu advances from every page; held keys and chords cannot advance. */
-    for(unsigned i=1;i<=OS_BENCH_PAGE_COUNT;i++)
-        bench_key(&diag,1,(uint8_t)(i%OS_BENCH_PAGE_COUNT));
-    for(unsigned i=1;i<=OS_BENCH_PAGE_COUNT;i++)
-        bench_key(&diag,2,(uint8_t)(OS_BENCH_PAGE_COUNT-i));
-    for(unsigned i=1;i<=OS_BENCH_PAGE_COUNT;i++)
-        bench_key(&diag,4,(uint8_t)(i%OS_BENCH_PAGE_COUNT));
-    os_oled_bench_buttons(&diag,0);os_oled_bench_buttons(&diag,0);
-    assert(!os_oled_bench_buttons(&diag,3));assert(!os_oled_bench_buttons(&diag,3));
-    assert(diag.screen==OS_BENCH_OVERVIEW);
+    bench_key(&diag,4,true);assert(diag.screen==OS_BENCH_MENU&&diag.selected==0);
+    for(unsigned nkey=1;nkey<=4u;nkey++){
+        bench_key(&diag,1,true);assert(diag.selected==(nkey&3u)&&diag.screen==OS_BENCH_MENU);
+    }
+    bench_key(&diag,1,true);bench_key(&diag,2,true);assert(diag.screen==OS_BENCH_ENCODER);
+    bench_key(&diag,4,true);assert(diag.screen==OS_BENCH_MENU&&diag.selected==1);
+    bench_key(&diag,1,true);bench_key(&diag,4,true);assert(diag.screen==OS_BENCH_ENCODER);
+    bench_key(&diag,1,true);assert(diag.screen==OS_BENCH_POWER);
+    bench_key(&diag,2,false);assert(diag.screen==OS_BENCH_POWER);
+    bench_key(&diag,3,false);assert(diag.screen==OS_BENCH_POWER);
+    /* Top item is the exact inverse of the same label on the following row. */
+    uint8_t top[72],row[72];
+    for(unsigned mode=0;mode<2u;mode++)for(unsigned sel=0;sel<4u;sel++){
+        os_oled_menu_render((uint8_t)sel,mode!=0,0,top);
+        os_oled_menu_render((uint8_t)((sel+3u)&3u),mode!=0,1,row);
+        for(unsigned px=0;px<72u;px++)assert((unsigned)top[px]+row[px]==255u);
+        assert(top[0]==255u&&row[0]==0);
+    }
     os_bench bench={.flags=2,.raw_angle=1234,.scale=800};
     uint8_t valid[72],invalid[72];
     os_oled_bench_render(&bench,0,8,OS_BENCH_ENCODER,3,invalid);

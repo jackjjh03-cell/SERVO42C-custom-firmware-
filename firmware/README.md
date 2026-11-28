@@ -42,7 +42,7 @@ Settings are grouped into Protection, PID, Motion, Drive and Travel. Studio can 
 
 The controller also supports read-only engineering diagnostics, bounded trace capture and encoder calibration commands. Studio handles the larger tasks such as comparing PID trials and generating the encoder correction table.
 
-The OLED provides operating state, mode, position, load, fault/reference information, setup mode selection and fault acknowledgment. Diagnostic pages show encoder, ADC and board status information.
+The OLED provides operating state, mode, position, load, fault/reference information, a highlighted scrolling menu for mode selection and fault acknowledgment. Diagnostic pages show encoder, ADC and board status information.
 
 ## Target memory layout
 
@@ -70,7 +70,7 @@ These are application-only files. Back up the complete original flash before pro
 
 ## Diagnostic image
 
-The acquisition image keeps the motor output inhibited and exposes read-only UART diagnostics. Use Menu or Next to advance through the four OLED pages, and the other key to go back. Navigation wraps at either end; release the key between presses. Keys are sampled every 10 ms independently of the display refresh.
+The acquisition image keeps the motor output inhibited and exposes read-only UART diagnostics. Press Menu to open the list. Next scrolls the items, and Enter opens the highlighted top item. Menu returns to the previous screen without selecting. Next also cycles the live diagnostic pages outside the menu. Release between presses; keys are sampled independently of display refresh.
 
 | OLED page | Readings |
 | --- | --- |
