@@ -19,6 +19,15 @@ static void write(void *ctx,uint32_t a,uint32_t v){fake *f=ctx;
     if((old&8u)&&!(v&8u)){f->status=f->status==8u?(f->nack?32u:24u):40u;f->ctrl|=8u;}
 }
 static void delay(void *ctx,uint32_t us){fake *f=ctx;assert(us==100000u);f->delays++;}
+static void bench_key(os_oled_buttons *b,uint8_t key,uint8_t expected){
+    assert(!os_oled_bench_buttons(b,0));
+    assert(!os_oled_bench_buttons(b,0));
+    assert(!os_oled_bench_buttons(b,key));
+    assert(os_oled_bench_buttons(b,key));
+    assert(b->screen==expected);
+    for(unsigned i=0;i<30u;i++)assert(!os_oled_bench_buttons(b,key));
+    assert(b->screen==expected);
+}
 int main(void){fake f={0};os_board_io io={&f,read,write,0,delay};
     assert(!os_oled_init(&io,1000000u)&&!f.n);
     assert(os_oled_init(&io,48000000u));assert(f.delays==2&&f.starts==1&&f.stops==1&&f.n==31);
@@ -57,6 +66,17 @@ int main(void){fake f={0};os_board_io io={&f,read,write,0,delay};
     assert(!os_oled_bench_buttons(&diag,4));
     os_oled_bench_buttons(&diag,0);os_oled_bench_buttons(&diag,0);
     assert(!os_oled_bench_buttons(&diag,2));assert(os_oled_bench_buttons(&diag,2)&&diag.screen==OS_BENCH_OVERVIEW);
+    /* Next and previous traverse all four pages, including wraparound.
+     * Menu advances from every page; held keys and chords cannot advance. */
+    for(unsigned i=1;i<=OS_BENCH_PAGE_COUNT;i++)
+        bench_key(&diag,1,(uint8_t)(i%OS_BENCH_PAGE_COUNT));
+    for(unsigned i=1;i<=OS_BENCH_PAGE_COUNT;i++)
+        bench_key(&diag,2,(uint8_t)(OS_BENCH_PAGE_COUNT-i));
+    for(unsigned i=1;i<=OS_BENCH_PAGE_COUNT;i++)
+        bench_key(&diag,4,(uint8_t)(i%OS_BENCH_PAGE_COUNT));
+    os_oled_bench_buttons(&diag,0);os_oled_bench_buttons(&diag,0);
+    assert(!os_oled_bench_buttons(&diag,3));assert(!os_oled_bench_buttons(&diag,3));
+    assert(diag.screen==OS_BENCH_OVERVIEW);
     os_bench bench={.flags=2,.raw_angle=1234,.scale=800};
     uint8_t valid[72],invalid[72];
     os_oled_bench_render(&bench,0,8,OS_BENCH_ENCODER,3,invalid);

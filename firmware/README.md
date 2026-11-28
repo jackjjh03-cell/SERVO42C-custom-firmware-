@@ -70,7 +70,7 @@ These are application-only files. Back up the complete original flash before pro
 
 ## Diagnostic image
 
-The acquisition image keeps the motor output inhibited and exposes read-only UART diagnostics. Use Menu or the first key to advance through the four OLED pages, and the second key to go back.
+The acquisition image keeps the motor output inhibited and exposes read-only UART diagnostics. Use Menu or Next to advance through the four OLED pages, and the other key to go back. Navigation wraps at either end; release the key between presses. Keys are sampled every 10 ms independently of the display refresh.
 
 | OLED page | Readings |
 | --- | --- |

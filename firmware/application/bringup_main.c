@@ -213,7 +213,7 @@ void os_target_main(void){
     if(!os_uart_init(&uart,&io,hz>>((REG(0x40002000u)>>11)&3u),115200u))os_target_panic();
     encoder=os_hc32_encoder_bus();
     bool oled=os_oled_init(&io,hz>>((REG(0x40002000u)>>11)&3u));
-    os_oled_buttons buttons={0};unsigned page=0;uint32_t display_tick=0;
+    os_oled_buttons buttons={0};unsigned page=0;uint32_t display_tick=0,button_tick=0;
 #if OS_MOTOR_RUNTIME
     os_oled_view view={0};
 #else
@@ -338,18 +338,26 @@ void os_target_main(void){
         }
         /* Display I/O runs only in the foreground, with IRQs enabled. */
         uint32_t now_display=ticks;
-        if(oled&&(uint32_t)(now_display-display_tick)>=40u){
-            display_tick=now_display;
+        /* Poll keys independently of the slower display transfer. */
+        if(oled&&(uint32_t)(now_display-button_tick)>=10u){
+            button_tick=now_display;
             uint8_t pressed=(uint8_t)(((REG(0x40020d04u)&512u)?0u:1u)|((REG(0x40020d04u)&1024u)?0u:2u)|((REG(0x40020d44u)&16u)?0u:4u));
 #if OS_MOTOR_RUNTIME
             uint8_t old=buttons.screen,action=os_oled_button_sample(&buttons,pressed);
-            if(old!=buttons.screen||action)page=0;
+            if(old!=buttons.screen||action){page=0;display_tick=now_display-40u;}
             if(action&&status==OS_BOARD_OK&&!(sweep.flags&OS_CAL_ACTIVE)&&!upload.active){
                 m=lock();service_enable_edge();os_run_enable(&run,&io,input_enabled());
                 if(action==OS_OLED_MODE)(void)os_run_select_mode(&run,run.drive.control.mode==OS_OPEN_LOOP?OS_STEP_DIR:(os_mode)(run.drive.control.mode+1));
                 else (void)os_run_ack(&run);
                 unlock(m);
             }
+#else
+            if(os_oled_bench_buttons(&buttons,pressed)){page=0;display_tick=now_display-40u;}
+#endif
+        }
+        if(oled&&(uint32_t)(now_display-display_tick)>=40u){
+            display_tick=now_display;
+#if OS_MOTOR_RUNTIME
             if(!page){
                 m=lock();const os_controller *c=&run.drive.control;
                 view=(os_oled_view){c->latest.actual,c->faults,adc_errors,bench.encoder_errors,c->latest.load_permille,bench.raw_angle,
@@ -358,7 +366,6 @@ void os_target_main(void){
             }
             uint8_t pixels[72];os_oled_render(&view,buttons.screen,page,pixels);
 #else
-            if(os_oled_bench_buttons(&buttons,pressed))page=0;
             if(!page){display_bench=bench;display_faults=run.drive.control.faults;}
             uint8_t pixels[72];os_oled_bench_render(&display_bench,calibration.flags,display_faults,buttons.screen,page,pixels);
 #endif
