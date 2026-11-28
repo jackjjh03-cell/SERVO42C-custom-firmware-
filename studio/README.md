@@ -1,10 +1,19 @@
 # OpenSERVO42C Studio
 
+> [!WARNING]
+> **Experimental firmware — not ready for normal use.** This project is in early development. Motor control, calibration, electrical protection and hardware compatibility have not been fully worked out or validated. Further development and physical testing are required before the firmware can be considered reliable. Incorrect operation may cause unexpected movement, overheating, controller damage or loss of calibration data. Do not install these builds on a working machine or use them in production. Use the original Makerbase firmware for normal operation.
+
 A desktop application for configuring, monitoring and tuning a SERVO42C running this project's custom firmware.
 
 Studio communicates with the controller over UART and handles settings, live feedback, standalone motion, travel-limit teaching, PID response measurements and encoder calibration in one dark-themed interface. It is written in Python with Tkinter and uses pyserial for communication.
 
 [Project overview](../README.md) | [Firmware](../firmware/README.md)
+
+## Testing status and limitations
+
+Studio is a development tool for this repository's firmware, not a configuration utility for stock Makerbase firmware. The interface exposes implemented functions, but their physical motor behavior is not fully validated. Calibration has failed with electrical protection trips, and serial timeouts have occurred during energized operation. Do not use Studio to arm, calibrate, tune or command motion until the underlying hardware and firmware issues are resolved. A readiness indicator is not a safety certification. See the [energized feedback investigation](../docs/energized-feedback-audit.md).
+
+A software disable command is not an emergency stop. Use independent power removal; never rely on a serial connection to stop unexpected movement.
 
 ## Interface overview
 
@@ -125,6 +134,8 @@ The Gain Search page suggests further Kp, Ki and Kd combinations inside user-def
 
 ## Encoder calibration
 
+**Development reference only:** the procedure below describes the intended workflow. Energized calibration is not presently recommended because current-feedback saturation and electrical faults remain unresolved.
+
 The calibration page collects a forward and reverse motor sweep and constructs a 32 KiB encoder correction table from the recorded knots. The table can be exported as a binary file or uploaded to the controller with progress and verification.
 
 Calibration requires a secured, uncoupled motor, appropriate current settings and independent power removal. From Dashboard select **Calibrate motor**. The commissioning screen refreshes readiness from the firmware; blocked checks include corrective instructions. Start the unloaded sweep when readiness passes, without saving settings or rebooting first. Studio manages the software inhibit; physical EN remains a veto. Normal operation still requires valid stored settings and a verified calibration at boot. The current field is in raw ADC counts and displays its percentage of the configured phase limit, not amperes. Start is disabled until checks pass, and the firmware checks again before energizing. After a successful sweep, choose Save & program calibration. Studio inhibits EN, checks that the drive configuration has not changed, saves the active settings, and writes and verifies the table. Reboot once after programming completes. Confirm calibration is valid in a fresh report before attempting movement. Keep a complete original flash backup before replacing the board-specific table. Do not interrupt power during programming. A new calibration invalidates the mechanical reference.
@@ -145,4 +156,6 @@ See the [project license](../LICENSE) and [firmware README](../firmware/README.m
 If a connection drops, click **Connect / reconnect**. Studio closes its old serial handle after any outstanding transaction or urgent stop finishes, opens the selected port again, and performs read-only discovery. It never resumes an interrupted sweep, upload or motion. Previous error and report are retained on reconnect. Disconnect is queued if a read is in progress. Use `Start Studio.vbs` for a windowless launch or `start_studio.cmd` for dependency errors; the launcher starts `pythonw.exe` and exits. Startup exceptions are recorded under the Studio preferences directory in `startup-error.log`.
 
 ### Power-on holding (MOTOR 0.1.3)
+
+This is implemented startup behavior, not verified hardware performance. Do not rely on automatic holding to secure a load or prevent movement.
 A controller with its own saved settings and managed verified calibration automatically arms relative Step/Dir when EN permits and feedback is healthy. No PC connection is required. This can energize a commissioned motor on power-up; use an independent hardware stop and keep the mechanism clear. An uncalibrated controller, one with absolute travel limits, or a faulted controller does not automatically arm. Disable output before editing settings; a stop or fault cannot be automatically re-armed by the startup policy.

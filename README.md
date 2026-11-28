@@ -1,5 +1,8 @@
 # SERVO42C Custom Firmware
 
+> [!WARNING]
+> **Experimental firmware — not ready for normal use.** This project is in early development. Motor control, calibration, electrical protection and hardware compatibility have not been fully worked out or validated. Further development and physical testing are required before the firmware can be considered reliable. Incorrect operation may cause unexpected movement, overheating, controller damage or loss of calibration data. Do not install these builds on a working machine or use them in production. Use the original Makerbase firmware for normal operation.
+
 Custom firmware for the MKS SERVO42C with closed-loop motion control, configurable protection, encoder calibration and a PC application for setup, monitoring and PID tuning.
 
 ![Build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml/badge.svg?branch=main)
@@ -7,6 +10,17 @@ Custom firmware for the MKS SERVO42C with closed-loop motion control, configurab
 The project targets the original MKS SERVO42C controller equipped with the HC32L130F8UA microcontroller. It includes a complete independent firmware source tree and OpenSERVO42C Studio, a desktop application for configuring the controller over UART.
 
 The firmware provides standalone motor control and external Step/Dir operation, with access to the settings and feedback needed to tune the motor for a particular mechanism. Step/Dir operation requires a separate device to generate the command pulses.
+
+## Current development status
+
+The firmware and PC software are under active development. The feature lists below describe implemented or intended functionality, not hardware-qualified capabilities.
+
+- Automated builds and software regression tests have passed; this does not establish safe operation on physical hardware.
+- UART communication, raw encoder readings and idle ADC acquisition have been exercised on a physical controller.
+- Energized calibration has failed with electrical protection trips and saturated current-feedback readings. The underlying cause is unresolved; a defective controller, motor setup or firmware issue has not been ruled out.
+- Reliable calibration, closed-loop holding, motion, torque control and protection behavior remain unverified. Communication loss during calibration has also been observed.
+
+See the [energized feedback investigation](docs/energized-feedback-audit.md) for recorded findings. Development HEX files are provided for controlled engineering investigation only, not as stable releases.
 
 ## Firmware
 
@@ -73,6 +87,8 @@ Studio communicates with this project's firmware using its own UART protocol at 
 
 ### Firmware builds
 
+**Do not flash the motor-control image for ordinary testing or use.** Energized testing should remain suspended until the electrical feedback issue is understood and the hardware is qualified.
+
 The firmware is written in C with a small ARM assembly runtime. GitHub Actions builds the host tools, runs the regression suite, checks the Cortex-M0+ application layout and publishes application HEX files.
 
 Open the [Actions tab](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions), select a successful run and download the application images or source snapshot from its artifacts.
@@ -84,7 +100,7 @@ Open the [Actions tab](https://github.com/jackjjh03-cell/SERVO42C-custom-firmwar
 
 For local build commands, toolchain requirements and flash layout, see the [firmware README](firmware/README.md).
 
-**Programming:** use an external programmer appropriate for the HC32L130. These are application-only images, not full device backups. Keep a complete backup of the controller's original flash, preserve its identity and calibration pages, and do not use mass erase with an application-only HEX. Studio does not flash the firmware itself.
+**Programming:** use an external programmer appropriate for the HC32L130. These are application-only images, not full device backups. Keep a complete backup of the controller's original flash, preserve its identity and calibration pages, and do not use mass erase with an application-only HEX. Studio does not flash the firmware itself. Backups must belong to the exact controller being programmed; verify that the backup can be restored before replacing any application or calibration data.
 
 ## Repository layout
 

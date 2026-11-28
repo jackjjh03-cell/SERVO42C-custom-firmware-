@@ -1,8 +1,17 @@
 # SERVO42C Firmware
 
+> [!WARNING]
+> **Experimental firmware — not ready for normal use.** This project is in early development. Motor control, calibration, electrical protection and hardware compatibility have not been fully worked out or validated. Further development and physical testing are required before the firmware can be considered reliable. Incorrect operation may cause unexpected movement, overheating, controller damage or loss of calibration data. Do not install these builds on a working machine or use them in production. Use the original Makerbase firmware for normal operation.
+
 Independent embedded firmware for the MKS SERVO42C closed-loop stepper controller. Designed around the original HC32L130F8UA ARM Cortex-M0+ microcontroller, MT6816 magnetic encoder, existing motor power stage, OLED and Step/Dir/EN interface.
 
 [Project overview](../README.md) | [PC software](../studio/README.md)
+
+## Validation status
+
+The following modes and features are implemented in source but are not qualified for hardware use. Software tests and successful compilation cannot verify the physical PWM waveforms, current feedback or protection response. Energized calibration has produced electrical faults and ADC rail readings on both current-feedback channels. The root cause remains unresolved. See the [energized feedback investigation](../docs/energized-feedback-audit.md).
+
+Do not energize the MOTOR image until the current-feedback path, power stage and stock-firmware baseline have been checked and the relevant protections validated. Never increase current limits or bypass a protection fault to force calibration. Use an independent power disconnect, a suitable current-limited supply and a secured, uncoupled motor for any subsequent controlled engineering tests. Keep a verified full-flash backup from the exact controller.
 
 ## Control modes
 
@@ -60,13 +69,13 @@ The target has 8 KiB SRAM, including a 2 KiB reserved stack. The linker checks b
 
 ## Precompiled HEX files
 
-Successful main-branch builds publish the application images here:
+Successful main-branch builds publish experimental application images here. These are automated development artifacts, not validated releases:
 
 - [MOTOR-development.hex](MOTOR-development.hex) — motor-control application.
 - [BRINGUP-development.hex](BRINGUP-development.hex) — output-inhibited diagnostic application.
 - [Build information](BUILD-INFO.txt) and [SHA-256 checksums](SHA256SUMS.txt).
 
-These are application-only files. Back up the complete original flash before programming, use an appropriate external programmer, and do not mass erase. Preserve reserved settings, identity and calibration regions. Start with the inhibited diagnostic image for initial board checks.
+These are application-only files. Back up the complete original flash before programming, use an appropriate external programmer, and do not mass erase. Preserve reserved settings, identity and calibration regions. The inhibited diagnostic image is intended for non-energized board checks only; its output inhibition has not been independently hardware-qualified. A successful build or idle diagnostic check does not establish that the motor image is safe.
 
 ## Diagnostic image
 
