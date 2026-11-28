@@ -32,6 +32,14 @@ static volatile uint32_t adc_samples,adc_errors,ticks;
 static volatile bool adc_valid,board_ready;
 static os_bench bench;
 static os_calibration_check calibration;
+/* Read-only acquisition registers, for diagnosis without opening the power stage. */
+static size_t acquisition_reply(const uint8_t *in,size_t n,uint8_t *out){
+    static const uint32_t addr[]={0x40000c00u,0x40000c0cu,0x40000c20u,0x40002408u,0x400024bcu,0x400024b0u,0x40021000u,0x40021010u,0x40021014u};
+    if(!os_frame_valid(in,n))return 0;
+    out[6]=OS_OK;if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
+    for(unsigned i=0;i<sizeof addr/sizeof addr[0];i++)os_wire_put32(out+7+4*i,REG(addr[i]));
+    return os_frame_reply(in,out,37);
+}
 static size_t calibration_reply(const uint8_t *in,size_t n,uint8_t *out){
     if(!os_frame_valid(in,n))return 0;
     out[6]=OS_OK;
@@ -293,6 +301,7 @@ void os_target_main(void){
             }
             else if(in[4]>=OS_TRACE_START&&in[4]<=OS_TRACE_READ)len=os_trace_dispatch(&trace,in,n,out);
             else if(in[4]==30u)len=timing_reply(in,n,out);
+            else if(in[4]==50u&&status==OS_BOARD_OK)len=acquisition_reply(in,n,out);
             else
 #endif
 #if OS_MOTOR_RUNTIME
@@ -311,6 +320,9 @@ void os_target_main(void){
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
+                case 50u:
+                    if(status==OS_BOARD_OK)len=acquisition_reply(in,n,out);
+                    break;
                 case 35u:
                     len=calibration_reply(in,n,out);break;
                 case OS_GET_STORAGE: case OS_GET_DRIVE:

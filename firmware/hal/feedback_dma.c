@@ -23,7 +23,8 @@ void os_feedback_dma_start(const os_board_io *io,uint32_t destination){
     F(0x40021014u,0x80000u,0x80000u);F(0x400024bcu,1u,1u);F(0x40000c0cu,1u,1u);
 }
 void os_feedback_dma_stop(const os_board_io *io){
-    F(0x400024bcu,1u,0);    F(0x40021014u,0x80000u,0);F(0x40021014u,0x70000u,0);F(0x400024b4u,0x20u,0);
+    F(0x400024bcu,1u,0);
+    F(0x40021014u,0x80000u,0);F(0x40021014u,0x70000u,0);F(0x400024b4u,0x20u,0);
 }
 bool os_feedback_dma_complete(const os_board_io *io){
     bool done=((R(0x40021014u)>>16)&7u)==5u;

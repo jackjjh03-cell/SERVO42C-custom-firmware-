@@ -50,6 +50,7 @@ class Studio:
         self.future = None
         self.pending = None
         self.cancel_trial = Event()
+        self.cancel_calibration = Event()
         self.closing = False
         self.snapshot = None
         self.history = deque(maxlen=1200)
@@ -95,7 +96,9 @@ class Studio:
         ttk.Button(bar, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
         ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
-        ttk.Label(root, textvariable=self.message, padding=10, wraplength=680).pack(side="bottom",fill="x")
+        footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
+        ttk.Button(footer,text="Copy full report",command=self.copy_diagnostics).pack(side="right")
+        ttk.Label(footer,textvariable=self.message,wraplength=560).pack(side="left",fill="x",expand=True)
         tabs = ttk.Notebook(root); tabs.pack(fill="both", expand=True, padx=10, pady=5)
         monitor = ttk.Frame(tabs, padding=12); tabs.add(monitor, text="Dashboard")
         self.status_text = tk.StringVar(value="No controller data")
@@ -386,6 +389,7 @@ class Studio:
     def submit(self, action, done=None, quiet=False, urgent=False, internal=False):
         if urgent:
             self.cancel_trial.set()
+            self.cancel_calibration.set()
         elif (self.link_uncertain or self.recovery or self.closing or self.cal_active or self.lut_active) and not internal:
             if not quiet: self.message.set("Connection needs recovery or calibration owns it. Stop, finish or reconnect first.")
             return False
@@ -405,7 +409,9 @@ class Studio:
         return True
 
     def disable(self):
+        self.cancel_calibration.set()
         self.cal_active=False;self.cal_need_step=False;self.lut_active=False
+        self.reset_readiness("Disable requested — check controller status.")
         self.submit(lambda c: c.write(p.DISABLE), urgent=True)
 
     def reset_captures(self, _):
@@ -448,6 +454,7 @@ class Studio:
     def on_connected(self, discovery):
         self.connected = True; self.link_uncertain=False; self.snapshot = None; self.clear_history()
         self.last_diagnostic_error="None recorded";self.last_diagnostic_report=""
+        self.cancel_calibration.set()
         self.start=time.monotonic()
         self.trials.clear(); self.trial_pending = None; self.trial_monitor=False
         self.trace_rows=[];self.reset_captures(None)
@@ -606,6 +613,7 @@ class Studio:
                 if isinstance(exc,LinkError) and self.connected:
                     self.link_uncertain=True;self.connection_text.set("LINK LOST / UNKNOWN")
                     self.reset_readiness("Link lost — readiness unknown.")
+                    self.phase_sample=None;self.draw_phases()
                 elif not self.connected:
                     self.connection_text.set("DISCONNECTED")
                 if self.trial_monitor:
@@ -724,7 +732,8 @@ class Studio:
     def copy_diagnostics(self):
         # Preserve the failure before any subsequent successful read replaces it.
         context="\n".join((
-            "OpenSERVO42C Studio diagnostic report",
+            "OpenSERVO42C Studio diagnostic report (commissioning v2)",
+            "Report time: "+time.strftime("%Y-%m-%d %H:%M:%S %z"),
             "Connection: "+self.connection_text.get(),
             "Last message: "+self.message.get(),
             "Last transaction error: "+self.last_diagnostic_error,
@@ -741,11 +750,21 @@ class Studio:
             self.root.clipboard_append(report)
             self.message.set("Diagnostics copied. Paste the report into your support conversation.")
         if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
-            copy(context+"\n\nLive read unavailable; no commands sent.\n"+self.last_diagnostic_report.partition("\n\nLive controller readings:\n")[2])
+            cached=self.last_diagnostic_report.partition("\n\nLive controller readings:\n")[2]
+            copy(context+"\n\nLive read unavailable; no commands sent.\n"+("CACHED earlier readings, not current:\n"+cached if cached else "No earlier live readings available."))
             return
         try:current=int(self.cal_current.get())
         except ValueError:current=0
-        if not self.submit(lambda c:diagnostic_report.collect(c,current),lambda report:copy(context+"\n\nLive controller readings:\n"+report),internal=True):
+        def completed(result):
+            report,checks,limit,link_error=result
+            if link_error:
+                self.link_uncertain=True;self.connection_text.set("LINK LOST / UNKNOWN")
+                self.last_diagnostic_error=link_error;self.reset_readiness("Link lost — readiness unknown.")
+                self.phase_sample=None;self.draw_phases()
+            elif checks is not None and not self.recovery:
+                self.cal_ready_limit=limit;self.cal_checks=checks;self.update_cal_current()
+            copy(context+"\n\nLive controller readings:\n"+report)
+        if not self.submit(lambda c:diagnostic_report.collect_snapshot(c,current),completed,internal=True):
             copy(context+"\n\nController busy; no additional reads sent.")
     def read_diagnostics(self, quiet=False):
         recovery=self.recovery
@@ -899,12 +918,15 @@ class Studio:
         self.cal_ready_text.set(visuals.checks_text(checks))
         blocked=[(name,ok,why) for name,ok,why in checks if not ok]
         self.cal_ready_summary.set("Ready for unloaded sweep" if not blocked else "Blocked: "+", ".join(name for name,_,_ in blocked))
-        self.cal_start_button.configure(state="normal" if not blocked and not self.cal_active and not self.lut_active else "disabled")
+        self.cal_start_button.configure(state="normal" if not blocked and self.connected and not self.link_uncertain and not self.recovery and not self.cal_active and not self.lut_active else "disabled")
         self.cal_tree.delete(*self.cal_tree.get_children())
         for name,ok,why in sorted(checks,key=lambda v:v[1]):
             self.cal_tree.insert("","end",values=(name,"OK" if ok else "BLOCKED","—" if ok else why),tags=("ok" if ok else "blocked",))
 
     def check_calibration(self,quiet=False):
+        if not self.connected or self.link_uncertain or self.recovery:
+            self.reset_readiness("Connect to motor firmware to check readiness.")
+            return
         try:current=int(self.cal_current.get())
         except ValueError:current=0
         def show(result):
@@ -927,12 +949,13 @@ class Studio:
         if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available."):
             return
         self.cal_sweep=sweep
+        self.cancel_calibration.clear()
         self.cal_active=True;self.cal_need_step=False
         self.cal_start_button.configure(state="disabled");self.cal_program_button.configure(state="disabled");self.sweep_progress["value"]=0
         self.cal_text.set("Rechecking readiness before movement.")
         def begin(c):
             checks,limit=visuals.calibration_checks(c,current)
-            if all(ok for _,ok,_ in checks):
+            if all(ok for _,ok,_ in checks) and not self.cancel_calibration.is_set():
                 c.write(p.CAL_START,current)
                 return checks,limit,True
             return checks,limit,False
@@ -958,6 +981,7 @@ class Studio:
             self.cal_text.set("Collecting calibration knot {} / 400. Motor energized; use independent hardware stop if necessary.".format(status[0]))
 
     def stop_calibration(self):
+        self.cancel_calibration.set()
         self.cal_active=False;self.cal_need_step=False
         self.reset_readiness("Stop requested — refresh readiness after confirmation.")
         self.submit(lambda c:c.write(p.CAL_STOP),urgent=True)
@@ -981,6 +1005,7 @@ class Studio:
         if not messagebox.askyesno("Replace calibration LUT","This replaces the board-specific lookup table. Keep a full original flash backup and recovery programmer. Disable external EN, keep the motor uncoupled and do not remove power. Restore the original backup before returning to factory or older firmware. Continue?"):
             return
         self.lut_transfer=LutTransfer(self.cal_sweep.lut);self.lut_active=True
+        self.cal_start_button.configure(state="disabled");self.cal_program_button.configure(state="disabled")
         self.lut_progress["value"]=0
         self.cal_text.set("Programming calibration. Output must remain disabled.")
 
@@ -995,6 +1020,7 @@ class Studio:
 
     def abort_lut(self):
         self.lut_active=False
+        self.cal_program_button.configure(state="disabled")
         self.submit(lambda c:c.write(p.LUT_ABORT),urgent=True)
         self.cal_text.set("Abort requested. A partial table remains invalid; restart programming from the beginning.")
 

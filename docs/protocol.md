@@ -24,3 +24,6 @@ Gains use Q12 per 1 ms sample. Motion configuration uses counts/s, counts/s² an
 
 ### Calibration readiness (49)
 Read-only, no request payload. Returns two little-endian unsigned 16-bit values: blocker mask and configured phase current limit. The mask uses the same guard as CAL_START. Bits 0–12: sweep active, output active, teaching, EN inactive, ADC not fresh, raw encoder invalid, tick not seen, drive unconfigured, saved configuration not validated at boot, travel limits enabled, disallowed latched faults, pending fault, inhibit request. A zero mask permits a start only if requested current is also positive and within the returned limit. The start command rechecks atomically; readiness is not authorization to energize a coupled motor.
+
+### Acquisition registers (50)
+Read-only, both images after successful board initialization. Nine 32-bit little-endian register readings, in order: timer 0 count/control/trigger, ADC control 1/external trigger 1/status, DMA global/channel configuration A/channel configuration B. Intended for diagnosis of stalled acquisition; read-only access does not change output authorization.

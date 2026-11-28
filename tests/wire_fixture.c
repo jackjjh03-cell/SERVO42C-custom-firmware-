@@ -32,7 +32,7 @@ int main(int argc,char **argv){
         }
         size_t len=0;
         if(valid){
-            if(argc>1&&n>=16&&in[4]==OS_CAL_READINESS)len=os_cal_dispatch(&sweep,&run,&io,0,false,in,n/2,out);
+            if(argc>1&&n>=16&&in[4]==OS_CAL_READINESS)len=os_cal_dispatch(&sweep,&run,&io,0,false,0,in,n/2,out);
             else len=argc>1?os_run_dispatch(&run,&io,in,n/2,out):os_dispatch(&c,in,n/2,out);
         }
         if(!len)puts("-");

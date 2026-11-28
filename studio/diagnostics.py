@@ -15,11 +15,15 @@ READS = (
     ("Sweep",p.CAL_STATUS,("index","raw_angle","flags")),
     ("LUT journal",p.LUT_STATUS,("written_halfwords","upload_active","state")),
     ("Calibration readiness mask",p.CAL_READINESS,("blockers","phase_limit")),
+    ("PID",p.GET_PID,("kp_q12","ki_q12","kd_q12","deadband","output_limit")),
+    ("Motion",p.GET_MOTION,("speed","acceleration","deceleration","jerk","curve")),
+    ("Protection",p.GET_CONFIG,("following_error","stall_error","stall_speed","stall_load","fault_dwell","clear_dwell","policy")),
+    ("Acquisition registers",p.GET_ACQUISITION,("timer_count","timer_control","timer_trigger","adc_control","adc_exttrigger1","adc_status","dma_global","dma_config_a","dma_config_b")),
     ("Timing",p.GET_TIMING,("current_peak","current_overruns","position_peak","position_overruns","command_peak","command_overruns")),
 )
 
-def collect(client,current=0):
-    lines=[];readings={}
+def collect_snapshot(client,current=0):
+    lines=[];readings={};link_error=None;checks=None;limit=None
     for name,opcode,fields in READS:
         try:
             values=client.read(opcode)
@@ -27,16 +31,40 @@ def collect(client,current=0):
             lines.append("{}: {}".format(name,exc))
             continue
         except LinkError as exc:
+            link_error=str(exc)
             lines.append("{}: {}. Further reads stopped.".format(name,exc))
             break
         readings[opcode]=values
-        lines.append("{}: {}".format(name,", ".join("{}={}".format(k,v) for k,v in zip(fields,values))))
+        if opcode==p.GET_ACQUISITION:
+            lines.append("{}: {}".format(name,", ".join("{}=0x{:08X}".format(k,v) for k,v in zip(fields,values))))
+        else:
+            lines.append("{}: {}".format(name,", ".join("{}={}".format(k,v) for k,v in zip(fields,values))))
         if opcode==p.GET_BENCH:
             flags=values[-1]
             lines.append("Hardware flags: raw_valid={}, calibrated_valid={}, EN_pin_high={}, ADC_valid={}".format(bool(flags&2),bool(flags&1),bool(flags&4),bool(flags&8)))
+    # Compare two real samples in one report. Never synthesize a sample rate.
+    if p.GET_BENCH in readings and link_error is None:
+        try:
+            second=client.read(p.GET_BENCH)
+            first=dict(zip(p.BENCH_FIELDS,readings[p.GET_BENCH]))
+            last=dict(zip(p.BENCH_FIELDS,second))
+            dt=(last["ms"]-first["ms"])&0xffffffff
+            dc=last["adc_samples"]-first["adc_samples"]
+            lines.append("ADC continuity: {} -> {} samples over {} controller ms".format(first["adc_samples"],last["adc_samples"],dt))
+            if 0<dt<0x80000000 and dc>=0 and first["adc_samples"]!=0xffffffff:
+                lines.append("ADC observed rate: {:.1f} samples/s{}".format(dc*1000/dt," (NO NEW SAMPLES)" if dc==0 else ""))
+            else:lines.append("ADC rate: not measurable from this interval")
+        except DeviceRejected as exc:lines.append("ADC continuity unavailable: "+str(exc))
+        except LinkError as exc:
+            link_error=str(exc);lines.append("ADC continuity interrupted: "+link_error)
     if p.CAL_READINESS in readings:
         mask,limit=readings[p.CAL_READINESS]
-        lines.extend(("", "Calibration readiness (firmware):",visuals.checks_text(visuals.firmware_checks(mask,limit,current))))
+        checks=visuals.firmware_checks(mask,limit,current)
+        lines.extend(("", "Calibration readiness (firmware):",visuals.checks_text(checks)))
     else:
         lines.extend(("", "Calibration readiness: unavailable (old firmware or failed read)."))
-    return "\n".join(lines)
+    if link_error:lines.append("Connection uncertain: "+link_error)
+    return "\n".join(lines),checks,limit,link_error
+
+def collect(client,current=0):
+    return collect_snapshot(client,current)[0]

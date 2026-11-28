@@ -59,7 +59,8 @@ def calibration_checks(client,current):
     else:
         return firmware_checks(mask,limit,current),limit
     # Old firmware: only an estimate; it cannot expose all internal guards.
-    checks,limit=legacy_checks(client,current)
+    try:checks,limit=legacy_checks(client,current)
+    except DeviceRejected:checks,limit=[],0
     checks.append(("Firmware readiness support",False,"Update to a firmware build with authoritative readiness reporting."))
     return checks,limit
 
