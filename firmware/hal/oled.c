@@ -79,7 +79,7 @@ __attribute__((noinline)) void os_oled_render(const os_oled_view *v,uint8_t scre
         }return;
     }
     static const char *const states[]={"OFF","READY","ACTIVE","FAULT"};
-    static const char *const modes[]={"CNC","POSITION","VELOCITY","JOG","TORQUE","OPEN LOOP"};
+    static const char *const modes[]={"STEP-DIR CL","POSITION","VELOCITY","JOG","TORQUE","STEP-DIR OL"};
     if(screen==OS_OLED_SETUP){
         switch(page){
         case 0:text(pixels,0,"SETUP");break;

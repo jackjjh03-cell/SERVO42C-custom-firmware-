@@ -48,7 +48,7 @@ void os_drive_position(os_drive *d,uint16_t angle,bool angle_valid,uint16_t puls
     int32_t actual=valid?(int32_t)d->encoder.position:d->control.latest.actual;
     uint8_t critical=d->pending_fault;d->pending_fault=0;
     if(d->inhibit_requested){enable=false;d->inhibit_requested=false;}
-    if(d->control.state==OS_ACTIVE && (d->control.mode==OS_CNC||d->control.mode==OS_OPEN_LOOP) && enable){
+    if(d->control.state==OS_ACTIVE && (d->control.mode==OS_STEP_DIR||d->control.mode==OS_OPEN_LOOP) && enable){
         if(!pulse_update(d,pulse))critical|=OS_F_TIMING;
     }else{
         d->previous_pulse=pulse;d->pulse_target=actual;d->remainder=0;

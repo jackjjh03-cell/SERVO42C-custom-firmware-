@@ -15,8 +15,6 @@ Independent embedded firmware for the MKS SERVO42C closed-loop stepper controlle
 | Torque | Time-limited signed raw-current demand, subject to speed and travel restrictions. |
 | Open loop | Step/Dir operation without closed-loop position correction. |
 
-The interface currently labels closed-loop Step/Dir mode as `CNC`. This is only an operating-mode label, not a standalone machine controller or G-code interpreter.
-
 Control mode selection and normal configuration are separate from arming the motor. A disable or fault cancels active control demand. Fault acknowledgment does not automatically resume a move or restore a lost position reference.
 
 ## Motion and feedback

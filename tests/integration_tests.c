@@ -11,7 +11,7 @@ static void setup(os_controller *c,os_sample *s,os_mode mode){
 }
 int main(void){
     os_controller c;os_sample s;
-    setup(&c,&s,OS_CNC);s.target=150;tick(&c,&s,1);assert(c.latest.target==150 && c.demand==150);
+    setup(&c,&s,OS_STEP_DIR);s.target=150;tick(&c,&s,1);assert(c.latest.target==150 && c.demand==150);
     assert(!os_start_move(&c,200));assert(!os_set_pid(&c,&c.pid_cfg));assert(!os_select_mode(&c,OS_POSITION));
     s.enable_input=false;tick(&c,&s,1);assert(c.state==OS_OFF && c.demand==0);
     setup(&c,&s,OS_POSITION);assert(os_start_move(&c,5000));assert(!os_start_move(&c,1000));

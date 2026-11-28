@@ -71,7 +71,7 @@ NO_PAYLOAD = {p.DISABLE, p.ACK, p.ARM, p.TEACH_BEGIN, p.TEACH_CANCEL, p.SAVE_SET
 STATUS_FIELDS = ("state", "mode", "faults", "observed", "warnings", "target", "actual",
                  "speed_counts_s", "load_permille", "position_lost")
 RUN_FIELDS = ("flags", "pending_fault", "tick", "adc_count", "missed_ticks")
-MODE_NAMES = ("CNC", "Position", "Velocity", "Jog", "Torque", "Open loop")
+MODE_NAMES = ("Closed-loop Step/Dir", "Position", "Velocity", "Jog", "Torque", "Open-loop Step/Dir")
 
 
 class ControllerClient:

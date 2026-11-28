@@ -19,8 +19,6 @@ The firmware provides standalone motor control and external Step/Dir operation, 
 | Torque | Apply a signed current demand for a limited command duration. |
 | Open loop | External Step/Dir operation without closed-loop position correction. |
 
-The interface currently labels closed-loop Step/Dir mode as `CNC`. This is only an operating-mode label, not a standalone machine controller or G-code interpreter.
-
 Other features include:
 
 - Encoder-based position feedback and phase-current control.

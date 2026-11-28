@@ -69,7 +69,7 @@ int main(void){
                 const int32_t rems[]={1-denom,0,denom-1};
                 for(unsigned i=0;i<sizeof deltas/sizeof deltas[0];i++)for(unsigned j=0;j<3;j++){
                     assert(os_drive_init(&d,&c,&offsets));
-                    d.control.state=OS_ACTIVE;d.control.mode=OS_CNC;
+                    d.control.state=OS_ACTIVE;d.control.mode=OS_STEP_DIR;
                     d.previous_pulse=65530;d.pulse_target=1234;d.remainder=rems[j];
                     int64_t num=(int64_t)(reverse?-deltas[i]:deltas[i])*65536+rems[j];
                     os_drive_position(&d,0,true,(uint16_t)(65530+deltas[i]),true,true,false);
@@ -79,7 +79,7 @@ int main(void){
         }
     }
     for(unsigned i=0;i<2;i++){
-        assert(os_drive_init(&d,&cfg,&offsets));d.control.state=OS_ACTIVE;d.control.mode=OS_CNC;
+        assert(os_drive_init(&d,&cfg,&offsets));d.control.state=OS_ACTIVE;d.control.mode=OS_STEP_DIR;
         d.pulse_target=i?INT32_MAX:INT32_MIN;d.previous_pulse=0;
         os_drive_position(&d,0,true,i?1u:65535u,true,true,false);
         assert(d.control.faults&OS_F_TIMING);

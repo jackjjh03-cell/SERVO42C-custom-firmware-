@@ -311,7 +311,7 @@ void os_target_main(void){
 #if OS_MOTOR_RUNTIME
             if(action&&status==OS_BOARD_OK&&!(sweep.flags&OS_CAL_ACTIVE)&&!upload.active){
                 m=lock();service_enable_edge();os_run_enable(&run,&io,input_enabled());
-                if(action==OS_OLED_MODE)(void)os_run_select_mode(&run,run.drive.control.mode==OS_OPEN_LOOP?OS_CNC:(os_mode)(run.drive.control.mode+1));
+                if(action==OS_OLED_MODE)(void)os_run_select_mode(&run,run.drive.control.mode==OS_OPEN_LOOP?OS_STEP_DIR:(os_mode)(run.drive.control.mode+1));
                 else (void)os_run_ack(&run);
                 unlock(m);
             }

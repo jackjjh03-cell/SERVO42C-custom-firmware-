@@ -57,7 +57,7 @@ bool os_set_motion(os_controller *c,const os_motion_config *v){
     c->motion_cfg=*v;return true;
 }
 bool os_select_mode(os_controller *c, os_mode m) {
-    if(c->state!=OS_OFF || m<OS_CNC || m>OS_OPEN_LOOP) return false;
+    if(c->state!=OS_OFF || m<OS_STEP_DIR || m>OS_OPEN_LOOP) return false;
     c->mode=m; return true;
 }
 bool os_arm(os_controller *c) {
@@ -65,7 +65,7 @@ bool os_arm(os_controller *c) {
        c->position_lost || !c->latest.feedback_valid || !c->latest.enable_input ||
        c->observed || c->healthy_ms<c->cfg.clear_ms ||
        (c->mode>OS_OPEN_LOOP) ||
-       (c->mode!=OS_CNC && !c->latest.reference_valid) ||
+       (c->mode!=OS_STEP_DIR && !c->latest.reference_valid) ||
        (c->limits.enabled && (!c->latest.reference_valid || !within(&c->limits,c->latest.actual)))) return false;
     stop_demand(c);c->command=c->latest.actual;c->motion=(os_motion){0};
     c->state=OS_ACTIVE; return true;

@@ -1,10 +1,10 @@
 # Development requirements
-- General purpose with dedicated CNC Step/Dir; preserve external trajectory and explicit control ownership.
+- General purpose with dedicated external Step/Dir; preserve external trajectory and explicit control ownership.
 - Open/closed-loop Step/Dir, standalone position/velocity/jog, torque only after current validation.
 - Both trapezoidal and physical jerk-limited S-curve, editable speed, acceleration, deceleration and jerk in Studio.
 - Live PID with raw gains, understandable simplified controls and real response plots; PC-guided precision/balanced/speed/quiet/custom tuning.
 - Adjustable hold current/deadband, calibrated current telemetry, travel limits only with valid reference, diagnostic snapshots.
-- Independent mandatory critical shutdown; noncritical monitor/warn/protect with persistence and hysteresis. Manual or explicitly bounded recovery by eligible fault; no automatic CNC resume after position loss.
+- Independent mandatory critical shutdown; noncritical monitor/warn/protect with persistence and hysteresis. Manual or explicitly bounded recovery by eligible fault; no automatic Step/Dir resume after position loss.
 - Essential OLED settings, advanced settings on PC; one active onboard config, PC JSON profiles. Preserve board-specific identity/calibration.
 - Retain selected V1.1.3 UART queries and later verified commands; versioned extended protocol, capability discovery, bounded parsing, no writes to flash on live tuning.
 - Dark Studio, Windows 7 (Python 3.8-compatible), Windows 10/11, Linux where practical. Live plots, CSV, terminal, read-only engineering diagnostics; external flashing initially.
