@@ -1,6 +1,7 @@
 """Read-only support report. No retries or configuration changes."""
 from . import protocol as p
 from .client import DeviceRejected, LinkError, STATUS_FIELDS, RUN_FIELDS
+from . import visuals
 
 READS = (
     ("Firmware version/capabilities",p.HELLO,("major","minor","patch","capabilities")),
@@ -13,11 +14,12 @@ READS = (
     ("Calibration structure",p.GET_CALIBRATION,("winding","maximum_jump","forward","reverse","flat","flags")),
     ("Sweep",p.CAL_STATUS,("index","raw_angle","flags")),
     ("LUT journal",p.LUT_STATUS,("written_halfwords","upload_active","state")),
+    ("Calibration readiness mask",p.CAL_READINESS,("blockers","phase_limit")),
     ("Timing",p.GET_TIMING,("current_peak","current_overruns","position_peak","position_overruns","command_peak","command_overruns")),
 )
 
-def collect(client):
-    lines=[]
+def collect(client,current=0):
+    lines=[];readings={}
     for name,opcode,fields in READS:
         try:
             values=client.read(opcode)
@@ -27,8 +29,14 @@ def collect(client):
         except LinkError as exc:
             lines.append("{}: {}. Further reads stopped.".format(name,exc))
             break
+        readings[opcode]=values
         lines.append("{}: {}".format(name,", ".join("{}={}".format(k,v) for k,v in zip(fields,values))))
         if opcode==p.GET_BENCH:
             flags=values[-1]
             lines.append("Hardware flags: raw_valid={}, calibrated_valid={}, EN_pin_high={}, ADC_valid={}".format(bool(flags&2),bool(flags&1),bool(flags&4),bool(flags&8)))
+    if p.CAL_READINESS in readings:
+        mask,limit=readings[p.CAL_READINESS]
+        lines.extend(("", "Calibration readiness (firmware):",visuals.checks_text(visuals.firmware_checks(mask,limit,current))))
+    else:
+        lines.extend(("", "Calibration readiness: unavailable (old firmware or failed read)."))
     return "\n".join(lines)

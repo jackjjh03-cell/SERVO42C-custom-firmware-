@@ -8,7 +8,7 @@ class Fake:
         self.calls.append(op)
         if op==p.GET_RUN:raise DeviceRejected(op,3)
         if op==p.GET_DRIVE and self.fail:raise LinkError("timeout")
-        if op==p.GET_BENCH:return (0,)*18+(14,)
+        if op==p.GET_BENCH:return (0,)*17+(14,)
         fields=next(fields for _,code,fields in diagnostics.READS if code==op)
         return (0,)*len(fields)
 
@@ -21,6 +21,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("EN_pin_high=True",report)
         self.assertIn("unsupported",report)
         self.assertIn("phase_current_raw=0",report)
+        self.assertIn("Calibration readiness (firmware):",report)
     def test_stop_on_transport_failure(self):
         c=Fake(True);report=diagnostics.collect(c)
         self.assertEqual(c.calls[-1],p.GET_DRIVE)

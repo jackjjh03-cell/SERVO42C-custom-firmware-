@@ -30,7 +30,40 @@ def phase_feedback(bench):
     a=b["offset2"]-b["slot2"];c=b["slot1"]-b["offset1"]
     return b, (a,c) if valid else None
 
+BLOCKERS=(
+    ("Sweep idle","Stop the current calibration sweep."),
+    ("Output disabled","Disable motor output first."),
+    ("Teaching inactive","Finish or cancel travel teaching."),
+    ("External enable","External EN must be active for calibration."),
+    ("Current feedback","ADC feedback is stale or invalid; investigate before moving."),
+    ("Raw encoder","No valid raw encoder sample."),
+    ("Control tick","Wait for a fresh position control tick."),
+    ("Drive configured","Drive configuration is unavailable."),
+    ("Settings loaded at boot","With EN inactive, save motor configuration and reboot."),
+    ("Travel limits off","Disable travel limits for the unloaded sweep."),
+    ("Latched faults","A fault other than encoder/reference prevents calibration."),
+    ("Pending faults","A pending fault prevents calibration."),
+    ("Inhibit request","Disable output and resolve the inhibit before continuing."),
+)
+def firmware_checks(mask,limit,current):
+    checks=[(name,not bool(mask&(1<<i)),why) for i,(name,why) in enumerate(BLOCKERS)]
+    if mask&~8191:checks.append(("Unknown blocker",False,"Update Studio to match firmware."))
+    checks.append(("Current request",0<current<=limit,"Choose a positive current within the phase limit."))
+    return checks
+
 def calibration_checks(client,current):
+    try:
+        mask,limit=client.read(p.CAL_READINESS)
+    except DeviceRejected as exc:
+        if exc.status!=3:raise
+    else:
+        return firmware_checks(mask,limit,current),limit
+    # Old firmware: only an estimate; it cannot expose all internal guards.
+    checks,limit=legacy_checks(client,current)
+    checks.append(("Firmware readiness support",False,"Update to a firmware build with authoritative readiness reporting."))
+    return checks,limit
+
+def legacy_checks(client,current):
     b=dict(zip(p.BENCH_FIELDS,client.read(p.GET_BENCH)))
     s=client.status();r=client.run_status()
     d=client.read(p.GET_DRIVE);storage=client.read(p.GET_STORAGE)

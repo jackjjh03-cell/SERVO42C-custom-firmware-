@@ -1,9 +1,11 @@
 import unittest
 from studio import visuals,protocol as p
+from studio.client import DeviceRejected
 
 class Fake:
     def read(self,op):
-        return {p.GET_BENCH:(0,)*18+(2,),p.GET_DRIVE:(16,1000,500,2048,300,25,0,600,0),p.GET_STORAGE:(0,0,0),p.GET_LIMITS:(-100,100,0)}[op]
+        if op==p.CAL_READINESS:raise DeviceRejected(op,3)
+        return {p.GET_BENCH:(0,)*17+(2,),p.GET_DRIVE:(16,1000,500,2048,300,25,0,600,0),p.GET_STORAGE:(0,0,0),p.GET_LIMITS:(-100,100,0)}[op]
     def status(self):return {"state":3,"faults":8}
     def run_status(self):return {"flags":2,"pending_fault":0}
 
@@ -14,8 +16,12 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(rows[-1][-1],0)
         self.assertTrue(all(abs(row[-1])<=500 for row in rows))
     def test_stale_feedback(self):
-        self.assertIsNone(visuals.phase_feedback((0,)*18+(2,))[1])
+        self.assertIsNone(visuals.phase_feedback((0,)*17+(2,))[1])
     def test_readiness(self):
-        checks,limit=visuals.calibration_checks(Fake(),100)
+        checks,limit=visuals.legacy_checks(Fake(),100)
         self.assertEqual(limit,500)
         self.assertEqual([name for name,ok,_ in checks if not ok],["Current feedback","Settings saved"])
+    def test_authoritative_mask(self):
+        checks=visuals.firmware_checks(16|256,500,100)
+        self.assertEqual([name for name,ok,_ in checks if not ok],["Current feedback","Settings loaded at boot"])
+        self.assertFalse(visuals.firmware_checks(0,500,501)[-1][1])

@@ -103,3 +103,5 @@ LUT_BEGIN_DATA = struct.Struct("<I")
 LUT_WRITE_DATA = struct.Struct("<H32s")
 LUT_STATUS_DATA = struct.Struct("<HBB")
 LUT_LEGACY, LUT_DIRTY, LUT_VERIFIED = 0, 1, 2
+CAL_READINESS = 49
+CAL_READINESS_DATA = struct.Struct('<HH') # blocker bitmask, phase current limit

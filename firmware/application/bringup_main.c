@@ -135,6 +135,8 @@ void systick_irq(void){
     uint32_t start=timing_start();
     service_enable_edge();
     bool fresh=run.adc_count!=position_adc;position_adc=run.adc_count;
+    /* Raw angle remains observable even if the independent ADC chain stalls. */
+    if(!fresh&&!run.gate.enabled)read_encoder();
     bench.ms=ticks;bench.adc_samples=adc_samples;bench.adc_errors=adc_errors;
     bench.scale=(uint16_t)sample.scale;bench.slot1=(uint16_t)sample.slot1;bench.slot2=(uint16_t)sample.slot2;
     bench.pulse=(uint16_t)REG(0x40003000u);bench.uart_dropped=uart.dropped;
@@ -269,7 +271,7 @@ void os_target_main(void){
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
 #endif
 #if OS_MOTOR_RUNTIME
-            if(!upload.active&&in[4]>=OS_CAL_START&&in[4]<=OS_CAL_STOP)len=os_cal_dispatch(&sweep,&run,&io,ticks,(bench.flags&2u)!=0u,bench.raw_angle,in,n,out);
+            if(!upload.active&&((in[4]>=OS_CAL_START&&in[4]<=OS_CAL_STOP)||in[4]==OS_CAL_READINESS))len=os_cal_dispatch(&sweep,&run,&io,ticks,(bench.flags&2u)!=0u,bench.raw_angle,in,n,out);
             else if((sweep.flags&OS_CAL_ACTIVE)&&in[4]!=OS_GET_BENCH){
                 if(os_frame_valid(in,n)){
                     if(in[4]==OS_DISABLE&&!in[5]){os_cal_stop(&sweep,&run,&io,false);out[6]=OS_OK;}

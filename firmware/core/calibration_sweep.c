@@ -43,6 +43,18 @@ void os_cal_tick(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bo
         if(s->index==400u)os_cal_stop(s,r,io,true);
     }
 }
+/* Single source of truth for both the start guard and read-only readiness. */
+uint16_t os_cal_blockers(const os_cal_sweep *s,const os_run *r,bool raw_valid){
+    const os_controller *c=&r->drive.control;
+    return (uint16_t)(((s->flags&OS_CAL_ACTIVE)?1u:0u) |
+        ((r->gate.enabled||c->state==OS_ACTIVE)?2u:0u) |
+        (r->teaching?4u:0u) | (!r->enable?8u:0u) |
+        (!r->adc_good?16u:0u) | (!raw_valid?32u:0u) |
+        (!r->tick_seen?64u:0u) | (!r->drive.configured?128u:0u) |
+        (!c->hal_validated?256u:0u) | (c->limits.enabled?512u:0u) |
+        ((c->faults&~(uint32_t)(OS_F_ENCODER|OS_F_REFERENCE))?1024u:0u) |
+        (r->drive.pending_fault?2048u:0u) | (r->drive.inhibit_requested?4096u:0u));
+}
 size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bool raw_valid,uint16_t raw,const uint8_t *in,size_t n,uint8_t *out){
     if(!os_frame_valid(in,n))return 0;
     out[6]=OS_OK;uint8_t len=1;
@@ -53,9 +65,7 @@ size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t 
         {uint16_t current=os_wire_get16(in+6);
         /* An uncoupled motor only. Never bypass enabled mechanical limits,
          * electrical/timing faults, or a live motion/teaching session. */
-        if((s->flags&OS_CAL_ACTIVE)||r->gate.enabled||r->teaching||!r->enable||!r->adc_good||!raw_valid||!r->tick_seen||
-           !r->drive.configured||!c->hal_validated||c->limits.enabled||c->state==OS_ACTIVE||
-           (c->faults&~(uint32_t)(OS_F_ENCODER|OS_F_REFERENCE))||r->drive.pending_fault||r->drive.inhibit_requested||!current||current>r->drive.cfg.phase_limit){out[6]=OS_REJECTED;break;}
+        if(os_cal_blockers(s,r,raw_valid)||!current||current>r->drive.cfg.phase_limit){out[6]=OS_REJECTED;break;}
         r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;r->drive.phase_valid=false;
         os_run_disable(r,io);
         *s=(os_cal_sweep){.last_tick=now,.deadline=now+5000u,.previous=raw,.current=current,.wait=1200,.flags=OS_CAL_ACTIVE};
@@ -66,6 +76,9 @@ size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t 
         if(s->flags!=(OS_CAL_ACTIVE|OS_CAL_READY)||s->index>=400u||!r->gate.enabled||!r->enable||r->drive.pending_fault){out[6]=OS_REJECTED;break;}
         s->index++;s->flags=OS_CAL_ACTIVE;s->remaining=(uint8_t)(r->drive.cfg.geometry==25u?2u:4u);
         s->samples=0;s->sum=0;s->deadline=now+5000u;break;
+    case OS_CAL_READINESS:
+        if(in[5]){out[6]=OS_BAD_LENGTH;break;}
+        os_wire_put16(out+7,os_cal_blockers(s,r,raw_valid));os_wire_put16(out+9,r->drive.cfg.phase_limit);len=5;break;
     case OS_CAL_STATUS:
         if(in[5]){out[6]=OS_BAD_LENGTH;break;}
         os_wire_put16(out+7,s->index);os_wire_put16(out+9,s->raw);out[11]=s->flags;len=6;break;

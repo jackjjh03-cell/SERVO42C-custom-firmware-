@@ -12,6 +12,7 @@ static uint8_t cmd(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t tick
     os_wire_put16(in+6+n,os_crc16(in+2,4u+n));
     assert(os_cal_dispatch(s,r,io,tick,true,16380,in,8u+n,out)>=9u);
     assert(os_frame_valid(out,8u+out[5]));
+    if(op==OS_CAL_READINESS){assert(os_wire_get16(out+7)==os_cal_blockers(s,r,true)&&os_wire_get16(out+9)==500);}
     if(op==OS_CAL_STATUS){assert(os_wire_get16(out+7)==s->index&&os_wire_get16(out+9)==s->raw&&out[11]==s->flags);}
     return out[6];
 }
@@ -30,6 +31,10 @@ static void settle(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t *tic
 int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     for(uint8_t geom=25;geom<=50;geom+=25){
         init(&s,&r,&io,geom);uint32_t t=UINT32_MAX-50u;
+        assert(os_cal_blockers(&s,&r,true)==0);
+        r.adc_good=false;r.drive.control.hal_validated=false;assert(os_cal_blockers(&s,&r,true)==(16u|256u));
+        assert(cmd(&s,&r,&io,t,OS_CAL_READINESS,0)==OS_OK);assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);
+        r.adc_good=true;r.drive.control.hal_validated=true;
         assert(cmd(&s,&r,&io,t,OS_CAL_START,501)==OS_REJECTED);
         r.drive.control.limits.enabled=true;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);r.drive.control.limits.enabled=false;
         r.drive.control.faults|=OS_F_ELECTRICAL;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);r.drive.control.faults=OS_F_ENCODER;

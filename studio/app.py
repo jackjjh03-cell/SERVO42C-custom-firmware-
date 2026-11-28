@@ -323,6 +323,7 @@ class Studio:
         ttk.Label(calibrate,textvariable=self.cal_current_note,wraplength=680).grid(row=0,column=2,sticky="w")
         self.cal_ready_text=tk.StringVar(value="Check readiness before attempting movement.")
         ttk.Button(calibrate,text="Check readiness",command=self.check_calibration).grid(row=7,column=0,sticky="w",pady=4)
+        ttk.Button(calibrate,text="Save settings (EN off)",command=self.save).grid(row=7,column=1,sticky="w",pady=4)
         ttk.Label(calibrate,textvariable=self.cal_ready_text,justify="left",wraplength=780).grid(row=8,column=0,columnspan=3,sticky="w")
         self.cal_hysteresis=self.field(calibrate,1,"Max raw-count disagreement", "16")
         self.cal_text=tk.StringVar(value="Uncouple the motor from the mechanism. Configure and save drive settings, reboot, enable external EN, and keep motor output disabled. A calibration sweep invalidates the mechanical reference. No flash is written.")
@@ -473,6 +474,8 @@ class Studio:
         self.connected = False; self.snapshot = None; self.trial_monitor=False
         self.link_uncertain=False;self.recovery=None;self.connection_text.set("DISCONNECTED")
         self.status_text.set("Disconnected — motor state unknown")
+        self.cal_ready_text.set("Disconnected — readiness unknown.")
+        self.phase_history.clear();self.phase_last=None;self.phase_sample=None;self.draw_phases()
         self.travel_per_rev.set("")
         self.calibration_text.set("No calibration snapshot")
         self.update_units();self.detail_text.set("Disconnected");self.draw_graph()
@@ -692,6 +695,7 @@ class Studio:
             "Calibration current entered: "+self.cal_current.get(),
             "Disagreement limit entered: "+self.cal_hysteresis.get(),
             "Calibration workflow: "+self.cal_text.get(),
+            "Last displayed readiness (may be stale):\n"+self.cal_ready_text.get(),
             "Displayed status: "+self.status_text.get(),
             "Calibration inspection: "+self.calibration_text.get(),
             "Displayed hardware snapshot: "+self.detail_text.get()))
@@ -703,7 +707,9 @@ class Studio:
         if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
             copy(context+"\n\nLive read unavailable; no commands sent.\n"+self.last_diagnostic_report.partition("\n\nLive controller readings:\n")[2])
             return
-        if not self.submit(diagnostic_report.collect,lambda report:copy(context+"\n\nLive controller readings:\n"+report),internal=True):
+        try:current=int(self.cal_current.get())
+        except ValueError:current=0
+        if not self.submit(lambda c:diagnostic_report.collect(c,current),lambda report:copy(context+"\n\nLive controller readings:\n"+report),internal=True):
             copy(context+"\n\nController busy; no additional reads sent.")
     def read_diagnostics(self, quiet=False):
         recovery=self.recovery
