@@ -25,3 +25,15 @@ class VisualTests(unittest.TestCase):
         checks=visuals.firmware_checks(16|256,500,100)
         self.assertEqual([name for name,ok,_ in checks if not ok],["Current feedback","Settings loaded at boot"])
         self.assertFalse(visuals.firmware_checks(0,500,501)[-1][1])
+
+    def test_storage_preflight(self):
+        status={"state":3,"faults":8}
+        run={"flags":0,"pending_fault":0}
+        self.assertEqual(visuals.storage_blockers(status,run),[])
+        self.assertIn("external EN",visuals.storage_blockers(status,dict(run,flags=2))[0])
+        self.assertTrue(visuals.storage_blockers(dict(status,faults=16),run))
+        self.assertTrue(visuals.storage_blockers(status,dict(run,pending_fault=32)))
+        self.assertTrue(visuals.storage_blockers(status,dict(run,flags=16)))
+    def test_next_action(self):
+        self.assertIn("Current feedback",visuals.next_action({"faults":8},{"flags":0}))
+        self.assertIn("Calibrate motor",visuals.next_action({"faults":8},{"flags":4,"pending_fault":0}))

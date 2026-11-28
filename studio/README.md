@@ -62,7 +62,7 @@ Rotate the shaft by hand to observe raw encoder feedback. Raw angle and calibrat
 
 ## Monitoring and motion
 
-The Dashboard has large position, target, error, RPM and load readouts. It offers four graph views and selectable time windows from 10 seconds to 5 minutes. Freeze the plot to inspect its current history or clear it before another run. Export recent samples as CSV for further analysis.
+The Dashboard also shows a next-action hint based on feedback validity, faults and reference state. The Dashboard has large position, target, error, RPM and load readouts. It offers four graph views and selectable time windows from 10 seconds to 5 minutes. Freeze the plot to inspect its current history or clear it before another run. Export recent samples as CSV for further analysis.
 
 Display and motion-input units can be selected independently:
 
@@ -90,7 +90,7 @@ The Motion page supports absolute position and relative-distance moves, referenc
 
 Motor setup presents step angle, direction and enable polarity as readable selections, and calculates pulses/revolution and steps/mm from the editor values and entered travel. Current settings remain raw ADC units.
 
-Use **Read controller** or **Read all RAM settings** before editing. Make the desired changes and select **Apply to RAM** in the relevant group. Select **Save current configuration to controller** to retain settings across power cycles. Saving invalidates the position reference.
+Use **Read controller** or **Read all RAM settings** before editing. Make the desired changes and select **Apply to RAM** in the relevant group. Select **Save current configuration to controller** to retain settings across power cycles. Saving invalidates the position reference. The save action checks external EN, output state, teaching and faults, then reads back the stored generation. Unapplied editor changes are not saved.
 
 The profile export function records the controller's active RAM settings in a JSON file. Loading a profile only fills the editors; it does not send commands. Review the drive and travel values before applying them to a different mechanism. Profiles do not contain the encoder calibration table or the current position reference.
 

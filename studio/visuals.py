@@ -84,3 +84,29 @@ def legacy_checks(client,current):
 
 def checks_text(checks):
     return "\n".join(("OK  " if ok else "BLOCKED  ")+name+("" if ok else ": "+why) for name,ok,why in checks)
+
+def storage_blockers(status,run,program=False):
+    """Read-only preflight; the controller repeats its own checks at write time."""
+    reasons=[]
+    if run["flags"]&1 or status["state"]==2:reasons.append("Disable motor output.")
+    if run["flags"]&2:reasons.append("Deactivate the external EN input (not just Disable output).")
+    if run["flags"]&16:reasons.append("Finish or cancel travel-limit teaching.")
+    if run["pending_fault"]:reasons.append("Resolve the pending controller fault.")
+    if status["faults"]&~72:reasons.append("Resolve faults other than missing calibration/reference.")
+    if status["state"] not in (0,3):reasons.append("Controller must be Off or in an allowed calibration fault state.")
+    return reasons
+
+def next_action(status,run):
+    if not run["flags"]&4:
+        return "Current feedback unavailable. Copy full report before attempting motion."
+    if status["faults"]&~72 or run["pending_fault"]:
+        return "Controller fault. Disable output and copy full report."
+    if not run["flags"]&8 or status["faults"]&8:
+        return "Calibrated feedback unavailable. Open Calibrate motor to inspect readiness."
+    if status["faults"]:
+        return "With external EN inactive, inspect and acknowledge the fault."
+    if status["position_lost"] or not run["flags"]&32:
+        return "Position reference unconfirmed. Disable output and external EN, then set a known reference."
+    if run["flags"]&1:
+        return "Motor output active. Keep the mechanism clear; hardware stop remains independent."
+    return "Motor output off. Select the required mode and review limits before arming."

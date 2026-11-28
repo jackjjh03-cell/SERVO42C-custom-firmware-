@@ -4,9 +4,9 @@ The original V1.1.3 layout (development/factory/layout.ld) reserves all bytes fr
 
 | Resource | Development budget |
 |---|---:|
-| Available application flash | 31,232 B |
+| Available application flash | 30,208 B |
 | Application image target (vectors, code, constants, data initializers) | 28,672 B |
-| Application flash headroom | 2,560 B |
+| Application flash headroom at design target | 1,536 B |
 | Static SRAM review target (not a hard cap) | 4,096 B |
 | Maximum static SRAM including alignment | 6,144 B |
 | Initial reserved stack | 2,048 B |
