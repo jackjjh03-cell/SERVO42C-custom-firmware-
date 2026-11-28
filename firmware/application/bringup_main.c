@@ -124,8 +124,9 @@ void current_irq(void){
     (void)os_feedback_dma_complete(&io);
 #if OS_MOTOR_RUNTIME
     service_enable_edge();
-    read_encoder();
-    service_enable_edge();
+    /* Full-rate encoder acquisition is needed only when the power stage is
+     * energized. Idle position tracking uses the independent 1 ms tick. */
+    if(run.gate.enabled){read_encoder();service_enable_edge();}
     if(sweep.flags&OS_CAL_ACTIVE)os_cal_adc(&sweep,&run,&io,input_enabled(),(bench.flags&2u)!=0u,adc_valid,(uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1);
     else os_run_adc(&run,&io,input_enabled(),(bench.flags&1u)!=0u,bench.cal_angle,adc_valid,
                (uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1);
@@ -143,8 +144,9 @@ void systick_irq(void){
     uint32_t start=timing_start();
     service_enable_edge();
     bool fresh=run.adc_count!=position_adc;position_adc=run.adc_count;
-    /* Raw angle remains observable even if the independent ADC chain stalls. */
-    if(!fresh&&!run.gate.enabled)read_encoder();
+    /* Track the encoder at 1 kHz while output is disabled, independently of
+     * ADC activity. Preserve high-rate commutation reads while energized. */
+    if(!run.gate.enabled)read_encoder();
     bench.ms=ticks;bench.adc_samples=adc_samples;bench.adc_errors=adc_errors;
     bench.scale=(uint16_t)sample.scale;bench.slot1=(uint16_t)sample.slot1;bench.slot2=(uint16_t)sample.slot2;
     bench.pulse=(uint16_t)REG(0x40003000u);bench.uart_dropped=uart.dropped;
