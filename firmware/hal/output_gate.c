@@ -1,6 +1,11 @@
 #include "output_gate.h"
+#if defined(__arm__)
+#define R(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define W(a,v) ((void)io, R(a)=(v))
+#else
 #define R(a) io->read(io->ctx,(a))
 #define W(a,v) io->write(io->ctx,(a),(v))
+#endif
 #define F(a,m,v) W((a),(R(a)&~(uint32_t)(m))|((uint32_t)(v)&(uint32_t)(m)))
 static void compare(const os_board_io *io,uint32_t a,uint16_t n){F(a,0xffffu,n);}
 static bool gates(const os_board_io *io){return (R(0x40000c30u)&R(0x40000d30u)&0x1000u)!=0u;}

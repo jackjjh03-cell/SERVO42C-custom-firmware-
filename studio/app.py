@@ -1081,7 +1081,7 @@ class Studio:
             if not self.cal_active:return
             self.cal_active=active;self.cal_sweep_drive=drive
             self.cal_ready_limit=limit;self.render_cal_checks(checks)
-            self.cal_text.set("Sweep started. Keep clear of the shaft." if active else "Sweep not started. Resolve the blocked readiness checks.")
+            self.cal_text.set("Checking full-rate feedback with output off, then starting sweep. Keep clear of the shaft." if active else "Sweep not started. Resolve the blocked readiness checks.")
         if not self.submit(begin,started,internal=True):
             self.cal_active=False
             self.reset_readiness()
@@ -1094,7 +1094,7 @@ class Studio:
             self.cal_active=False;self.cal_program_button.configure(state="normal")
             self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Click Save & program calibration. Studio stores settings automatically. Board flash has not been changed.".format(self.cal_sweep.peak))
         else:
-            self.cal_text.set("Collecting calibration knot {} / 400. Motor energized; use independent hardware stop if necessary.".format(status[0]))
+            self.cal_text.set("Calibration knot {} / 400. Output may be energized; use independent hardware stop if necessary.".format(status[0]))
 
     def stop_calibration(self):
         self.cancel_calibration.set()

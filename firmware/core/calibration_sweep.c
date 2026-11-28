@@ -14,9 +14,9 @@ void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool
     r->adc_good=os_drive_feedback(&r->drive,valid,scale,slot2,slot1,&fb);
     if(!r->adc_good)r->drive.pending_fault|=OS_F_ELECTRICAL;
     if(!raw_valid)r->drive.pending_fault|=OS_F_ENCODER;
-    if(!enable||!r->gate.enabled||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
+    if(!enable||(!r->gate.enabled&&s->wait<=1200u)||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
     if(!os_current_step(fb,(os_pair){s->current,0},os_sine_q14(s->phase),os_sine_q14((uint16_t)(s->phase+256u)),r->drive.cfg.current_gain_q11,scale,r->drive.cfg.compare_limit,&p)||
-       !os_gate_update(&r->gate,io,true,&p)){
+       (r->gate.enabled&&!os_gate_update(&r->gate,io,true,&p))){
         r->drive.pending_fault|=OS_F_ELECTRICAL;
         os_cal_stop(s,r,io,false);
     }
@@ -27,10 +27,17 @@ void os_cal_tick(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bo
     int32_t d=raw_delta(s->previous,raw);
     if(!raw_valid||d*4>(int32_t)r->drive.cfg.max_encoder_delta||d*4<-(int32_t)r->drive.cfg.max_encoder_delta)r->drive.pending_fault|=OS_F_ENCODER;
     s->last_tick=now;s->previous=raw;
-    if(!r->enable||!r->gate.enabled||!r->adc_good||r->drive.pending_fault||r->drive.inhibit_requested||
+    if(!r->enable||(!r->gate.enabled&&s->wait<=1200u)||!r->adc_good||r->drive.pending_fault||r->drive.inhibit_requested||
        (uint32_t)(now-s->deadline)<0x80000000u){os_cal_stop(s,r,io,false);return;}
     if(s->flags&OS_CAL_READY)return;
-    if(s->wait){s->wait--;return;}
+    if(s->wait){
+        /* Ten healthy full-rate milliseconds with inactive compares before
+         * opening the power stage. No PWM update is permitted during priming. */
+        if(--s->wait==1200u&&!os_gate_open(&r->gate,io,true)){
+            r->drive.pending_fault|=OS_F_ELECTRICAL;os_cal_stop(s,r,io,false);
+        }
+        return;
+    }
     if(s->remaining){
         s->phase=(uint16_t)(s->phase+(s->index<=200u?128u:65408u));
         s->remaining--;s->wait=49;return;
@@ -71,8 +78,7 @@ size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t 
         if(os_cal_blockers(s,r,raw_valid)||!current||current>r->drive.cfg.phase_limit){out[6]=OS_REJECTED;break;}
         r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;r->drive.phase_valid=false;
         os_run_disable(r,io);
-        *s=(os_cal_sweep){.last_tick=now,.deadline=now+5000u,.previous=raw,.current=current,.wait=1200,.flags=OS_CAL_ACTIVE};
-        if(!os_gate_open(&r->gate,io,true)){s->flags=OS_CAL_ABORTED;r->drive.pending_fault|=OS_F_ELECTRICAL;out[6]=OS_REJECTED;}}
+        *s=(os_cal_sweep){.last_tick=now,.deadline=now+5000u,.previous=raw,.current=current,.wait=1210,.flags=OS_CAL_ACTIVE};}
         break;
     case OS_CAL_STEP:
         if(in[5]){out[6]=OS_BAD_LENGTH;break;}

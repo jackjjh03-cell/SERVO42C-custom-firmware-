@@ -1,6 +1,11 @@
 #include "uart_transport.h"
+#if defined(__arm__)
+#define R(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define W(a,v) ((void)io, R(a)=(v))
+#else
 #define R(a) io->read(io->ctx,(a))
 #define W(a,v) io->write(io->ctx,(a),(v))
+#endif
 #define F(a,m,v) W((a),(R(a)&~(uint32_t)(m))|((uint32_t)(v)&(uint32_t)(m)))
 #define U 0x40000000u
 static void receive(const os_board_io *io){

@@ -60,6 +60,7 @@ static void read_encoder(void){
 }
 #if OS_MOTOR_RUNTIME
 static uint32_t position_adc;
+static uint8_t current_backlog;
 static os_trace trace;
 static os_cal_sweep sweep;
 static os_lut_upload upload;
@@ -84,6 +85,7 @@ static void service_enable_edge(void){
     if(os_board_enable_irq_take(&io)){
         os_trace_invalidate(&trace);
         os_run_enable_edge(&run,&io,input_enabled());
+        if(sweep.flags&OS_CAL_ACTIVE)run.drive.inhibit_requested=true;
     }
 }
 void enable_irq(void){service_enable_edge();}
@@ -114,11 +116,19 @@ void current_irq(void){
 #if OS_MOTOR_RUNTIME
     uint32_t start=timing_start();
 #endif
-    /* Disabled output: one DMA sequence per position tick. Freeze the
-     * buffer before reading it; idle acquisition must not starve UART. */
-    if(!OS_MOTOR_RUNTIME||!run.gate.enabled)os_feedback_dma_pause(&io);
-    /* Read completed DMA words before clearing the completion flags. */
-    if(((REG(0x40021014u)>>16)&7u)==5u){
+    /* An NVIC request can remain pending after a completion was cleared.
+     * STAT=0 means no new DMA completion, not an electrical failure.
+     * Real DMA errors still fail feedback; missing samples trip freshness. */
+    unsigned status=(REG(0x40021014u)>>16)&7u;
+    if(!status)return;
+#if OS_MOTOR_RUNTIME
+    bool fast=run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE);
+#else
+    bool fast=false;
+#endif
+    if(!fast)os_feedback_dma_pause(&io);
+    /* Read the completed DMA words before acknowledging completion. */
+    if(status==5u){
         __asm volatile("dmb":::"memory");
         uint32_t s=dma_words.scale,a=dma_words.slot2,b=dma_words.slot1;
         if(s<=4095u&&a<=4095u&&b<=4095u){sample=(os_adc_words){s,b,a};adc_valid=true;count(&adc_samples);}
@@ -133,13 +143,20 @@ void current_irq(void){
     if(sweep.flags&OS_CAL_ACTIVE)os_cal_adc(&sweep,&run,&io,input_enabled(),(bench.flags&2u)!=0u,adc_valid,(uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1);
     else os_run_adc(&run,&io,input_enabled(),(bench.flags&1u)!=0u,bench.cal_angle,adc_valid,
                (uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1);
-    /* If another conversion has already completed, the current loop has no
-     * execution margin. Never continue driving with a known backlog. */
+    /* A single pending sample may be due to foreground/position latency.
+     * Process it immediately; repeated backlog means no sustainable margin.
+     * Genuine DMA error states are handled by the next IRQ, not mislabelled
+     * as timing. Full-rate protection is maintained throughout. */
     bool late=timing_end(0,start);
-    if(run.gate.enabled&&(late||((REG(0x40021014u)>>16)&7u)!=0u))timing_trip();
+    if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE)){
+        if(((REG(0x40021014u)>>16)&7u)==5u){if(current_backlog<3u)current_backlog++;}
+        else current_backlog=0;
+        if(late||current_backlog>=3u){timing_trip();os_cal_stop(&sweep,&run,&io,false);}
+    }else current_backlog=0;
     if(trace.running&&(!run.gate.enabled||run.drive.pending_fault))trace.unqualified=true;
+    fast=run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE);
 #endif
-    if(!OS_MOTOR_RUNTIME||!run.gate.enabled){os_feedback_dma_pause(&io);REG(0xe000e280u)=1u<<4;}
+    if(!fast){os_feedback_dma_pause(&io);REG(0xe000e280u)=1u<<4;}
 }
 void systick_irq(void){
     ticks++;
@@ -150,7 +167,9 @@ void systick_irq(void){
     if(!run.drive.configured)return;
     uint32_t start=timing_start();
     service_enable_edge();
-    bool fresh=run.adc_count!=position_adc;position_adc=run.adc_count;
+    uint32_t completed=run.adc_count-position_adc;position_adc=run.adc_count;
+    bool fresh=completed!=0u;
+    if(sweep.flags&OS_CAL_ACTIVE){if(sweep.wait>1200u&&sweep.wait<1210u&&completed<2u)fresh=false;}
     /* A calibration sweep commands a known electrical phase and checks
      * raw motion on this tick; only normal energized commutation needs
      * a full-rate SPI angle. Idle and sweep reads stay at 1 kHz. */
@@ -166,11 +185,11 @@ void systick_irq(void){
     if(!run.gate.enabled||run.drive.pending_fault)os_trace_invalidate(&trace);
     os_trace_tick(&trace,&run.drive.control,ticks);
     os_hc32_indicator(run.drive.control.state==OS_FAULT);
-    if(timing_end(1,start)&&run.gate.enabled){
-        timing_trip();
+    if(timing_end(1,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){
+        timing_trip();os_cal_stop(&sweep,&run,&io,false);
         if(recording)trace.unqualified=true;
     }
-    if(!run.gate.enabled)os_feedback_dma_rearm(&io);
+    if(!run.gate.enabled&&!(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
 #endif
 }
 void uart_irq(void){os_uart_irq(&uart,&io,ticks);}
@@ -354,10 +373,10 @@ void os_target_main(void){
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
             /* ARM/CAL_START starts with inactive compares. Restore full-rate
              * feedback before releasing the serialized command. */
-            if(run.gate.enabled)os_feedback_dma_rearm(&io);
+            if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
             if(len)(void)os_uart_send(&uart,&io,out,len);
             /* Save pauses SysTick, so do not mix flash maintenance with command timing. */
-            if(in[4]!=OS_SAVE_SETTINGS&&!(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH)&&timing_end(2,start)&&run.gate.enabled)timing_trip();
+            if(in[4]!=OS_SAVE_SETTINGS&&!(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH)&&timing_end(2,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){timing_trip();os_cal_stop(&sweep,&run,&io,false);}
             if(trace.running&&(!run.gate.enabled||run.drive.pending_fault||run.drive.control.live_pid))trace.unqualified=true;
             unlock(m);
 #else

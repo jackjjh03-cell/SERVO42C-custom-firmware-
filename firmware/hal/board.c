@@ -1,7 +1,12 @@
 #include "board.h"
 #include "oled.h"
+#if defined(__arm__)
+#define R(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define W(a,v) ((void)io, R(a)=(v))
+#else
 #define R(a) io->read(io->ctx,(a))
 #define W(a,v) io->write(io->ctx,(a),(v))
+#endif
 #define F(a,m,v) W((a),(R(a)&~(uint32_t)(m))|((uint32_t)(v)&(uint32_t)(m)))
 #define B(a,b,v) F((a),1u<<(b),(v)?1u<<(b):0u)
 #define SYS 0x40002000u
