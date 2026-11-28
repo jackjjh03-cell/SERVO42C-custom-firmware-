@@ -48,7 +48,7 @@ uint16_t os_cal_blockers(const os_cal_sweep *s,const os_run *r,bool raw_valid){
     const os_controller *c=&r->drive.control;
     return (uint16_t)(((s->flags&OS_CAL_ACTIVE)?1u:0u) |
         ((r->gate.enabled||c->state==OS_ACTIVE)?2u:0u) |
-        (r->teaching?4u:0u) | (!r->enable?8u:0u) |
+        (r->teaching?4u:0u) | ((!r->enable||r->software_hold)?8u:0u) |
         (!r->adc_good?16u:0u) | (!raw_valid?32u:0u) |
         (!r->tick_seen?64u:0u) | (!r->drive.configured?128u:0u) |
         (!c->hal_validated?256u:0u) | (c->limits.enabled?512u:0u) |

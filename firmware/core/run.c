@@ -72,7 +72,7 @@ __attribute__((noinline)) bool os_run_ack(os_run *r){
     return !r->enable&&!r->gate.enabled&&r->adc_good&&!r->drive.pending_fault&&os_acknowledge(&r->drive.control);
 }
 bool os_run_arm(os_run *r,const os_board_io *io){
-    if(r->teaching||!r->enable||!r->tick_seen||!r->adc_seen||!r->adc_good||r->gate.enabled||!os_drive_arm(&r->drive))return false;
+    if(r->software_hold||r->teaching||!r->enable||!r->tick_seen||!r->adc_seen||!r->adc_good||r->gate.enabled||!os_drive_arm(&r->drive))return false;
     if(!os_gate_open(&r->gate,io,true)){trip(r,io,OS_F_ELECTRICAL);os_drive_disable(&r->drive);return false;}
     return true;
 }

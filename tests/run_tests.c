@@ -160,5 +160,16 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     assert(r.drive.control.demand==500&&command(&r,&io,OS_GET_TORQUE,0,0)==OS_OK);
     os_run_enable_edge(&r,&io,true);closed(&r,&m);tick(&r,&io,101,true);
     assert(!r.drive.control.demand&&!r.drive.control.torque_ms);
+    assert(os_run_init(&r,&io,&cfg,&offsets));
+    uint8_t hold=1,release=0,invalid=2;
+    assert(os_effective_enable(&r,true)&&!os_effective_enable(&r,false));
+    assert(command(&r,&io,OS_SET_ENABLE_HOLD,&hold,1)==OS_OK&&r.software_hold);
+    assert(!os_effective_enable(&r,true)&&!os_effective_enable(&r,false));
+    for(unsigned i=0;i<100;i++)tick(&r,&io,i,os_effective_enable(&r,true));
+    assert(!r.enable&&command(&r,&io,OS_ARM,0,0)==OS_REJECTED);closed(&r,&m);
+    assert(command(&r,&io,OS_SET_ENABLE_HOLD,&invalid,1)==OS_BAD_LENGTH&&r.software_hold);
+    assert(command(&r,&io,OS_SET_ENABLE_HOLD,&release,1)==OS_OK&&!r.software_hold);
+    assert(os_effective_enable(&r,true)&&!os_effective_enable(&r,false));closed(&r,&m);
+    start(&r,&io,0);assert(command(&r,&io,OS_SET_ENABLE_HOLD,&hold,1)==OS_REJECTED&&!r.software_hold);
     puts("scheduler tests passed");return 0;
 }
