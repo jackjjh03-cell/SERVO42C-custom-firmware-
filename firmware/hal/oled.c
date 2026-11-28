@@ -81,11 +81,11 @@ __attribute__((noinline)) void os_oled_render(const os_oled_view *v,uint8_t scre
     static const char *const states[]={"OFF","READY","ACTIVE","FAULT"};
     static const char *const modes[]={"STEP-DIR CL","POSITION","VELOCITY","JOG","TORQUE","STEP-DIR OL"};
     switch(page){
-    case 0:text(pixels,0,v->board_status?"BOARD ERROR":v->state==2u&&!(v->flags&2u)?"INHIBITED":v->state<4u?states[v->state]:"UNKNOWN");break;
+    case 0:text(pixels,0,v->board_status?"BOARD ERROR":v->faults==8u&&(v->flags&8u)?"CAL REQUIRED":v->state==2u&&!(v->flags&2u)?"INHIBITED":v->state<4u?states[v->state]:"UNKNOWN");break;
     case 1:text(pixels,0,v->mode<6u?modes[v->mode]:"UNKNOWN");break;
     case 2:number(pixels,"",v->position<0?0u-(uint32_t)v->position:(uint32_t)v->position,v->position<0);break;
     case 3:number(pixels,"LOAD PM ",v->load,false);break;
-    case 4:if(v->faults)number(pixels,"FAULT ",v->faults,false);else text(pixels,0,(v->flags&1u)?"REF OK":"NO REF");break;
+    case 4:if(v->faults==8u&&(v->flags&8u))text(pixels,0,"RAW OK");else if(v->faults)number(pixels,"FAULT ",v->faults,false);else text(pixels,0,(v->flags&1u)?"REF OK":"NO REF");break;
     }
 }
 /* Menu rows rotate, with the selected item always in row zero. */

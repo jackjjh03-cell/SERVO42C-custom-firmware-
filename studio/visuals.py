@@ -34,12 +34,12 @@ BLOCKERS=(
     ("Sweep idle","Stop the current calibration sweep."),
     ("Output disabled","Disable motor output first."),
     ("Teaching inactive","Finish or cancel travel teaching."),
-    ("External enable","Release software EN hold; physical EN must permit the sweep."),
+    ("External enable","Studio releases setup inhibit when you start; physical EN must permit motion."),
     ("Current feedback","ADC feedback is stale or invalid; investigate before moving."),
     ("Raw encoder","No valid raw encoder sample."),
     ("Control tick","Wait for a fresh position control tick."),
     ("Drive configured","Drive configuration is unavailable."),
-    ("Settings loaded at boot","Click Hold EN, save settings, then power cycle and reconnect."),
+    ("Settings loaded at boot","Click Prepare & save configuration, then power cycle and reconnect."),
     ("Travel limits off","Disable travel limits for the unloaded sweep."),
     ("Latched faults","A fault other than encoder/reference prevents calibration."),
     ("Pending faults","A pending fault prevents calibration."),
@@ -89,7 +89,7 @@ def storage_blockers(status,run,program=False):
     """Read-only preflight; the controller repeats its own checks at write time."""
     reasons=[]
     if run["flags"]&1 or status["state"]==2:reasons.append("Disable motor output.")
-    if run["flags"]&2:reasons.append("Click Hold EN or deactivate physical EN (Disable output alone is not enough).")
+    if run["flags"]&2:reasons.append("Effective EN still active; configuration safety inhibit was not confirmed.")
     if run["flags"]&16:reasons.append("Finish or cancel travel-limit teaching.")
     if run["pending_fault"]:reasons.append("Resolve the pending controller fault.")
     if status["faults"]&~72:reasons.append("Resolve faults other than missing calibration/reference.")

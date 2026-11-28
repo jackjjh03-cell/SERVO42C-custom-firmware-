@@ -45,6 +45,10 @@ void os_run_tick(os_run *r,const os_board_io *io,uint32_t now,uint16_t angle,boo
     if(r->drive.control.position_lost){r->reference_confirmed=false;r->captured=0;r->drive.control.latest.reference_valid=false;}
     /* Recovery/arming require fresh healthy electrical feedback, even when off. */
     if(!r->adc_good)r->drive.control.healthy_ms=0;
+    /* Independent recovery dwell: absent calibration must not prevent
+     * acknowledging a recovered electrical fault with the output inhibited. */
+    if(!r->adc_good||enable||active||delta!=1u||(r->drive.control.observed&~(uint32_t)OS_F_ENCODER))r->electrical_good_ms=0;
+    else if(r->electrical_good_ms<UINT16_MAX)r->electrical_good_ms++;
     if(r->drive.control.state!=OS_ACTIVE)close_gate(r,io);
 }
 void os_run_adc(os_run *r,const os_board_io *io,bool enable,bool angle_valid,uint16_t angle,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1){
@@ -69,7 +73,12 @@ __attribute__((noinline)) bool os_run_select_mode(os_run *r,os_mode mode){
     return !r->teaching&&!r->enable&&!r->gate.enabled&&os_select_mode(&r->drive.control,mode);
 }
 __attribute__((noinline)) bool os_run_ack(os_run *r){
-    return !r->enable&&!r->gate.enabled&&r->adc_good&&!r->drive.pending_fault&&os_acknowledge(&r->drive.control);
+    os_controller *c=&r->drive.control;
+    if(r->enable||r->gate.enabled||!r->adc_good||r->drive.pending_fault)return false;
+    /* Keep the encoder fault and the position interlock intact. Clear ONLY
+     * the recovered electrical bit after independently healthy idle feedback. */
+    if(c->state==OS_FAULT&&c->observed==OS_F_ENCODER&&(c->faults&OS_F_ELECTRICAL)&&r->electrical_good_ms>=c->cfg.clear_ms){c->faults&=~(uint32_t)OS_F_ELECTRICAL;return true;}
+    return os_acknowledge(c);
 }
 bool os_run_arm(os_run *r,const os_board_io *io){
     if(r->software_hold||r->teaching||!r->enable||!r->tick_seen||!r->adc_seen||!r->adc_good||r->gate.enabled||!os_drive_arm(&r->drive))return false;

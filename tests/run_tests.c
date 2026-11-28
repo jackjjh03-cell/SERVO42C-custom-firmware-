@@ -171,5 +171,16 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     assert(command(&r,&io,OS_SET_ENABLE_HOLD,&release,1)==OS_OK&&!r.software_hold);
     assert(os_effective_enable(&r,true)&&!os_effective_enable(&r,false));closed(&r,&m);
     start(&r,&io,0);assert(command(&r,&io,OS_SET_ENABLE_HOLD,&hold,1)==OS_REJECTED&&!r.software_hold);
+    assert(os_run_init(&r,&io,&cfg,&offsets));r.software_hold=true;
+    r.drive.control.state=OS_FAULT;r.drive.control.faults=OS_F_ENCODER|OS_F_ELECTRICAL;
+    for(unsigned i=1;i<=r.drive.control.cfg.clear_ms;i++){
+        os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
+        os_run_tick(&r,&io,i,0,false,0,false,false,false);
+    }
+    assert(os_run_ack(&r));assert(r.drive.control.faults==OS_F_ENCODER&&r.drive.control.state==OS_FAULT);
+    assert(!os_run_arm(&r,&io));closed(&r,&m);
+    os_run_adc(&r,&io,false,false,0,true,0,2048,2048);
+    os_run_tick(&r,&io,r.last_tick+1,0,false,0,false,false,false);
+    assert(!os_run_ack(&r)&&r.drive.control.faults==(OS_F_ENCODER|OS_F_ELECTRICAL));
     puts("scheduler tests passed");return 0;
 }

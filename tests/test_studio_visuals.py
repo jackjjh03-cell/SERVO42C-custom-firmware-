@@ -30,7 +30,7 @@ class VisualTests(unittest.TestCase):
         status={"state":3,"faults":8}
         run={"flags":0,"pending_fault":0}
         self.assertEqual(visuals.storage_blockers(status,run),[])
-        self.assertIn("Hold EN",visuals.storage_blockers(status,dict(run,flags=2))[0])
+        self.assertIn("Effective EN",visuals.storage_blockers(status,dict(run,flags=2))[0])
         self.assertTrue(visuals.storage_blockers(dict(status,faults=16),run))
         self.assertTrue(visuals.storage_blockers(status,dict(run,pending_fault=32)))
         self.assertTrue(visuals.storage_blockers(status,dict(run,flags=16)))

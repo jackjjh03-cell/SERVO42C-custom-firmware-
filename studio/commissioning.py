@@ -1,0 +1,56 @@
+"""Verified configuration transactions. Never force a physical enable input."""
+import time
+from . import protocol as p, visuals
+from .client import DeviceRejected
+
+SETUP_COMMANDS={p.SET_CONFIG,p.SET_PID,p.SET_MOTION,p.SET_DRIVE,p.SET_LIMITS,p.SELECT_MODE,p.ACK,p.CONFIRM_REFERENCE,p.TEACH_BEGIN}
+def prepare(client, recover=True):
+    status=client.status();run=client.run_status()
+    if status["state"]==2 or run["flags"]&17:
+        raise ValueError("Stop motor output and finish teaching before editing settings.")
+    if not run["flags"]&p.RUN_HOLD_SUPPORTED:
+        if run["flags"]&2:raise ValueError("This firmware requires physical EN inactive. Flash matching MOTOR firmware.")
+    elif not run["flags"]&p.RUN_SOFTWARE_HOLD:
+        client.write(p.SET_ENABLE_HOLD,1)
+    # The firmware's separate position tick must observe the new input state.
+    for _ in range(12):
+        time.sleep(.025);status=client.status();run=client.run_status()
+        if not run["flags"]&3 and not run["pending_fault"]:break
+    if run["flags"]&3:raise ValueError("Controller did not confirm inhibited output/EN. No settings written.")
+    if run["pending_fault"]:raise ValueError("Pending hardware fault. Copy full report.")
+    if recover and status["faults"]&16 and run["flags"]&4:
+        # Only acknowledge a recovered electrical fault, never an active fault.
+        # Firmware enforces independent healthy dwell; rejected ACK is harmless.
+        try:client.write(p.ACK)
+        except DeviceRejected:pass
+        status=client.status();run=client.run_status()
+    return status,run
+
+def configure(client,opcode,*values):
+    status,run=prepare(client,recover=opcode!=p.ACK)
+    if opcode!=p.ACK and status["faults"]&~72:
+        raise ValueError("Hardware fault {} remains. Copy full report; settings not changed.".format(status["faults"]))
+    client.write(opcode,*values)
+    return client.status(),client.run_status()
+
+def save(client):
+    status,run=prepare(client)
+    reasons=visuals.storage_blockers(status,run)
+    if reasons:raise ValueError("Settings not saved: "+" ".join(reasons))
+    client.write(p.SAVE_SETTINGS)
+    loaded,_,generation=client.read(p.GET_STORAGE)
+    if not loaded:raise ValueError("Save not verified; inspect controller.")
+    return generation
+
+def release(client):
+    run=client.run_status()
+    if run["flags"]&p.RUN_SOFTWARE_HOLD:client.write(p.SET_ENABLE_HOLD,0)
+    run=client.run_status()
+    if run["flags"]&3!=2:raise ValueError("Physical EN does not permit motion. Check polarity/input; output remains off.")
+    return run
+
+def sweep_checks(checks,run):
+    # Effective EN is intentionally held while setting up. This is the sole
+    # actionable readiness exception; start always rechecks after release.
+    return [(name,ok or (name=="External enable" and bool(run["flags"]&p.RUN_SOFTWARE_HOLD)),
+             why) for name,ok,why in checks]
