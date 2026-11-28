@@ -253,7 +253,7 @@ void os_target_main(void){
                 read_encoder();
                 bench.pulse=(uint16_t)REG(0x40003000u);
                 if(REG(0x40020d44u)&128u)bench.flags|=4u;
-                bool en=((bench.flags&4u)!=0u)==(session.enable_high!=0u);
+                bool en=input_enabled();
                 if(adc_failed||(bench.flags&8u))os_run_adc(&run,&io,en,(bench.flags&1u)!=0u,bench.cal_angle,!adc_failed,bench.scale,bench.slot2,bench.slot1);
                 os_run_tick(&run,&io,now,bench.cal_angle,(bench.flags&1u)!=0u,bench.pulse,en,false,false);
             }
