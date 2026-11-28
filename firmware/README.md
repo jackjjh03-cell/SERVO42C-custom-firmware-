@@ -60,6 +60,16 @@ The OLED provides operating state, mode, position, load, fault/reference informa
 
 The target has 8 KiB SRAM, including a 2 KiB reserved stack. The linker checks both the application boundary and static RAM/stack overlap. Firmware uses fixed-size buffers and leaves long telemetry logs and tuning comparisons to the PC.
 
+## Precompiled HEX files
+
+Successful main-branch builds publish the application images here:
+
+- [MOTOR-development.hex](MOTOR-development.hex) — motor-control application.
+- [BRINGUP-development.hex](BRINGUP-development.hex) — output-inhibited diagnostic application.
+- [Build information](BUILD-INFO.txt) and [SHA-256 checksums](SHA256SUMS.txt).
+
+These are application-only files. Back up the complete original flash before programming, use an appropriate external programmer, and do not mass erase. Preserve reserved settings, identity and calibration regions. Start with the inhibited diagnostic image for initial board checks.
+
 ## Build
 
 From the repository root, configure and build the native host suite using CMake, a C compiler, Python 3.8 or newer and Tcl/Tk:
