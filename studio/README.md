@@ -33,7 +33,7 @@ Install Python with Tcl/Tk included. Python 3.8 is the intended baseline for Win
 1. Download the repository ZIP or clone the repository.
 2. Extract all files together.
 3. In the repository root, run `setup_studio.cmd`.
-4. Double-click `start_studio.cmd` to launch Studio.
+4. Double-click `Start Studio.vbs` to launch Studio.
 
 The setup script installs the pinned pyserial dependency. The launch script checks that Python, Tkinter and pyserial are available.
 
@@ -140,3 +140,6 @@ The application is supplied as Python source with Windows setup/launch scripts. 
 `app.py` contains the graphical interface. The serial client and protocol codec are separate from calibration, settings profiles, unit conversion, trace analysis and gain-search modules.
 
 See the [project license](../LICENSE) and [firmware README](../firmware/README.md).
+
+### Connection recovery and Windows launch
+If a connection drops, click **Connect / reconnect**. Studio closes its old serial handle after any outstanding transaction or urgent stop finishes, opens the selected port again, and performs read-only discovery. It never resumes an interrupted sweep, upload or motion. Previous error and report are retained on reconnect. Disconnect is queued if a read is in progress. Use `Start Studio.vbs` for a windowless launch or `start_studio.cmd` for dependency errors; the launcher starts `pythonw.exe` and exits. Startup exceptions are recorded under the Studio preferences directory in `startup-error.log`.

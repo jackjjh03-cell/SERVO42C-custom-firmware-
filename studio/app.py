@@ -49,6 +49,7 @@ class Studio:
         prefs=preferences.load(self.preferences_path)
         self.future = None
         self.pending = None
+        self.reopen_pending=False;self.disconnect_pending=False
         self.cancel_trial = Event()
         self.cancel_calibration = Event()
         self.closing = False
@@ -91,7 +92,7 @@ class Studio:
         self.port_picker=ttk.Combobox(bar,textvariable=self.port,width=18)
         self.port_picker.pack(side="left",padx=5)
         ttk.Button(bar,text="Refresh ports",command=self.refresh_ports).pack(side="left",padx=4)
-        ttk.Button(bar, text="Connect", command=self.connect, style="Primary.TButton").pack(side="left")
+        ttk.Button(bar, text="Connect / reconnect", command=self.connect, style="Primary.TButton").pack(side="left")
         ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
         ttk.Button(bar, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
         ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
@@ -406,7 +407,7 @@ class Studio:
         if urgent:
             self.cancel_trial.set()
             self.cancel_calibration.set()
-        elif (self.link_uncertain or self.recovery or self.closing or self.cal_active or self.lut_active) and not internal:
+        elif (self.link_uncertain or self.recovery or self.closing or self.cal_active or self.lut_active or self.reopen_pending or self.disconnect_pending) and not internal:
             if not quiet: self.message.set("Connection needs recovery or calibration owns it. Stop, finish or reconnect first.")
             return False
         if not self.connected:
@@ -464,12 +465,25 @@ class Studio:
             self.message.set("Port enumeration failed: "+str(exc)+". Enter the port manually.")
 
     def connect(self):
-        if self.connected or self.future is not None:
+        if self.closing:return
+        if self.connected and not self.link_uncertain:return
+        if self.connected and self.link_uncertain:
+            self.reopen_pending=True;self.disconnect_pending=False
+            self.cancel_calibration.set();self.cancel_trial.set()
+            self.message.set('Reconnecting: closing the old serial handle after outstanding commands. No motion will resume.')
             return
+        if self.future is not None:return
+        self.open_connection(self.link_uncertain)
+
+    def open_connection(self,recovering):
         device = self.port.get().strip()
         if not device:
             self.message.set("Select or enter a serial port first.");return
         def opening():
+            old=self.client;self.client=None
+            if old is not None:
+                try:old.close()
+                except Exception:pass
             client = self.opener(device)
             try:
                 discovery=probe(client)
@@ -479,7 +493,17 @@ class Studio:
             return discovery
         self.connection_text.set("CONNECTING")
         self.future = self.worker.submit(opening)
-        self.done, self.quiet = self.on_connected, False
+        self.done, self.quiet = (self.on_reconnected if recovering else self.on_connected), False
+
+    def on_reconnected(self,discovery):
+        self.connected=True;self.link_uncertain=False
+        self.snapshot=None;self.cal_active=False;self.cal_need_step=False;self.lut_active=False;self.trial_monitor=False
+        self.cancel_calibration.set();self.cancel_trial.set()
+        self.cal_sweep=None;self.cal_sweep_drive=None;self.lut_transfer=None
+        self.cal_program_button.configure(state='disabled')
+        self.reset_readiness('Reconnected — checking controller readiness.')
+        self.show_discovery(discovery)
+        self.message.set('Reconnected. Previous error and report retained. No operation resumed. Copy full report for live fault information.')
 
     def on_connected(self, discovery):
         self.connected = True; self.link_uncertain=False; self.snapshot = None; self.clear_history()
@@ -536,11 +560,17 @@ class Studio:
             self.stop_calibration();self.message.set("Calibration stop requested; verify output before disconnecting.");return
         if not self.connected:
             return
-        if self.future is not None:
-            self.message.set("Transaction in progress; disconnect after it completes.");return
         if (not self.snapshot or self.snapshot[0]["state"] == 2) and not messagebox.askyesno("Disconnect", "Disconnecting does not stop the motor. Continue?"):
             return
-        self.submit(lambda c: c.close(), self.on_disconnected, internal=True)
+        self.disconnect_pending=True;self.reopen_pending=False
+        self.cancel_calibration.set();self.cancel_trial.set()
+        self.message.set('Disconnect queued; finishing outstanding serial transaction.')
+
+    def close_client(self):
+        old=self.client;self.client=None
+        if old is not None:
+            try:old.close()
+            except Exception:pass
 
     def on_disconnected(self, _):
         self.connected = False; self.snapshot = None; self.trial_monitor=False
@@ -685,7 +715,7 @@ class Studio:
                     self.reset_readiness("Link lost — readiness unknown.")
                     self.phase_sample=None;self.draw_phases()
                 elif not self.connected:
-                    self.connection_text.set("DISCONNECTED")
+                    self.connection_text.set("DISCONNECTED — retry Connect / reconnect")
                 if self.trial_monitor:
                     self.trial_monitor=False
                     self.trial_text.set("Trial monitoring stopped: "+str(exc)+". Verify motor state; retrieve or clear the pending trial.")
@@ -706,12 +736,21 @@ class Studio:
                 self.update_units();self.draw_graph()
             if self.pending is not None:
                 action, callback, urgent, internal = self.pending; self.pending = None
-                if urgent or (not failed and not self.closing):
+                if urgent or (not failed and not self.closing and not self.reopen_pending and not self.disconnect_pending):
                     self.submit(action, callback, urgent=urgent, internal=internal)
-        if self.closing:
+        if not self.closing and self.future is None and (self.reopen_pending or self.disconnect_pending):
+            reopen=self.reopen_pending
+            self.reopen_pending=False;self.disconnect_pending=False
+            self.connected=False
+            if reopen:
+                self.open_connection(True)
+            else:
+                self.future=self.worker.submit(self.close_client)
+                self.done,self.quiet=self.on_disconnected,False
+        elif self.closing:
             if self.future is None:
                 if self.connected:
-                    self.submit(lambda c: c.close(), self.on_disconnected, internal=True)
+                    self.submit(lambda c: self.close_client(), self.on_disconnected, internal=True)
                     self.connected = False
                 else:
                     self.worker.shutdown(wait=False); self.root.destroy(); return
@@ -1351,6 +1390,7 @@ class Studio:
         except OSError as exc:
             messagebox.showwarning("Preferences",str(exc))
         self.cancel_trial.set()
+        self.reopen_pending=False;self.disconnect_pending=False
         self.closing = True
 
 

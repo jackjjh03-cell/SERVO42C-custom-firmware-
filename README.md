@@ -59,7 +59,7 @@ Install Python with Tcl/Tk support. On Windows, Python 3.8 is the intended basel
 
 1. Download or clone this repository and extract it to a folder.
 2. Run `setup_studio.cmd` once to install the serial dependency.
-3. Double-click `start_studio.cmd` to open Studio.
+3. Double-click `Start Studio.vbs` to open Studio without a console window. `start_studio.cmd` also launches the windowed application and exits.
 4. Select the controller's serial port and connect.
 
 Linux and other Python environments can start Studio from the repository root:

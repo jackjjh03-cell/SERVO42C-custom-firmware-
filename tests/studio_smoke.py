@@ -80,10 +80,17 @@ def main():
             ports[-1].fail=True;until(lambda:app.link_uncertain)
             assert not app.submit(lambda c:c.write(p.MOVE_ABS,10))
             assert app.connection_text.get()=='LINK LOST / UNKNOWN'
-            # Disconnect without an interactive confirmation in the test.
+            # Reconnect directly from LINK LOST; no restart or disconnect prerequisite.
+            old_port=ports[-1];previous_error=app.last_diagnostic_error
+            app.connect();until(lambda:app.connected and not app.link_uncertain and app.snapshot is not None and len(ports)==2)
+            assert old_port.proc.poll() is not None
+            assert app.last_diagnostic_error==previous_error
+            assert not app.cal_active and not app.lut_active
+            # Disconnect while a poll owns the worker, then connect again.
             import studio.app as module
             module.messagebox.askyesno=lambda *args:True
-            app.disconnect();until(lambda:not app.connected)
+            app.submit(lambda c:(time.sleep(.15),c.status()),quiet=True,internal=True)
+            app.disconnect();until(lambda:not app.connected and app.future is None)
             assert app.connection_text.get()=='DISCONNECTED'
             app.connect();until(lambda:app.connected and app.snapshot is not None)
             assert all(not var.get() for group in app.config_vars for var in group)
