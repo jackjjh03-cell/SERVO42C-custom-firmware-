@@ -9,7 +9,7 @@ typedef struct {
     os_output_gate gate;
     uint32_t last_tick, adc_count, last_count, missed_ticks;
     bool tick_seen, adc_seen, adc_good, enable, reference_confirmed;
-    bool teaching;
+    bool teaching,software_hold;
     uint8_t captured;
     int32_t taught_min, taught_max;
 } os_run;

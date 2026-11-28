@@ -24,9 +24,14 @@ size_t os_run_dispatch(os_run *r,const os_board_io *io,const uint8_t *in,size_t 
         if(in[5]!=4u)p[0]=OS_BAD_LENGTH;
         else if(!r->enable||!r->gate.enabled||r->drive.pending_fault||!os_start_move(c,(int32_t)os_wire_get32(in+6)))p[0]=OS_REJECTED;
         break;
+    case OS_SET_ENABLE_HOLD:
+        if(in[5]!=1u||in[6]>1u)p[0]=OS_BAD_LENGTH;
+        else if(r->gate.enabled||r->teaching||c->state==OS_ACTIVE)p[0]=OS_REJECTED;
+        else r->software_hold=in[6]!=0u;
+        break;
     case OS_GET_RUN:
         if(in[5]){p[0]=OS_BAD_LENGTH;break;}
-        p[1]=(uint8_t)((r->gate.enabled?1u:0u)|(r->enable?2u:0u)|(r->adc_good?4u:0u)|(r->drive.phase_valid?8u:0u)|(r->teaching?16u:0u)|(c->latest.reference_valid&&!c->position_lost?32u:0u));
+        p[1]=(uint8_t)((r->gate.enabled?1u:0u)|(r->enable?2u:0u)|(r->adc_good?4u:0u)|(r->drive.phase_valid?8u:0u)|(r->teaching?16u:0u)|(c->latest.reference_valid&&!c->position_lost?32u:0u)|(r->software_hold?64u:0u)|128u);
         p[2]=r->drive.pending_fault;os_wire_put32(p+3,r->last_tick);os_wire_put32(p+7,r->adc_count);os_wire_put32(p+11,r->missed_ticks);len=15;break;
     case OS_GET_LIMITS:
         if(in[5]){p[0]=OS_BAD_LENGTH;break;}

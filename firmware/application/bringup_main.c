@@ -50,7 +50,7 @@ static size_t calibration_reply(const uint8_t *in,size_t n,uint8_t *out){
     out[19]=calibration.flags;return os_frame_reply(in,out,14);
 }
 static os_encoder_bus encoder;
-static bool input_enabled(void){return ((REG(0x40020d44u)&128u)!=0u)==(session.enable_high!=0u);}
+static bool input_enabled(void){return !run.software_hold&&(((REG(0x40020d44u)&128u)!=0u)==(session.enable_high!=0u));}
 static void read_encoder(void){
     uint16_t raw=0,angle=0;os_encoder_result er=os_mt6816_read(&encoder,&raw);
     bench.flags=(uint8_t)(bench.flags&~3u);bench.encoder_status=(uint8_t)er;

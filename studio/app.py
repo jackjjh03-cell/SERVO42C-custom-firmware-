@@ -118,7 +118,8 @@ class Studio:
         quick=ttk.Frame(monitor);quick.pack(fill="x",pady=4)
         ttk.Button(quick,text="Calibrate motor",command=self.open_calibration,style="Primary.TButton").pack(side="left")
         ttk.Button(quick,text="Phase monitor",command=self.open_phases).pack(side="left",padx=4)
-        ttk.Button(quick,text="Copy diagnostics",command=self.copy_diagnostics).pack(side="left",padx=4)
+        ttk.Button(quick,text="Hold EN",command=lambda:self.set_enable_hold(True)).pack(side="left",padx=4)
+        ttk.Button(quick,text="Release EN",command=lambda:self.set_enable_hold(False)).pack(side="left")
         unit_bar=ttk.Frame(monitor);unit_bar.pack(fill="x",pady=5)
         self.display_unit=tk.StringVar(value="Revolutions");self.travel_per_rev=tk.StringVar(value="")
         ttk.Label(unit_bar,text="Display units").pack(side="left")
@@ -331,8 +332,12 @@ class Studio:
         controls=ttk.Frame(calibrate);controls.pack(fill="x",pady=(5,2))
         ttk.Label(controls,text="1. Prepare",style="Heading.TLabel").pack(side="left")
         ttk.Button(controls,text="Refresh checks",command=self.check_calibration).pack(side="right")
-        ttk.Button(controls,text="Save settings (EN off)",command=self.save).pack(side="right",padx=4)
+        ttk.Button(controls,text="Save settings",command=self.save).pack(side="right",padx=4)
         ttk.Button(controls,text="Drive settings",command=lambda:(tabs.select(settings),inner.select(3))).pack(side="right",padx=4)
+        enbar=ttk.Frame(calibrate);enbar.pack(fill="x")
+        ttk.Button(enbar,text="Hold EN",command=lambda:self.set_enable_hold(True)).pack(side="left")
+        ttk.Button(enbar,text="Release EN",command=lambda:self.set_enable_hold(False)).pack(side="left",padx=4)
+        ttk.Label(enbar,text="Hold for saving/programming; release for sweep.").pack(side="left",padx=4)
         ttk.Label(calibrate,textvariable=self.cal_ready_summary,wraplength=780).pack(anchor="w")
         readiness=ttk.Frame(calibrate);readiness.pack(fill="both",expand=True,pady=3)
         self.cal_tree=ttk.Treeview(readiness,columns=("check","result","action"),show="headings",height=4)
@@ -416,6 +421,20 @@ class Studio:
         self.cal_active=False;self.cal_need_step=False;self.lut_active=False
         self.reset_readiness("Disable requested — check controller status.")
         self.submit(lambda c: c.write(p.DISABLE), urgent=True)
+
+    def set_enable_hold(self,hold):
+        if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active:
+            self.message.set("Stop any active operation and connect to motor firmware first.");return
+        def change(c):
+            r=c.run_status()
+            if not r["flags"]&p.RUN_HOLD_SUPPORTED:raise ValueError("Update MOTOR firmware for software EN hold.")
+            if r["flags"]&1 or r["flags"]&16:raise ValueError("Disable output and finish teaching before changing EN hold.")
+            c.write(p.SET_ENABLE_HOLD,int(hold))
+            return c.status(),c.run_status()
+        def done(monitor):
+            self.update_monitor(monitor);self.reset_readiness("EN hold changed — refresh checks.")
+            self.message.set("EN held inactive. Save settings, program calibration or confirm reference." if hold else "EN hold released. Physical EN still controls permission; no motion started.")
+        self.submit(change,done)
 
     def reset_captures(self, _):
         for var in self.captured: var.set("Not captured")
@@ -605,7 +624,7 @@ class Studio:
     def save(self):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active:
             self.message.set("Connect to motor firmware and finish any active operation before saving.");return
-        if not messagebox.askyesno("Save settings", "Save the settings currently applied to the controller, not unapplied editor changes. Output and external EN must both be inactive. Saving invalidates the position reference. Continue?"):
+        if not messagebox.askyesno("Save settings", "Save the settings currently applied to the controller, not unapplied editor changes. Output and effective EN must both be inactive. Use Hold EN if physical EN is inaccessible. Saving invalidates the position reference. Continue?"):
             return
         def write(c):
             reasons=visuals.storage_blockers(c.status(),c.run_status())
@@ -619,7 +638,7 @@ class Studio:
             if reasons:
                 self.message.set("Settings not saved: "+" ".join(reasons));return
             self.reset_readiness("Settings saved. Reboot and reconnect before calibration.")
-            self.message.set("Settings saved (generation {}). Reboot and reconnect before calibration; keep EN inactive.".format(generation))
+            self.message.set("Settings saved (generation {}). Reboot and reconnect before calibration; use Hold EN again if needed after reboot.".format(generation))
         self.submit(write,done)
 
     def pump(self):
@@ -706,6 +725,7 @@ class Studio:
         self.status_text.set("{} · {} · PWM {} · EN {} · Reference {}\nActual {:,}   Target {:,}   Speed {:,} counts/s   Load {:.1f}%\nFaults: {}   Pending: {}   Missed ticks: {}".format(state,mode,"on" if r["flags"]&1 else "off","on" if r["flags"]&2 else "off","valid" if r["flags"]&32 else "unconfirmed",s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]/10,fault_names(s["faults"]),fault_names(r["pending_fault"]),r["missed_ticks"]))
         self.status_text.set(self.status_text.get()+"\nWarnings: {}   Observed: {}   ADC: {}   Phase: {}".format(fault_names(s["warnings"]),fault_names(s["observed"]),"fresh" if r["flags"]&4 else "not fresh","valid" if r["flags"]&8 else "invalid"))
         self.last_good_monitor=time.strftime("%H:%M:%S")+"\n"+self.status_text.get()+"\nRuntime tick: {} | ADC completions: {}".format(r["tick"],r["adc_count"])
+        if r["flags"]&p.RUN_SOFTWARE_HOLD:self.status_text.set(self.status_text.get()+"\nSoftware EN hold: ACTIVE (physical EN cannot override it)")
         self.action_hint.set(visuals.next_action(s,r))
         self.update_units()
         self.history.append((time.monotonic()-self.start,s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]))
@@ -1014,7 +1034,7 @@ class Studio:
         self.sweep_progress["value"]=status[0]
         if self.cal_sweep.lut is not None:
             self.cal_active=False;self.cal_program_button.configure(state="normal")
-            self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Deactivate external EN, then Program & verify. Board flash has not been changed.".format(self.cal_sweep.peak))
+            self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Click Hold EN, then Program & verify. Board flash has not been changed.".format(self.cal_sweep.peak))
         else:
             self.cal_text.set("Collecting calibration knot {} / 400. Motor energized; use independent hardware stop if necessary.".format(status[0]))
 
@@ -1040,7 +1060,7 @@ class Studio:
             self.message.set("Connect and wait for the current operation.");return
         if self.cal_sweep is None or self.cal_sweep.lut is None:
             self.message.set("Complete a valid sweep on this controller first.");return
-        if not messagebox.askyesno("Replace calibration LUT","This replaces the board-specific lookup table. Keep a full original flash backup and recovery programmer. Disable external EN, keep the motor uncoupled and do not remove power. Restore the original backup before returning to factory or older firmware. Continue?"):
+        if not messagebox.askyesno("Replace calibration LUT","This replaces the board-specific lookup table. Keep a full original flash backup and recovery programmer. Hold EN or deactivate physical EN, keep the motor uncoupled and do not remove power. Restore the original backup before returning to factory or older firmware. Continue?"):
             return
         def preflight(c):
             reasons=visuals.storage_blockers(c.status(),c.run_status(),program=True)
@@ -1064,7 +1084,7 @@ class Studio:
         count,done=result;self.lut_progress["value"]=count
         if done:
             self.lut_active=False
-            self.cal_text.set("Calibration programmed and verified. Reboot the controller with EN inactive to validate the new table. Mechanical reference is invalid until confirmed.")
+            self.cal_text.set("Calibration programmed and verified. Reboot the controller to validate the new table; Hold EN again before fault acknowledgment and reference setup. Mechanical reference is invalid until confirmed.")
         else:
             self.cal_text.set("Programming LUT: {} / 32768 bytes acknowledged. Keep power on and EN inactive.".format(count))
 

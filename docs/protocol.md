@@ -27,3 +27,6 @@ Read-only, no request payload. Returns two little-endian unsigned 16-bit values:
 
 ### Acquisition registers (50)
 Read-only, both images after successful board initialization. Nine 32-bit little-endian register readings, in order: timer 0 count/control/trigger, ADC control 1/external trigger 1/status, DMA global/channel configuration A/channel configuration B. Intended for diagnosis of stalled acquisition; read-only access does not change output authorization.
+
+### Software enable hold (51)
+MOTOR only, one-byte payload 0 release / 1 hold. Accepted only with output gate closed, no active motion, teaching, sweep or upload. GET_RUN flags bit 6 reports hold and bit 7 reports capability. The hold is volatile, defaults released, and ANDs with physical EN permission; never forces enable and never arms output. All existing save, LUT, acknowledge and reference interlocks use the effective EN input.
