@@ -1,6 +1,7 @@
 /* Host-only pipe transport for protocol tests. Never enables a drive. */
 #include "protocol.h"
 #include "run_protocol.h"
+#include "calibration_sweep.h"
 #include <stdio.h>
 #include <string.h>
 static int nibble(char ch){
@@ -18,6 +19,7 @@ int main(int argc,char **argv){
     const os_drive_config cfg={16,1000,500,2048,300,25,false,600};
     const os_offsets offsets={2048,2048};
     if(argc>1&&!os_run_init(&run,&io,&cfg,&offsets))return 2;
+    os_cal_sweep sweep={0};
     char line[OS_FRAME_MAX*2+4];uint8_t in[OS_FRAME_MAX],out[OS_FRAME_MAX];
     while(fgets(line,sizeof line,stdin)){
         size_t n=strcspn(line,"\r\n");
@@ -28,7 +30,11 @@ int main(int argc,char **argv){
             if(a<0||b<0){valid=false;break;}
             in[i]=(uint8_t)(a*16+b);
         }
-        size_t len=valid?(argc>1?os_run_dispatch(&run,&io,in,n/2,out):os_dispatch(&c,in,n/2,out)):0;
+        size_t len=0;
+        if(valid){
+            if(argc>1&&n>=16&&in[4]==OS_CAL_READINESS)len=os_cal_dispatch(&sweep,&run,&io,0,false,in,n/2,out);
+            else len=argc>1?os_run_dispatch(&run,&io,in,n/2,out):os_dispatch(&c,in,n/2,out);
+        }
         if(!len)puts("-");
         else{for(size_t i=0;i<len;i++)printf("%02x",(unsigned)out[i]);putchar('\n');}
         fflush(stdout);

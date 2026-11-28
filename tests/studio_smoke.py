@@ -43,12 +43,13 @@ def main():
             assert app.connection_text.get()=='CONNECTED 0.1.1'
             app.open_calibration();until(lambda:app.cal_checks is not None)
             assert app.cal_tree.get_children()
-            assert app.cal_start_button.cget('state')=='disabled'
+            assert str(app.cal_start_button.cget('state'))=='disabled'
             app.copy_diagnostics();until(lambda:'Diagnostics copied' in app.message.get())
             assert 'OpenSERVO42C Studio diagnostic report' in root.clipboard_get()
             assert 'Live controller readings:' in root.clipboard_get()
             assert 'Last displayed readiness' in root.clipboard_get()
-            assert 'Calibration readiness' in root.clipboard_get()
+            assert 'Calibration readiness (firmware):' in root.clipboard_get()
+            assert 'BLOCKED  Current feedback' in root.clipboard_get()
             app.calibration_page[0].select(0)
             assert not app.command(p.SET_PID,2048,32,64,2,0)
             assert 'Check command values' in app.message.get()

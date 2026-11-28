@@ -605,6 +605,7 @@ class Studio:
                 self.last_diagnostic_error=str(exc)
                 if isinstance(exc,LinkError) and self.connected:
                     self.link_uncertain=True;self.connection_text.set("LINK LOST / UNKNOWN")
+                    self.reset_readiness("Link lost — readiness unknown.")
                 elif not self.connected:
                     self.connection_text.set("DISCONNECTED")
                 if self.trial_monitor:
