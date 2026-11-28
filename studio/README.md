@@ -1,0 +1,132 @@
+# OpenSERVO42C Studio
+
+A desktop application for configuring, monitoring and tuning a SERVO42C running this project's custom firmware.
+
+Studio communicates with the controller over UART and handles settings, live feedback, standalone motion, travel-limit teaching, PID response measurements and encoder calibration in one dark-themed interface. It is written in Python with Tkinter and uses pyserial for communication.
+
+[Project overview](../README.md) | [Firmware](../firmware/README.md)
+
+## Interface overview
+
+| Page | What it does |
+| --- | --- |
+| **Monitor** | Live operating state, mode, actual/target position, speed, load, faults and reference state. Selectable position, following-error, speed and load plots. |
+| **Motion** | Select the controller mode, arm or disable output, acknowledge faults and send position, velocity, jog and torque demands. |
+| **Settings** | Read, edit and apply Protection, PID, Motion, Drive and Travel settings. Save the active configuration to flash. |
+| **Teach travel** | Confirm a known reference, move the motor by hand with output disabled, capture minimum and maximum positions and apply inward margins. |
+| **Diagnostics** | Inspect calibration structure, encoder/ADC readings, board state, timing peaks, missed ticks, UART drops and storage status. |
+| **Tuning trace** | Record controller-side samples, retrieve them and calculate response metrics. Export the recording to CSV. |
+| **PID trials** | Run controlled position moves, compare eligible trials and copy the best measured gains into the PID editor. |
+| **Gain search** | Generate supervised PID gain candidates within reviewed bounds. Apply a candidate explicitly and measure its response. |
+| **Calibration** | Collect a two-direction encoder sweep, generate a correction table, export it or program it into the controller. |
+
+The connection bar remains available across all pages, including the Disable output command. Serial port discovery, connection status and interrupted calibration/upload recovery are built into the application.
+
+## Install and launch
+
+### Windows
+
+Install Python with Tcl/Tk included. Python 3.8 is the intended baseline for Windows 7 compatibility. Studio also runs in Python environments with newer compatible Python/Tk versions.
+
+1. Download the repository ZIP or clone the repository.
+2. Extract all files together.
+3. In the repository root, run `setup_studio.cmd`.
+4. Double-click `start_studio.cmd` to launch Studio.
+
+The setup script installs the pinned pyserial dependency. The launch script checks that Python, Tkinter and pyserial are available.
+
+### Command line
+
+From the repository root:
+
+```sh
+python -m pip install -r studio/requirements.txt
+python -m studio.app
+```
+
+## Connect to a controller
+
+Use a serial adapter appropriate for the controller's UART electrical levels, with a common ground and TX/RX connected correctly. Studio uses 115200 baud and the custom firmware's versioned binary protocol. The original Makerbase serial protocol is different.
+
+Select the serial port and click **Connect**. Studio identifies the controller and reads its state without automatically arming it or sending motion commands.
+
+If communication is lost, Studio marks the connection state as unknown and blocks ordinary commands until recovery or reconnection. It does not automatically resend failed writes. A serial disable command depends on a functioning connection and is not an emergency stop.
+
+## Monitoring and motion
+
+The Monitor page offers four graph views and selectable time windows from 10 seconds to 5 minutes. Freeze the plot to inspect its current history or clear it before another run. Export recent samples as CSV for further analysis.
+
+Display and motion-input units can be selected independently:
+
+| Units | Conversion |
+| --- | --- |
+| Counts | Native calibrated encoder counts |
+| Degrees | 65,536 counts per 360° |
+| Revolutions | 65,536 counts per motor revolution |
+| Millimeters | Uses entered travel in mm per motor revolution |
+| Inches | Uses the same travel value, converted to inches |
+
+The plots and CSV data use controller-native counts, counts/s and normalized load (load graphs use percent). Linear units require the actual travel per motor revolution, including any gearing or transmission ratio.
+
+The Motion page supports absolute position moves, signed velocity commands, time-limited jog and torque commands. Select the relevant mode before arming. Converted motion values are confirmed before transmission.
+
+## Controller settings
+
+| Group | Adjustable parameters |
+| --- | --- |
+| Protection | Following/stall thresholds, stall speed and load, fault and clear dwell, protection policy |
+| PID | Kp, Ki, Kd, deadband and output limit |
+| Motion | Speed, acceleration, deceleration, jerk and curve type |
+| Drive | Microsteps, maximum encoder delta, phase current, current gain, PWM limit, motor geometry, direction, trip current and EN polarity |
+| Travel | Minimum and maximum absolute positions, limit enable |
+
+Use **Read controller** or **Read all RAM settings** before editing. Make the desired changes and select **Apply to RAM** in the relevant group. Select **Save current configuration to controller** to retain settings across power cycles. Saving invalidates the position reference.
+
+The profile export function records the controller's active RAM settings in a JSON file. Loading a profile only fills the editors; it does not send commands. Review the drive and travel values before applying them to a different mechanism. Profiles do not contain the encoder calibration table or the current position reference.
+
+## Teach travel limits
+
+1. Disable motor output and external EN.
+2. Establish a known physical reference, enter its position in counts and confirm it.
+3. Click **Begin teaching**.
+4. Move the shaft or mechanism by hand to the minimum endpoint and click **Capture Minimum**.
+5. Move to the maximum endpoint and click **Capture Maximum**.
+6. Enter any desired inward safety margins and click **Apply taught limits**.
+7. Save the configuration if needed and reestablish the reference after saving.
+
+Encoder feedback remains active while output is disabled. The teaching page displays the current position and captured endpoints. You can cancel teaching without applying the new limits.
+
+## PID tuning
+
+Studio records controller-side traces of up to 160 samples at a selected interval. A complete position move should include a stationary starting point and enough observation time after the target stops moving.
+
+Trace analysis reports:
+
+- Peak and RMS following error.
+- Overshoot.
+- Settling time within the selected tolerance.
+- Peak demand and load.
+
+The PID Trials page compares repeated moves using the same start/end positions, drive and motion settings, protection configuration and observation window. Faulted, incomplete, saturated or unsuitable recordings are excluded from comparisons.
+
+Four ranking objectives are available: Precision, Balanced, Speed and Low effort. Low effort is based on demand, not a sound measurement. Repeated trials with the same gains are ranked using their mean score.
+
+The Gain Search page suggests further Kp, Ki and Kd combinations inside user-defined limits. Each candidate is reviewed and applied explicitly; Studio does not perform unattended automatic tuning. The best measured gains can be copied into the PID editor.
+
+## Encoder calibration
+
+The calibration page collects a forward and reverse motor sweep and constructs a 32 KiB encoder correction table from the recorded knots. The table can be exported as a binary file or uploaded to the controller with progress and verification.
+
+Calibration requires a secured, uncoupled motor, appropriate current settings and independent power removal. Keep a complete original flash backup before replacing the board-specific table. Do not interrupt power during programming. A new calibration invalidates the mechanical reference.
+
+## Files and preferences
+
+Studio saves serial-port and graph preferences locally. It does not persist motion commands between sessions. Configuration profiles, monitor CSV files, trace CSV files and calibration binary files are exported to a location of your choice.
+
+The application is supplied as Python source with Windows setup/launch scripts. Firmware programming is performed separately with an external programmer.
+
+## Source
+
+`app.py` contains the graphical interface. The serial client and protocol codec are separate from calibration, settings profiles, unit conversion, trace analysis and gain-search modules.
+
+See the [project license](../LICENSE) and [firmware README](../firmware/README.md).
