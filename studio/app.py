@@ -17,7 +17,7 @@ from .gain_search import suggest
 from .trial_capture import begin_trial, finish_trial, inspect_trial, apply_trial_gains
 from .sweep import Sweep
 from .lut_transfer import LutTransfer
-from . import profiles, units
+from . import profiles, units, diagnostics as diagnostic_report
 from .presentation import MODE_LABELS, drive_summary, metric_values, relative_target
 
 GROUPS = (
@@ -44,6 +44,7 @@ class Studio:
         self.client = None  # accessed by serial worker only
         self.connected = False
         self.link_uncertain=False; self.recovery=None
+        self.last_diagnostic_error='None recorded'; self.last_diagnostic_report=''
         self.preferences_path=preferences_path or preferences.path()
         prefs=preferences.load(self.preferences_path)
         self.future = None
@@ -227,6 +228,7 @@ class Studio:
         ttk.Label(diagnostics, textvariable=self.calibration_text, justify="left", wraplength=850).pack(anchor="w", pady=10)
         self.detail_text=tk.StringVar(value="No diagnostic snapshot")
         ttk.Button(diagnostics,text="Read hardware and timing snapshot",command=self.read_diagnostics).pack(anchor="w")
+        ttk.Button(diagnostics,text="Copy diagnostics",command=self.copy_diagnostics).pack(anchor="w",pady=4)
         ttk.Label(diagnostics,textvariable=self.detail_text,justify="left",wraplength=850).pack(anchor="w",pady=8)
         tuning = ttk.Frame(tune_tabs, padding=12); tune_tabs.add(tuning, text="Response trace")
         self.trace_count = self.field(tuning, 0, "Samples (1–160)", "160")
@@ -282,6 +284,7 @@ class Studio:
         ttk.Button(calibrate,text="Export generated LUT",command=self.export_calibration).grid(row=3,column=0,sticky="w")
         ttk.Button(calibrate,text="Program generated LUT",command=self.start_lut).grid(row=3,column=1,sticky="w")
         ttk.Button(calibrate,text="Abort LUT programming",command=self.abort_lut).grid(row=4,column=0,sticky="w")
+        ttk.Button(calibrate,text="Copy diagnostics",command=self.copy_diagnostics).grid(row=6,column=0,sticky="w",pady=6)
         self.lut_progress=ttk.Progressbar(calibrate,maximum=32768,length=280)
         self.lut_progress.grid(row=4,column=1,sticky="w")
         ttk.Label(calibrate,textvariable=self.cal_text,justify="left",wraplength=850).grid(row=5,column=0,columnspan=3,sticky="w",pady=12)
@@ -366,6 +369,7 @@ class Studio:
 
     def on_connected(self, discovery):
         self.connected = True; self.link_uncertain=False; self.snapshot = None; self.clear_history()
+        self.last_diagnostic_error="None recorded";self.last_diagnostic_report=""
         self.start=time.monotonic()
         self.trials.clear(); self.trial_pending = None; self.trial_monitor=False
         self.trace_rows=[];self.reset_captures(None)
@@ -515,6 +519,7 @@ class Studio:
                 if done: done(value)
             except Exception as exc:
                 failed = True
+                self.last_diagnostic_error=str(exc)
                 if isinstance(exc,LinkError) and self.connected:
                     self.link_uncertain=True;self.connection_text.set("LINK LOST / UNKNOWN")
                 elif not self.connected:
@@ -626,6 +631,29 @@ class Studio:
     def inspect_calibration(self):
         self.submit(lambda c:c.read(p.GET_CALIBRATION),self.show_calibration,internal=self.recovery in ("Diagnostic firmware","Bench diagnostics only") and not self.link_uncertain)
 
+    def copy_diagnostics(self):
+        # Preserve the failure before any subsequent successful read replaces it.
+        context="\n".join((
+            "OpenSERVO42C Studio diagnostic report",
+            "Connection: "+self.connection_text.get(),
+            "Last message: "+self.message.get(),
+            "Last transaction error: "+self.last_diagnostic_error,
+            "Calibration current entered: "+self.cal_current.get(),
+            "Disagreement limit entered: "+self.cal_hysteresis.get(),
+            "Calibration workflow: "+self.cal_text.get(),
+            "Displayed status: "+self.status_text.get(),
+            "Calibration inspection: "+self.calibration_text.get(),
+            "Displayed hardware snapshot: "+self.detail_text.get()))
+        def copy(report):
+            self.last_diagnostic_report=report
+            self.root.clipboard_clear()
+            self.root.clipboard_append(report)
+            self.message.set("Diagnostics copied. Paste the report into your support conversation.")
+        if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
+            copy(context+"\n\nLive read unavailable; no commands sent.\n"+self.last_diagnostic_report.partition("\n\nLive controller readings:\n")[2])
+            return
+        if not self.submit(diagnostic_report.collect,lambda report:copy(context+"\n\nLive controller readings:\n"+report),internal=True):
+            copy(context+"\n\nController busy; no additional reads sent.")
     def read_diagnostics(self, quiet=False):
         recovery=self.recovery
         def read(c):
