@@ -68,6 +68,21 @@ Successful main-branch builds publish the application images here:
 
 These are application-only files. Back up the complete original flash before programming, use an appropriate external programmer, and do not mass erase. Preserve reserved settings, identity and calibration regions. Start with the inhibited diagnostic image for initial board checks.
 
+## Diagnostic image
+
+The acquisition image keeps the motor output inhibited and exposes read-only UART diagnostics. Use Menu or the first key to advance through the four OLED pages, and the second key to go back.
+
+| OLED page | Readings |
+| --- | --- |
+| Overview | Output inhibited, board result, numerical fault mask |
+| Encoder | Live raw angle, sensor status, correction-table status and error count |
+| Power ADC | Scaling input, two ADC channels and sample status |
+| Inputs | Wrapping STEP counter, electrical EN pin, missed ticks and UART drops |
+
+A changing raw angle with a missing or invalid correction table indicates that the sensor is responding but calibrated feedback is not available. The raw encoder has 16,384 positions per revolution. Do not substitute raw angle for calibrated commutation.
+
+Studio recognizes the diagnostic image on connection and opens live diagnostics. Its UART interface reports raw and calibrated angle validity, ADC offsets, board state and stored calibration structure. The diagnostic image does not write settings, run calibration sweeps, program a LUT or arm the motor. Those operations belong to the motor image.
+
 ## Build
 
 From the repository root, configure and build the native host suite using CMake, a C compiler, Python 3.8 or newer and Tcl/Tk:

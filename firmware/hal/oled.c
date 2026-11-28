@@ -113,3 +113,53 @@ uint8_t os_oled_button_sample(os_oled_buttons *b,uint8_t pressed){
     }
     b->previous=pressed;return action;
 }
+
+/* These functions are referenced only by the inhibited acquisition image.
+ * Next/menu and previous are navigation only. Require key release. */
+bool os_oled_bench_buttons(os_oled_buttons *b,uint8_t pressed){
+    pressed&=7u;bool changed=false;
+    if(pressed==b->previous&&pressed!=b->stable){
+        uint8_t old=b->stable;b->stable=pressed;
+        if(!old&&(pressed==1u||pressed==2u||pressed==4u)){
+            b->screen=(uint8_t)((b->screen+(pressed==2u?OS_BENCH_PAGE_COUNT-1u:1u))%OS_BENCH_PAGE_COUNT);
+            changed=true;
+        }
+    }
+    b->previous=pressed;return changed;
+}
+void os_oled_bench_render(const os_bench *b,uint8_t cal,uint32_t faults,uint8_t screen,unsigned page,uint8_t pixels[72]){
+    for(unsigned i=0;i<72u;i++)pixels[i]=0;
+    if(screen==OS_BENCH_OVERVIEW){
+        switch(page){
+        case 0:text(pixels,0,"DIAG ONLY");break;
+        case 1:text(pixels,0,"OUTPUT OFF");break;
+        case 2:number(pixels,"BOARD ",b->board_status,false);break;
+        case 3:number(pixels,"FAULT ",faults,false);break;
+        case 4:text(pixels,0,"NEXT MENU");break;
+        }
+    }else if(screen==OS_BENCH_ENCODER){
+        switch(page){
+        case 0:text(pixels,0,"ENCODER");break;
+        case 1:if(b->flags&2u)number(pixels,"RAW ",b->raw_angle,false);else text(pixels,0,"RAW INVALID");break;
+        case 2:text(pixels,0,b->board_status?"NOT READY":b->encoder_status==1u?"SPI TIMEOUT":b->encoder_status==2u?"PARITY ERROR":b->encoder_status==3u?"WEAK MAGNET":(b->flags&2u)?"SENSOR OK":"NO SAMPLE");break;
+        case 3:text(pixels,0,b->board_status?"CAL UNKNOWN":cal==3u?"CAL OK":!(cal&1u)?"CAL MISSING":"CAL INVALID");break;
+        case 4:number(pixels,"ERR ",b->encoder_errors,false);break;
+        }
+    }else if(screen==OS_BENCH_POWER){
+        switch(page){
+        case 0:text(pixels,0,"POWER ADC");break;
+        case 1:number(pixels,"SCALE ",b->scale,false);break;
+        case 2:number(pixels,"ADC1 ",b->slot1,false);break;
+        case 3:number(pixels,"ADC2 ",b->slot2,false);break;
+        case 4:text(pixels,0,b->board_status?"NOT READY":!(b->flags&8u)?"ADC STALE":b->scale<745u?"SCALE LOW":"SAMPLE OK");break;
+        }
+    }else if(screen==OS_BENCH_INPUT){
+        switch(page){
+        case 0:text(pixels,0,"INPUTS");break;
+        case 1:number(pixels,"STEP ",b->pulse,false);break;
+        case 2:text(pixels,0,b->board_status?"EN UNKNOWN":b->flags&4u?"EN PIN HIGH":"EN PIN LOW");break;
+        case 3:number(pixels,"MISS ",b->missed_ticks,false);break;
+        case 4:number(pixels,"DROP ",b->uart_dropped,false);break;
+        }
+    }
+}

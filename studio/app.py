@@ -221,8 +221,9 @@ class Studio:
         ttk.Button(teach, text="Cancel teaching", command=self.cancel_teach).grid(row=7,column=1)
         ttk.Label(teach, textvariable=self.status_text, justify="left", wraplength=850).grid(row=8,column=0,columnspan=3,sticky="w",pady=12)
         diagnostics = ttk.Frame(advanced_tabs, padding=12); advanced_tabs.add(diagnostics, text="Diagnostics")
+        self.diagnostics_page=(tabs,advanced,advanced_tabs,diagnostics)
         self.calibration_text = tk.StringVar(value="Calibration not inspected")
-        ttk.Button(diagnostics, text="Inspect calibration", command=lambda: self.submit(lambda c: c.read(p.GET_CALIBRATION), self.show_calibration)).pack(anchor="w")
+        ttk.Button(diagnostics, text="Inspect calibration", command=self.inspect_calibration).pack(anchor="w")
         ttk.Label(diagnostics, textvariable=self.calibration_text, justify="left", wraplength=850).pack(anchor="w", pady=10)
         self.detail_text=tk.StringVar(value="No diagnostic snapshot")
         ttk.Button(diagnostics,text="Read hardware and timing snapshot",command=self.read_diagnostics).pack(anchor="w")
@@ -385,7 +386,14 @@ class Studio:
 
     def show_discovery(self, discovery):
         self.recovery, version, monitor = discovery
-        if self.recovery:
+        if self.recovery=="Diagnostic firmware":
+            self.connection_text.set("DIAGNOSTICS ONLY")
+            self.snapshot=None;self.update_units()
+            self.status_text.set("Diagnostic image — motor output inhibited")
+            self.message.set("Read-only diagnostics. Rotate the shaft by hand to check raw feedback.")
+            tabs,advanced,book,page=self.diagnostics_page
+            tabs.select(advanced);book.select(page)
+        elif self.recovery:
             self.connection_text.set("RECOVERY ONLY")
             self.snapshot=None;self.update_units()
             self.status_text.set(self.recovery+" — normal controls unavailable")
@@ -543,7 +551,10 @@ class Studio:
             self.submit(lambda c:transfer.advance(c),self.lut_advance,True,internal=True)
         elif self.connected and not self.link_uncertain and self.future is None and time.monotonic() >= self.next_poll:
             self.next_poll = time.monotonic() + 0.25
-            if self.recovery:
+            if self.recovery=="Diagnostic firmware":
+                self.next_poll=time.monotonic()+1.0
+                self.read_diagnostics(quiet=True)
+            elif self.recovery:
                 self.submit(probe,self.show_discovery,True,internal=True)
             elif self.cal_active:
                 if self.cal_need_step:
@@ -612,24 +623,38 @@ class Studio:
         if messagebox.askyesno("Set reference","Set the present shaft position to zero? Previously configured absolute travel limits must still match the physical reference."):
             self.command(p.CONFIRM_REFERENCE,0)
 
-    def read_diagnostics(self):
+    def inspect_calibration(self):
+        self.submit(lambda c:c.read(p.GET_CALIBRATION),self.show_calibration,internal=self.recovery in ("Diagnostic firmware","Bench diagnostics only") and not self.link_uncertain)
+
+    def read_diagnostics(self, quiet=False):
         recovery=self.recovery
         def read(c):
             bench=c.read(p.GET_BENCH)
-            if recovery:return bench,None,None,None
+            if recovery and recovery not in ("Diagnostic firmware","Bench diagnostics only"):return bench,None,None,None,None
             def optional(op):
                 try:return c.read(op)
                 except DeviceRejected as exc:
                     if exc.status==3:return None
                     raise
-            return bench,optional(p.GET_TIMING),optional(p.GET_STORAGE),optional(p.LUT_STATUS)
+            return bench,optional(p.GET_TIMING),optional(p.GET_STORAGE),optional(p.LUT_STATUS),optional(p.GET_CALIBRATION)
         def show(data):
-            bench,timing,storage,lut=data
+            bench,timing,storage,lut,cal=data
             b=dict(zip(p.BENCH_FIELDS,bench));hz=b["core_hz"]
-            lines=["Core clock: {} Hz | ADC samples: {} | ADC errors: {} | Encoder errors: {}".format(hz,b["adc_samples"],b["adc_errors"],b["encoder_errors"]),
-                   "ADC scale: {} | Raw slots: {} / {} | Zero offsets: {} / {}".format(b["scale"],b["slot1"],b["slot2"],b["offset1"],b["offset2"]),
-                   "Encoder raw: {} | Calibrated: {} | Status: {} | STEP counter: {}".format(b["raw_angle"],b["cal_angle"],b["encoder_status"],b["pulse"]),
-                   "Missed ticks: {} | UART dropped: {} | Board status: {}".format(b["missed_ticks"],b["uart_dropped"],b["board_status"])]
+            board={0:"OK",1:"Clock failed",2:"Startup button held",3:"ADC conversion failed",4:"Current offset out of range"}.get(b["board_status"],"Unknown")
+            enc={0:"OK",1:"SPI timeout",2:"Parity error",3:"Weak magnetic field"}.get(b["encoder_status"],"Unknown")
+            raw_ok=bool(b["flags"]&2);cal_ok=bool(b["flags"]&1)
+            adc_ok=bool(b["flags"]&8)
+            lines=["Board: {} | Clock: {} Hz".format(board,hz),
+                   "Raw encoder: {} | Sensor: {}".format(b["raw_angle"] if raw_ok else "unavailable",enc if raw_ok or b["encoder_status"] else "No valid sample"),
+                   "Calibrated angle: {} | Encoder errors: {}".format(b["cal_angle"] if cal_ok else "unavailable",b["encoder_errors"]),
+                   "ADC scale: {} ({}) | ADC samples: {} | Errors: {}".format(b["scale"],"stale/invalid" if not adc_ok else "below minimum" if b["scale"]<745 else "in range",b["adc_samples"],b["adc_errors"]),
+                   "ADC channels: {} / {} | Zero offsets: {} / {}".format(b["slot1"],b["slot2"],b["offset1"],b["offset2"]),
+                   "STEP counter: {} | EN pin: {}".format(b["pulse"],"unknown" if b["board_status"] else "high" if b["flags"]&4 else "low"),
+                   "Missed ticks: {} | UART dropped: {}".format(b["missed_ticks"],b["uart_dropped"])]
+            if cal is not None:
+                self.show_calibration(cal)
+                if recovery=="Diagnostic firmware" and raw_ok and not cal_ok and cal[-1]!=3:
+                    lines.append("Raw sensor works; correction table missing or invalid. Calibration required before normal motor operation.")
             if timing is not None:
                 for i,name in enumerate(("Current loop","Position loop","Command handler")):
                     peak,overruns=timing[2*i:2*i+2]
@@ -638,10 +663,12 @@ class Studio:
                 lines.append("Settings: {} | Generation: {} | EN polarity: {}".format("loaded" if storage[0] else "defaults",storage[2],"high" if storage[1] else "low"))
             if lut is not None:
                 lines.append("Calibration journal: {} | Upload active: {} | Written halfwords: {}".format({0:"legacy",1:"dirty",2:"verified"}.get(lut[2],"unknown"),bool(lut[1]),lut[0]))
-            if timing is None or storage is None or lut is None:
+            if recovery=="Diagnostic firmware":
+                lines.append("Output inhibited. STEP counter is a 16-bit wrapping input counter.")
+            elif timing is None or storage is None or lut is None:
                 lines.append("Some diagnostics are unavailable in this controller state or build.")
             self.detail_text.set("\n".join(lines))
-        self.submit(read,show,internal=bool(recovery) and not self.link_uncertain)
+        self.submit(read,show,quiet=quiet,internal=bool(recovery) and not self.link_uncertain)
 
     def start_calibration(self):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active or self.pending is not None or self.future is not None and not self.quiet:

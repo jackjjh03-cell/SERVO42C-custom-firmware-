@@ -52,5 +52,16 @@ int main(void){fake f={0};os_board_io io={&f,read,write,0,delay};
     os_oled_button_sample(&b,0);os_oled_button_sample(&b,0);
     os_oled_button_sample(&b,4);os_oled_button_sample(&b,4);assert(b.screen==OS_OLED_STATUS);
     os_oled_render(&v,OS_OLED_SETUP,0,pixels);assert(pixels[0]);
+    os_oled_buttons diag={0};
+    assert(!os_oled_bench_buttons(&diag,4));assert(os_oled_bench_buttons(&diag,4)&&diag.screen==OS_BENCH_ENCODER);
+    assert(!os_oled_bench_buttons(&diag,4));
+    os_oled_bench_buttons(&diag,0);os_oled_bench_buttons(&diag,0);
+    assert(!os_oled_bench_buttons(&diag,2));assert(os_oled_bench_buttons(&diag,2)&&diag.screen==OS_BENCH_OVERVIEW);
+    os_bench bench={.flags=2,.raw_angle=1234,.scale=800};
+    uint8_t valid[72],invalid[72];
+    os_oled_bench_render(&bench,0,8,OS_BENCH_ENCODER,3,invalid);
+    os_oled_bench_render(&bench,3,0,OS_BENCH_ENCODER,3,valid);assert(memcmp(valid,invalid,72));
+    os_oled_bench_render(&bench,0,8,OS_BENCH_ENCODER,1,valid);bench.flags=0;
+    os_oled_bench_render(&bench,0,8,OS_BENCH_ENCODER,1,invalid);assert(memcmp(valid,invalid,72));
     puts("OLED tests passed");return 0;
 }

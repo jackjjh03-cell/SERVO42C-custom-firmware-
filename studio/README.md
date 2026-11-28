@@ -52,6 +52,12 @@ Select the serial port and click **Connect**. Studio identifies the controller a
 
 If communication is lost, Studio marks the connection state as unknown and blocks ordinary commands until recovery or reconnection. It does not automatically resend failed writes. A serial disable command depends on a functioning connection and is not an emergency stop.
 
+## Diagnostic firmware
+
+When connected to the acquisition image, Studio automatically opens Advanced → Diagnostics and refreshes the hardware snapshot approximately once per second. Motor commands and configuration writes are unavailable in this mode.
+
+Rotate the shaft by hand to observe raw encoder feedback. Raw angle and calibrated angle validity are reported independently, along with calibration structure, ADC scaling and offsets, input pulse count, enable pin level and communication errors. A missing or invalid calibration table does not by itself mean the encoder has failed.
+
 ## Monitoring and motion
 
 The Dashboard has large position, target, error, RPM and load readouts. It offers four graph views and selectable time windows from 10 seconds to 5 minutes. Freeze the plot to inspect its current history or clear it before another run. Export recent samples as CSV for further analysis.

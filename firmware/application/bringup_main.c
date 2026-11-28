@@ -160,6 +160,7 @@ void os_target_panic(void){
 }
 /* Runs only with output disabled. Pause IRQs and
  * DMA during flash activity; the session invalidates the mechanical reference. */
+#if OS_MOTOR_RUNTIME
 static size_t storage_request(const uint8_t *in,size_t n,uint8_t *out){
     bool lut=false;
 #if OS_MOTOR_RUNTIME
@@ -200,6 +201,7 @@ static size_t storage_request(const uint8_t *in,size_t n,uint8_t *out){
     REG(0xe000ed04u)=1u<<25;REG(0xe000e018u)=0;REG(0xe000e010u)=7u;
     unlock(m);return len;
 }
+#endif
 void os_target_main(void){
     io=os_hc32_board_io();os_init(&run.drive.control);
     os_offsets offsets;os_board_result status=os_board_prepare(&io,&offsets);
@@ -211,7 +213,12 @@ void os_target_main(void){
     if(!os_uart_init(&uart,&io,hz>>((REG(0x40002000u)>>11)&3u),115200u))os_target_panic();
     encoder=os_hc32_encoder_bus();
     bool oled=os_oled_init(&io,hz>>((REG(0x40002000u)>>11)&3u));
-    os_oled_buttons buttons={0};os_oled_view view={0};unsigned page=0;uint32_t display_tick=0;
+    os_oled_buttons buttons={0};unsigned page=0;uint32_t display_tick=0;
+#if OS_MOTOR_RUNTIME
+    os_oled_view view={0};
+#else
+    os_bench display_bench={0};uint32_t display_faults=0;
+#endif
     if(status==OS_BOARD_OK){
         bench.offset1=offsets.slot1;bench.offset2=offsets.slot2;
         flash=os_hc32_settings_flash();store=os_flash_settings_io(&flash);
@@ -286,10 +293,38 @@ void os_target_main(void){
             else if(in[4]==30u)len=timing_reply(in,n,out);
             else
 #endif
+#if OS_MOTOR_RUNTIME
             if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
             else len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);
+#else
+            /* Acquisition image is read-only, even over a raw serial client. */
+            len=0;
+            if(os_frame_valid(in,n)){
+                if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
+                else switch(in[4]){
+                case OS_HELLO:
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=1;out[10]=1;
+                    len=os_frame_reply(in,out,5);break;
+                case OS_GET_BENCH: case OS_STATUS:
+                    len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
+                case 35u:
+                    len=calibration_reply(in,n,out);break;
+                case OS_GET_STORAGE: case OS_GET_DRIVE:
+                    if(status==OS_BOARD_OK)len=os_storage_dispatch(&session,&run,&store,false,in,n,out);
+                    break;
+                case OS_GET_RUN: case OS_GET_CONFIG: case OS_GET_PID: case OS_GET_MOTION:
+                case OS_GET_CONTROL: case OS_GET_LIMITS: case OS_GET_LIVE_PID: case OS_GET_RATE: case OS_GET_TORQUE:
+                    if(status==OS_BOARD_OK)len=os_run_dispatch(&run,&io,in,n,out);
+                    break;
+                case OS_DISABLE:
+                    os_run_disable(&run,&io);out[6]=OS_OK;len=os_frame_reply(in,out,1);break;
+                default:break;
+                }
+                if(!len){out[6]=OS_UNSUPPORTED;len=os_frame_reply(in,out,1);}
+            }
+#endif
 #if OS_MOTOR_RUNTIME
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
             if(len)(void)os_uart_send(&uart,&io,out,len);
@@ -306,18 +341,15 @@ void os_target_main(void){
         if(oled&&(uint32_t)(now_display-display_tick)>=40u){
             display_tick=now_display;
             uint8_t pressed=(uint8_t)(((REG(0x40020d04u)&512u)?0u:1u)|((REG(0x40020d04u)&1024u)?0u:2u)|((REG(0x40020d44u)&16u)?0u:4u));
+#if OS_MOTOR_RUNTIME
             uint8_t old=buttons.screen,action=os_oled_button_sample(&buttons,pressed);
             if(old!=buttons.screen||action)page=0;
-#if OS_MOTOR_RUNTIME
             if(action&&status==OS_BOARD_OK&&!(sweep.flags&OS_CAL_ACTIVE)&&!upload.active){
                 m=lock();service_enable_edge();os_run_enable(&run,&io,input_enabled());
                 if(action==OS_OLED_MODE)(void)os_run_select_mode(&run,run.drive.control.mode==OS_OPEN_LOOP?OS_STEP_DIR:(os_mode)(run.drive.control.mode+1));
                 else (void)os_run_ack(&run);
                 unlock(m);
             }
-#else
-            if(buttons.screen==OS_OLED_SETUP)buttons.screen=OS_OLED_STATUS;
-#endif
             if(!page){
                 m=lock();const os_controller *c=&run.drive.control;
                 view=(os_oled_view){c->latest.actual,c->faults,adc_errors,bench.encoder_errors,c->latest.load_permille,bench.raw_angle,
@@ -325,6 +357,11 @@ void os_target_main(void){
                 unlock(m);
             }
             uint8_t pixels[72];os_oled_render(&view,buttons.screen,page,pixels);
+#else
+            if(os_oled_bench_buttons(&buttons,pressed))page=0;
+            if(!page){display_bench=bench;display_faults=run.drive.control.faults;}
+            uint8_t pixels[72];os_oled_bench_render(&display_bench,calibration.flags,display_faults,buttons.screen,page,pixels);
+#endif
             oled=os_oled_page(&io,page,pixels);page=(page+1u)%5u;
         }
         /* The regular SysTick also wakes an interrupt arriving before WFI. */
