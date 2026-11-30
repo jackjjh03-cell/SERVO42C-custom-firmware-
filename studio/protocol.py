@@ -114,3 +114,9 @@ GET_FAILURE = 52
 FAILURE_DATA = struct.Struct('<11I')
 GET_ACQUISITION = 50
 ACQUISITION_DATA = struct.Struct('<9I')
+
+# Optional read-only diagnostic image extensions.
+GET_ADC_STATS = 54
+ADC_STATS_DATA = struct.Struct('<4I6H')
+GET_INHIBIT_REGS = 55
+INHIBIT_REGS_DATA = struct.Struct('<8I')

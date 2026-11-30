@@ -31,6 +31,9 @@ static volatile os_adc_words sample;
 static volatile uint32_t adc_samples,adc_errors,ticks;
 static volatile bool adc_valid,board_ready;
 static os_bench bench;
+#if !OS_MOTOR_RUNTIME
+static volatile os_adc_stats adc_stats;
+#endif
 static os_calibration_check calibration;
 /* Read-only acquisition registers, for diagnosis without opening the power stage. */
 static size_t acquisition_reply(const uint8_t *in,size_t n,uint8_t *out){
@@ -160,7 +163,12 @@ void current_irq(void){
     if(status==5u){
         __asm volatile("dmb":::"memory");
         uint32_t s=dma_words.scale,a=dma_words.slot2,b=dma_words.slot1;
-        if(s<=4095u&&a<=4095u&&b<=4095u){sample=(os_adc_words){s,b,a};adc_valid=true;count(&adc_samples);}
+        if(s<=4095u&&a<=4095u&&b<=4095u){
+            sample=(os_adc_words){s,b,a};adc_valid=true;count(&adc_samples);
+#if !OS_MOTOR_RUNTIME
+            os_adc_stats_add(&adc_stats,(uint16_t)s,(uint16_t)b,(uint16_t)a);
+#endif
+        }
         else{adc_valid=false;count(&adc_errors);}
     }else{adc_valid=false;count(&adc_errors);}
     (void)os_feedback_dma_complete(&io);
@@ -420,6 +428,23 @@ void os_target_main(void){
                 case 50u:
                     if(status==OS_BOARD_OK)len=acquisition_reply(in,n,out);
                     break;
+                case OS_GET_ADC_STATS: {
+                    m=lock();os_adc_stats snapshot=adc_stats;unlock(m);
+                    len=os_adc_stats_reply(&snapshot,in,n,out);break;
+                }
+                case OS_GET_INHIBIT_REGS: {
+                    /* Fixed, read-only register list; no arbitrary memory access. */
+                    static const uint32_t regs[]={0x40000c30u,0x40000d30u,
+                        0x40000c3cu,0x40000c40u,0x40000d3cu,0x40000d40u,
+                        0x4000244cu,0x40021018u};
+                    if(status==OS_BOARD_OK){
+                        m=lock();out[6]=OS_OK;
+                        for(unsigned i=0;i<sizeof regs/sizeof regs[0];i++)
+                            os_wire_put32(out+7+4u*i,REG(regs[i]));
+                        unlock(m);len=os_frame_reply(in,out,33);
+                    }
+                    break;
+                }
                 case 35u:
                     len=calibration_reply(in,n,out);break;
                 case OS_GET_STORAGE: case OS_GET_DRIVE:

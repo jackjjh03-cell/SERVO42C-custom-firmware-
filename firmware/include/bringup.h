@@ -11,4 +11,13 @@ typedef struct {
 /* flags: bit0 calibrated angle valid, bit1 raw angle valid,
  * bit2 electrical enable input level (not interpreted), bit3 ADC sample valid. */
 size_t os_bench_dispatch(os_controller *c,const os_bench *b,const uint8_t *in,size_t n,uint8_t *out);
+/* Lifetime statistics from valid-width DMA completions. */
+#define OS_GET_ADC_STATS 54u
+#define OS_GET_INHIBIT_REGS 55u
+typedef struct {
+    uint32_t samples,low_scale,slot1_rail,slot2_rail;
+    uint16_t scale_min,scale_max,slot1_min,slot1_max,slot2_min,slot2_max;
+} os_adc_stats;
+void os_adc_stats_add(volatile os_adc_stats *s,uint16_t scale,uint16_t slot1,uint16_t slot2);
+size_t os_adc_stats_reply(const os_adc_stats *s,const uint8_t *in,size_t n,uint8_t *out);
 #endif

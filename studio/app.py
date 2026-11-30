@@ -312,7 +312,9 @@ class Studio:
         ttk.Label(diagnostics, textvariable=self.calibration_text, justify="left", wraplength=850).pack(anchor="w", pady=10)
         self.detail_text=tk.StringVar(value="No diagnostic snapshot")
         ttk.Button(diagnostics,text="Read hardware and timing snapshot",command=self.read_diagnostics).pack(anchor="w")
-        ttk.Button(diagnostics,text="Copy diagnostics",command=self.copy_diagnostics).pack(anchor="w",pady=4)
+        report_actions=ttk.Frame(diagnostics);report_actions.pack(anchor="w",pady=4)
+        ttk.Button(report_actions,text="Copy full report",command=self.copy_diagnostics).pack(side="left")
+        ttk.Button(report_actions,text="Save report (.txt)",command=lambda:self.copy_diagnostics(save=True)).pack(side="left",padx=6)
         ttk.Label(diagnostics,textvariable=self.detail_text,justify="left",wraplength=850).pack(anchor="w",pady=8)
         tuning = ttk.Frame(tune_tabs, padding=12); tune_tabs.add(tuning, text="Response trace")
         self.trace_count = self.field(tuning, 0, "Samples (1–160)", "160")
@@ -565,11 +567,11 @@ class Studio:
             self.mode_family.set(family);self.uart_mode.set(submode)
         self.refresh_mode_controls()
         if self.recovery=="Diagnostic firmware":
-            self.connection_text.set("DIAGNOSTICS ONLY")
+            self.connection_text.set("BRINGUP / DIAGNOSTICS ONLY")
             self.snapshot=None;self.update_units()
             self.status_text.set("Diagnostic image — motor output inhibited")
             self.action_hint.set("Diagnostics only. Motor output cannot be enabled with this image.")
-            self.message.set("Read-only diagnostics. Rotate the shaft by hand to check raw feedback.")
+            self.message.set("BRINGUP detected. Use Copy full report or Save report; rotate the shaft by hand for encoder checks.")
             tabs,advanced,book,page=self.diagnostics_page
             tabs.select(advanced);book.select(page)
         elif self.recovery:
@@ -943,7 +945,7 @@ class Studio:
     def inspect_calibration(self):
         self.submit(lambda c:c.read(p.GET_CALIBRATION),self.show_calibration,internal=self.recovery in ("Diagnostic firmware","Bench diagnostics only") and not self.link_uncertain)
 
-    def copy_diagnostics(self):
+    def copy_diagnostics(self,save=False):
         # Preserve the failure before any subsequent successful read replaces it.
         context="\n".join((
             "OpenSERVO42C Studio diagnostic report (commissioning v2)",
@@ -963,9 +965,18 @@ class Studio:
             "Displayed hardware snapshot: "+self.detail_text.get()))
         def copy(report):
             self.last_diagnostic_report=report
-            self.root.clipboard_clear()
-            self.root.clipboard_append(report)
-            self.message.set("Diagnostics copied. Paste the report into your support conversation.")
+            if save:
+                path=filedialog.asksaveasfilename(defaultextension=".txt",initialfile="SERVO42C-diagnostics.txt",filetypes=[("Text report","*.txt")])
+                if not path:return
+                try:
+                    with open(path,"w",encoding="utf-8") as handle:handle.write(report+"\n")
+                except OSError as exc:
+                    self.message.set("Could not save diagnostics: "+str(exc));return
+                self.message.set("Diagnostic report saved.")
+            else:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(report)
+                self.message.set("Diagnostics copied. Paste the report into your support conversation.")
         if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
             cached=self.last_live_report
             copy(context+"\n\nLive read unavailable; no commands sent.\n"+("CACHED earlier readings, not current:\n"+cached if cached else "No earlier live readings available."))

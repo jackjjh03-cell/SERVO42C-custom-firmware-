@@ -25,6 +25,17 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("ADC continuity:",report)
         self.assertIn("Acquisition registers:",report)
         self.assertIn('First failure: None captured',report)
+    def test_bringup_report(self):
+        class Bringup(Fake):
+            def read(self,op):
+                if op==p.HELLO:return (0,1,2,p.CAP_DIAGNOSTIC_ONLY)
+                if op==p.GET_ADC_STATS:return (100,1,2,3,700,1330,0,4095,0,4095)
+                if op==p.GET_INHIBIT_REGS:return (0,0,1200,1200,1200,1200,0,0)
+                return super().read(op)
+        report=diagnostics.collect(Bringup())
+        self.assertIn("BRINGUP (diagnostic only)",report)
+        self.assertIn("slot1_rail_samples=2",report)
+        self.assertIn("both gates clear, compares inactive",report)
     def test_adc_rate(self):
         class Running(Fake):
             def read(self,op):

@@ -21,6 +21,8 @@ READS = (
     ("Acquisition registers",p.GET_ACQUISITION,("timer_period","timer_control","timer_trigger","adc_control","adc_exttrigger1","adc_status","dma_global","dma_config_a","dma_config_b")),
     ("First failure snapshot",p.GET_FAILURE,("reason","tick","pending_fault","dma_status","scale","slot1","slot2","raw_angle","sweep_index_wait","adc_since_tick","current_peak")),
     ("Electrical failure register snapshot",p.GET_ELECTRICAL_FAILURE,("adc_result0_at_capture","adc_result1_at_capture","adc_result2_at_capture","compare_a0_before_close","compare_a1_before_close","compare_b0_before_close","compare_b1_before_close","adc_status_at_capture")),
+    ("ADC lifetime statistics",p.GET_ADC_STATS,("samples","low_scale_samples","slot1_rail_samples","slot2_rail_samples","scale_min","scale_max","slot1_min","slot1_max","slot2_min","slot2_max")),
+    ("PWM inhibit registers",p.GET_INHIBIT_REGS,("gate_a","gate_b","compare_a0","compare_a1","compare_b0","compare_b1","adc_sequence","dma_source")),
     ("Timing",p.GET_TIMING,("current_peak","current_overruns","position_peak","position_overruns","command_peak","command_overruns")),
 )
 
@@ -37,10 +39,18 @@ def collect_snapshot(client,current=0):
             lines.append("{}: {}. Further reads stopped.".format(name,exc))
             break
         readings[opcode]=values
-        if opcode==p.GET_ACQUISITION:
+        if opcode in (p.GET_ACQUISITION,p.GET_INHIBIT_REGS):
             lines.append("{}: {}".format(name,", ".join("{}=0x{:08X}".format(k,v) for k,v in zip(fields,values))))
         else:
             lines.append("{}: {}".format(name,", ".join("{}={}".format(k,v) for k,v in zip(fields,values))))
+        if opcode==p.HELLO:
+            lines.append("Image type: "+("BRINGUP (diagnostic only)" if values[3]&p.CAP_DIAGNOSTIC_ONLY else "MOTOR / controller"))
+        if opcode==p.GET_ADC_STATS and not values[0]:
+            lines.append("ADC extrema unavailable: no valid-width samples yet.")
+        if opcode==p.GET_INHIBIT_REGS:
+            inactive=not ((values[0]|values[1])&0x1000) and all((v&65535)==1200 for v in values[2:6])
+            lines.append("PWM register check: "+("both gates clear, compares inactive" if inactive else "UNEXPECTED gate/compare readback; stop testing"))
+            lines.append("Register readback only; not a physical output measurement.")
         if opcode==p.GET_FAILURE:
             reasons={0:'None captured',1:'DMA transfer error',2:'ADC result outside 12-bit range',3:'ADC scale below minimum',4:'Electrical current or PWM protection',5:'Encoder protection',6:'Current ISR exceeded 1 ms',7:'Sustained DMA completion backlog',8:'Calibration acquisition/tick freshness failure',9:'Calibration position, timing or output protection',10:'Position ISR exceeded 1 ms',11:'Command handler exceeded 1 ms',12:'Current feedback ADC saturated (rail reading)'}
             lines.append('First failure: '+reasons.get(values[0],'Unknown reason {}'.format(values[0])))

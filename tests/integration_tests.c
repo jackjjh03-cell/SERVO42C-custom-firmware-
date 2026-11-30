@@ -1,4 +1,5 @@
 #include "controller.h"
+#include "bringup.h"
 #include "protocol.h"
 #include <assert.h>
 #include <stdio.h>
@@ -54,5 +55,15 @@ int main(void){
     s.actual=101;tick(&c,&s,1);assert(c.faults&OS_F_TRAVEL);assert(!c.demand&&!c.torque_ms);
     setup(&c,&s,OS_TORQUE);assert(os_set_torque(&c,500,100));s.reference_valid=false;tick(&c,&s,1);
     assert(c.faults&OS_F_REFERENCE);assert(!c.demand&&!c.requested_torque);
+    os_adc_stats stats={0};
+    os_adc_stats_add(&stats,1330,2048,2072);
+    os_adc_stats_add(&stats,700,0,4095);
+    os_adc_stats_add(&stats,4096,1,1);
+    assert(stats.samples==2&&stats.low_scale==1&&stats.slot1_rail==1&&stats.slot2_rail==1);
+    assert(stats.scale_min==700&&stats.scale_max==1330&&stats.slot1_min==0&&stats.slot1_max==2048&&stats.slot2_min==2072&&stats.slot2_max==4095);
+    uint8_t query[8]={0xa5,0x5a,1,2,OS_GET_ADC_STATS,0,0,0},response[OS_FRAME_MAX];
+    os_wire_put16(query+6,os_crc16(query+2,4));
+    assert(os_adc_stats_reply(&stats,query,sizeof query,response)==37);
+    assert(os_frame_valid(response,37)&&os_wire_get32(response+7)==2&&os_wire_get16(response+23)==700);
     puts("Controller integration tests passed");return 0;
 }
