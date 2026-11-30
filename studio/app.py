@@ -102,7 +102,6 @@ class Studio:
         ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
         footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
-        ttk.Button(footer,text="Copy full report",command=self.copy_diagnostics).pack(side="right")
         ttk.Label(footer,textvariable=self.message,wraplength=560).pack(side="left",fill="x",expand=True)
         self.sidebar=ttk.Frame(root,padding=(8,8,4,8))
         self.sidebar.pack(side="left",fill="y")
@@ -140,7 +139,6 @@ class Studio:
         ttk.Button(quick,text="Calibrate motor",command=self.open_calibration,style="Primary.TButton").pack(side="left")
         ttk.Button(quick,text="Phase monitor",command=self.open_phases).pack(side="left",padx=4)
         ttk.Button(quick,text="Read all settings",command=self.read_profile).pack(side="left",padx=4)
-        ttk.Button(quick,text="Copy report",command=self.copy_diagnostics).pack(side="left")
         unit_bar=ttk.Frame(monitor);unit_bar.pack(fill="x",pady=5)
         self.display_unit=tk.StringVar(value="Revolutions");self.travel_per_rev=tk.StringVar(value="")
         ttk.Label(unit_bar,text="Display units").pack(side="left")
@@ -321,9 +319,12 @@ class Studio:
         report_actions=ttk.Frame(diagnostics);report_actions.pack(anchor="w",pady=4)
         ttk.Button(report_actions,text="Copy full report",command=self.copy_diagnostics).pack(side="left")
         ttk.Button(report_actions,text="Save report (.txt)",command=lambda:self.copy_diagnostics(save=True)).pack(side="left",padx=6)
-        ttk.Button(diagnostics,text="Capture 5 s bench CSV",command=self.capture_bench_csv).pack(anchor="w",pady=4)
-        ttk.Label(diagnostics,text="BRINGUP only: time-stamped host snapshots for comparison with scope measurements.",wraplength=700).pack(anchor="w")
-        ttk.Label(diagnostics,textvariable=self.detail_text,justify="left",wraplength=850).pack(anchor="w",pady=8)
+        self.bench_tools=ttk.Frame(diagnostics)
+        self.bench_capture_button=ttk.Button(self.bench_tools,text="Capture 5 s bench CSV",command=self.capture_bench_csv)
+        self.bench_capture_button.pack(anchor="w",pady=4)
+        ttk.Label(self.bench_tools,text="Time-stamped host snapshots for comparison with scope measurements.",wraplength=700).pack(anchor="w")
+        self.diagnostic_details=ttk.Label(diagnostics,textvariable=self.detail_text,justify="left",wraplength=850)
+        self.diagnostic_details.pack(anchor="w",pady=8)
         tuning = ttk.Frame(tune_tabs, padding=12); tune_tabs.add(tuning, text="Response trace")
         self.trace_count = self.field(tuning, 0, "Samples (1–160)", "160")
         self.trace_interval = self.field(tuning, 1, "Sample interval (ms)", "5")
@@ -413,7 +414,7 @@ class Studio:
         ttk.Label(calibrate,textvariable=self.cal_text,justify="left",wraplength=780).pack(anchor="w",pady=3)
         program=ttk.Frame(calibrate);program.pack(fill="x",pady=(4,0))
         ttk.Label(program,text="3. Store calibration",style="Heading.TLabel").pack(side="left")
-        ttk.Button(program,text="Copy diagnostics",command=self.copy_diagnostics).pack(side="right")
+        ttk.Button(program,text="Open diagnostics",command=lambda:self.navigate_workspace("Diagnostics")).pack(side="right")
         programbar=ttk.Frame(calibrate);programbar.pack(fill="x",pady=3)
         self.cal_program_button=ttk.Button(programbar,text="Save & program calibration",command=self.start_lut,style="Primary.TButton",state="disabled")
         self.cal_program_button.pack(side="left")
@@ -453,6 +454,11 @@ class Studio:
     def refresh_workspace(self):
         if not hasattr(self,"workspace_routes"):return
         diag=self.recovery=="Diagnostic firmware"
+        if diag:
+            if not self.bench_tools.winfo_manager():
+                self.bench_tools.pack(anchor="w",before=self.diagnostic_details)
+            self.bench_capture_button.configure(state="normal" if self.connected and not self.link_uncertain else "disabled")
+        else:self.bench_tools.pack_forget()
         main,advanced,sub,detail=self.diagnostics_page
         if diag:
             main.select(advanced);sub.select(detail)
