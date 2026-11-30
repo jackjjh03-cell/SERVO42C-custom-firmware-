@@ -20,6 +20,10 @@ A handheld single-channel scope is adequate for sequential low-voltage checks. A
 
 Use the same confirmed measurement points, probe settings and supply conditions for stock and BRINGUP where possible. A factory energized waveform comparison is a separate supervised qualification step requiring suitable instruments; do not proceed based on this guide alone.
 
+## Repeatable STEP/DIR tests
+
+Use the [SERVO42C Bench Tester](../tools/SERVO42C_Bench_Tester/) with an Arduino Uno and compatible CNC Shield to generate repeatable STEP/DIR test signals. Verify the disconnected signal timing and the physical EN interface first. The companion PC application records generated pulse counts, test observations and selected attachments; it does not measure actual motor motion or current. Use stock firmware or a hardware-qualified motor build for energized tests only. BRINGUP tests must remain output-inhibited.
+
 ## Correlating photos and data
 
 In Studio connect to BRINGUP. Copy or save the full diagnostic report. Use Capture 5 s bench CSV while making one controlled observation (e.g. slowly turn the shaft or change an existing EN input). The capture records host request/reply elapsed times and device tick, ADC counters/values, encoder, pulse count and flags. It is a host-rate snapshot log, not a PWM-rate trace or precisely synchronized scope capture.

@@ -80,6 +80,9 @@ jobs:
         run: python -c "import tkinter, serial; from studio.app import Studio; print('Studio imports passed')"
       - name: Test Studio transport, validation and connection handling
         run: python -m unittest discover -s tests -p "test_studio*.py"
+      - name: Test Bench Tester protocol and presets
+        working-directory: tools/SERVO42C_Bench_Tester
+        run: python -m unittest test_bench
       - name: Test Studio profiles and units
         run: |
           python -m unittest discover -s tests -p test_profiles.py

@@ -68,6 +68,10 @@ In Studio, open **Diagnostics → Testing & issue guide** for expected readings,
 
 If the controller behaves unexpectedly, check [GitHub Issues](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues) for an existing report. Include the build commit, board revision, motor and supply details, steps to reproduce, expected and actual behavior, and relevant diagnostic files. Review attachments before posting; do not upload factory backups or device identity.
 
+## Bench testing utility
+
+The [SERVO42C Bench Tester](tools/SERVO42C_Bench_Tester/) is a standalone Arduino Uno/CNC Shield pulse generator and PC application for comparing stock firmware with BRINGUP. It includes guided tests, session logging and ZIP export for diagnostic reports and scope photographs. Read its wiring and safety instructions before connecting a controller.
+
 ## Documentation
 
 - [Firmware, operating modes and building](firmware/README.md)

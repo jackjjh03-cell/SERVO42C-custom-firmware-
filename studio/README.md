@@ -58,6 +58,8 @@ Rotate the shaft by hand to observe the raw encoder angle. Missing calibration i
 
 If readings are unexpected, stop any unsafe testing, save a report and check [GitHub Issues](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues). Include build commit, OS, hardware revision, motor and supply, steps to reproduce, expected versus observed behavior and relevant files. Review for private details; never attach full factory dumps or device identity.
 
+For repeatable external STEP/DIR tests, use the separate [SERVO42C Bench Tester](../tools/SERVO42C_Bench_Tester/) on the Arduino COM port. It can bundle Studio reports and scope images with the generated pulse log.
+
 ## Motor setup
 
 The following functions describe the development interface, not hardware-qualified operating instructions.
