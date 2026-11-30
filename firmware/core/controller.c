@@ -57,7 +57,7 @@ bool os_set_motion(os_controller *c,const os_motion_config *v){
     c->motion_cfg=*v;return true;
 }
 bool os_select_mode(os_controller *c, os_mode m) {
-    if(c->state!=OS_OFF || m<OS_STEP_DIR || m>OS_OPEN_LOOP) return false;
+    if(!os_setup_allowed(c) || c->latest.enable_input || m<OS_STEP_DIR || m>OS_OPEN_LOOP) return false;
     c->mode=m; return true;
 }
 bool os_arm(os_controller *c) {

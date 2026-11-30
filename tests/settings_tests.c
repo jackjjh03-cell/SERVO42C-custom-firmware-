@@ -40,5 +40,12 @@ int main(void){fake f;memset(&f,255,sizeof f);f.budget=100;f.erases=0;f.read_fai
     f=dirty;f.budget=51;assert(os_settings_save(&io,&s));assert(os_settings_load(&io,&out,&gen,&slot)&&out.calibration_state==OS_CAL_VERIFIED&&out.calibration_crc==0x12345678u);
     f.page[slot][0]^=1;assert(os_settings_load(&io,&out,&gen,&slot)&&out.calibration_state==OS_CAL_DIRTY);
     s.calibration_state=OS_CAL_LEGACY;s.calibration_crc=0;assert(!os_settings_save(&io,&s));
+    /* Save/recover a mode with a verified LUT, including interrupted writes. */
+    f=dirty;f.budget=100;s.calibration_state=OS_CAL_VERIFIED;s.calibration_crc=0x12345678u;s.mode=OS_OPEN_LOOP;
+    assert(os_settings_save(&io,&s));assert(os_settings_load(&io,&out,&gen,&slot)&&out.mode==OS_OPEN_LOOP&&out.calibration_state==OS_CAL_VERIFIED);
+    fake mode_saved=f;s.mode=OS_POSITION;
+    for(int cut=0;cut<51;cut++){f=mode_saved;f.budget=cut;assert(!os_settings_save(&io,&s));assert(os_settings_load(&io,&out,&gen,&slot)&&out.mode==OS_OPEN_LOOP);}
+    f=mode_saved;f.budget=100;assert(os_settings_save(&io,&s));assert(os_settings_load(&io,&out,&gen,&slot)&&out.mode==OS_POSITION);
+    s.mode=6;assert(!os_settings_save(&io,&s));s.mode=OS_STEP_DIR;
     s.drive.trip_limit=s.drive.phase_limit;assert(!os_settings_save(&io,&s));puts("settings tests passed");return 0;
 }

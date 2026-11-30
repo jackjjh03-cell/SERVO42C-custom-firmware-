@@ -6,7 +6,7 @@ bool os_settings_boot(os_settings_session *session,os_run *r,const os_board_io *
     if(!loaded)s=*fallback;
     if(!os_settings_valid(&s)||!os_run_init(r,board,&s.drive,offsets))return false;
     os_controller *c=&r->drive.control;
-    c->cfg=s.protection;c->pid_cfg=s.pid;c->motion_cfg=s.motion;c->limits=s.limits;
+    c->cfg=s.protection;c->pid_cfg=s.pid;c->motion_cfg=s.motion;c->limits=s.limits;c->mode=(os_mode)s.mode;
     c->hal_validated=hardware_validated&&loaded;
     session->generation=generation;session->loaded=loaded;session->enable_high=s.enable_high;
     session->calibration_state=s.calibration_state;session->calibration_crc=s.calibration_crc;
@@ -16,7 +16,7 @@ bool os_settings_commit(os_settings_session *session,os_run *r,const os_settings
     os_controller *c=&r->drive.control;
     r->boot_hold_pending=false;
     if(!quiesced||r->gate.enabled||r->enable||r->teaching||!os_setup_allowed(c)||r->drive.pending_fault)return false;
-    os_settings s={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,r->drive.cfg,session->enable_high,session->calibration_state,session->calibration_crc};
+    os_settings s={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,r->drive.cfg,session->enable_high,session->calibration_state,session->calibration_crc,(uint8_t)c->mode};
     if(!os_settings_valid(&s))return false;
     /* No encoder observations during flash programming: do not assume shaft stayed still. */
     r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;
@@ -36,11 +36,16 @@ size_t os_storage_dispatch(os_settings_session *session,os_run *r,const os_setti
         else{
             os_drive_config d={os_wire_get16(in+6),os_wire_get16(in+8),os_wire_get16(in+10),os_wire_get16(in+12),os_wire_get16(in+14),in[16],in[17]!=0u,os_wire_get16(in+18)};
             os_controller *c=&r->drive.control;
-            os_settings s={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,d,in[20],session->calibration_state,session->calibration_crc};
+            os_settings s={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,d,in[20],session->calibration_state,session->calibration_crc,(uint8_t)c->mode};
             if(r->gate.enabled||r->enable||r->teaching||!os_setup_allowed(c)||r->drive.pending_fault||!os_settings_valid(&s))out[6]=OS_REJECTED;
             else{
                 /* Geometry and polarity changes require a new commissioning pass. */
-                r->boot_hold_pending=false;r->drive.cfg=d;session->enable_high=s.enable_high;
+                r->boot_hold_pending=false;
+                if(d.geometry!=r->drive.cfg.geometry){
+                    /* Electrical alignment depends on the motor pole count. */
+                    session->calibration_state=OS_CAL_DIRTY;session->calibration_crc=0;
+                }
+                r->drive.cfg=d;session->enable_high=s.enable_high;
                 c->hal_validated=false;c->healthy_ms=0;r->adc_good=false;
                 r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;
                 r->drive.remainder=0;r->drive.fast_phase_valid=false;

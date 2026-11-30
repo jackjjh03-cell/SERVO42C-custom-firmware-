@@ -10,24 +10,24 @@ bool os_settings_valid(const os_settings *s){
     const os_drive_config *d=&s->drive;
     return os_config_valid(&s->protection)&&os_pid_config_valid(&s->pid)&&os_motion_config_valid(&s->motion)&&
         s->limits.minimum<s->limits.maximum&&s->enable_high<=1u&&
-        os_drive_config_valid(d)&&s->calibration_state<=OS_CAL_VERIFIED&&
+        os_drive_config_valid(d)&&s->calibration_state<=OS_CAL_VERIFIED&&s->mode<=OS_OPEN_LOOP&&
         (s->calibration_state==OS_CAL_VERIFIED||s->calibration_crc==0u);
 }
 static unsigned encode(uint8_t *buf,const os_settings *s,uint32_t gen){
-    unsigned len=s->calibration_state==OS_CAL_LEGACY?OS_SETTINGS_LEGACY_BYTES:OS_SETTINGS_BYTES;
-    uint8_t *p=buf;w32(&p,MAGIC);w16(&p,(uint16_t)(len==OS_SETTINGS_LEGACY_BYTES?1u:2u));w16(&p,(uint16_t)len);w32(&p,gen);
+    unsigned len=s->calibration_state==OS_CAL_LEGACY&&s->mode==OS_STEP_DIR?OS_SETTINGS_LEGACY_BYTES:OS_SETTINGS_BYTES;
+    uint8_t *p=buf;w32(&p,MAGIC);w16(&p,(uint16_t)(len==OS_SETTINGS_LEGACY_BYTES?1u:s->mode==OS_STEP_DIR?2u:3u));w16(&p,(uint16_t)len);w32(&p,gen);
     os_wire_copy(p,&s->protection,OS_CONFIG_WIRE_BYTES);p+=OS_CONFIG_WIRE_BYTES;
     os_wire_copy(p,&s->pid,OS_PID_WIRE_BYTES);p+=OS_PID_WIRE_BYTES;
     os_wire_copy(p,&s->motion,OS_MOTION_WIRE_BYTES);p+=OS_MOTION_WIRE_BYTES;
     w32(&p,(uint32_t)s->limits.minimum);w32(&p,(uint32_t)s->limits.maximum);*p++=(uint8_t)s->limits.enabled;
     const os_drive_config *d=&s->drive;w16(&p,d->microsteps);w16(&p,d->max_encoder_delta);w16(&p,d->phase_limit);w16(&p,d->current_gain_q11);w16(&p,d->compare_limit);*p++=d->geometry;*p++=(uint8_t)d->reverse;w16(&p,d->trip_limit);*p++=s->enable_high;
-    if(len==OS_SETTINGS_BYTES){w32(&p,s->calibration_crc);*p++=s->calibration_state;*p++=0;}
+    if(len==OS_SETTINGS_BYTES){w32(&p,s->calibration_crc);*p++=s->calibration_state;*p++=s->mode;}
     w16(&p,os_crc16(buf,len-4u));w16(&p,COMMIT);return len;
 }
 static bool decode(const uint8_t *buf,os_settings *s,uint32_t *gen){
     const uint8_t *p=buf;if(r32(&p)!=MAGIC)return false;
     uint16_t version=r16(&p),len=r16(&p);
-    if(!((version==1u&&len==OS_SETTINGS_LEGACY_BYTES)||(version==2u&&len==OS_SETTINGS_BYTES)))return false;
+    if(!((version==1u&&len==OS_SETTINGS_LEGACY_BYTES)||((version==2u||version==3u)&&len==OS_SETTINGS_BYTES)))return false;
     *gen=r32(&p);const uint8_t *tail=buf+len-4u;uint16_t crc=r16(&tail),commit=r16(&tail);
     if(commit!=COMMIT||crc!=os_crc16(buf,len-4u))return false;
     os_wire_copy(&s->protection,p,OS_CONFIG_WIRE_BYTES);p+=OS_CONFIG_WIRE_BYTES;
@@ -35,8 +35,10 @@ static bool decode(const uint8_t *buf,os_settings *s,uint32_t *gen){
     os_wire_copy(&s->motion,p,OS_MOTION_WIRE_BYTES);p+=OS_MOTION_WIRE_BYTES;
     s->limits.minimum=(int32_t)r32(&p);s->limits.maximum=(int32_t)r32(&p);uint8_t enabled=*p++;if(enabled>1u)return false;s->limits.enabled=enabled!=0u;
     os_drive_config *d=&s->drive;d->microsteps=r16(&p);d->max_encoder_delta=r16(&p);d->phase_limit=r16(&p);d->current_gain_q11=r16(&p);d->compare_limit=r16(&p);d->geometry=*p++;uint8_t reverse=*p++;if(reverse>1u)return false;d->reverse=reverse!=0u;d->trip_limit=r16(&p);s->enable_high=*p++;
-    s->calibration_state=OS_CAL_LEGACY;s->calibration_crc=0;
-    if(version==2u){s->calibration_crc=r32(&p);s->calibration_state=*p++;if(*p||s->calibration_state==OS_CAL_LEGACY)return false;}
+    s->calibration_state=OS_CAL_LEGACY;s->calibration_crc=0;s->mode=OS_STEP_DIR;
+    if(version>=2u){s->calibration_crc=r32(&p);s->calibration_state=*p++;s->mode=*p;
+        if(version==2u&&(s->mode!=OS_STEP_DIR||s->calibration_state==OS_CAL_LEGACY))return false;}
+    /* v3 uses the formerly reserved byte for the saved control mode. */
     return os_settings_valid(s);
 }
 static bool load(const os_settings_io *io,os_settings *s,uint32_t *gen,unsigned *slot,bool *read_ok){

@@ -16,6 +16,7 @@ typedef struct {
     uint8_t enable_high;
     uint8_t calibration_state;
     uint32_t calibration_crc;
+    uint8_t mode; /* FOC, OPEN or a UART motion submode */
 } os_settings;
 typedef struct {
     void *ctx;

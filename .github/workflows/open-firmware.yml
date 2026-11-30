@@ -1,7 +1,7 @@
 name: SERVO42C firmware and Studio
 on:
   push:
-    branches: [main]
+    branches: [main, hardware-rework]
   workflow_dispatch:
 jobs:
   host-tests:

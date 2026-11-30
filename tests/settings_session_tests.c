@@ -36,4 +36,10 @@ int main(void){mock m={0};memset(m.pages,255,sizeof m.pages);os_board_io b={&m,r
     assert(os_setup_allowed(&r.drive.control));assert(os_settings_commit(&s,&r,&io,true));
     assert(r.drive.control.state==OS_FAULT&&r.drive.control.faults==OS_F_ENCODER&&!os_run_arm(&r,&b));
     r.drive.control.faults|=OS_F_ELECTRICAL;assert(!os_setup_allowed(&r.drive.control));assert(!os_settings_commit(&s,&r,&io,true));
+    /* Missing calibration permits mode assignment but never arming. */
+    r.drive.control.faults=OS_F_ENCODER;r.drive.pending_fault=0;r.enable=false;
+    assert(os_run_select_mode(&r,OS_OPEN_LOOP));assert(os_settings_commit(&s,&r,&io,true));
+    assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true));assert(r.drive.control.mode==OS_OPEN_LOOP&&!r.gate.enabled);
+    assert(os_run_select_mode(&r,OS_POSITION));assert(os_settings_commit(&s,&r,&io,true));
+    assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true));assert(r.drive.control.mode==OS_POSITION&&!r.gate.enabled);
     puts("settings session passed");return 0;}

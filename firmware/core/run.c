@@ -71,7 +71,8 @@ bool os_run_confirm_reference(os_run *r,int32_t position){
     r->reference_confirmed=true;return true;
 }
 __attribute__((noinline)) bool os_run_select_mode(os_run *r,os_mode mode){
-    return !r->teaching&&!r->enable&&!r->gate.enabled&&os_select_mode(&r->drive.control,mode);
+    if(r->teaching||r->enable||r->gate.enabled||r->drive.pending_fault||!os_select_mode(&r->drive.control,mode))return false;
+    r->boot_hold_pending=false;return true;
 }
 __attribute__((noinline)) bool os_run_ack(os_run *r){
     os_controller *c=&r->drive.control;
