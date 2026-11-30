@@ -52,7 +52,13 @@ static bool load(const os_settings_io *io,os_settings *s,uint32_t *gen,unsigned 
     return found;
 }
 bool os_settings_load(const os_settings_io *io,os_settings *s,uint32_t *gen,unsigned *slot){
-    bool read_ok;return load(io,s,gen,slot,&read_ok);
+    /* A failed read is not an erased or CRC-invalid record. The unread
+     * slot may contain newer settings (including a dirty calibration
+     * marker). Do not authorize operation from an uncertain generation.
+     * Publish outputs only after both reads complete successfully. */
+    os_settings candidate;uint32_t generation;unsigned selected;bool read_ok;
+    if(!load(io,&candidate,&generation,&selected,&read_ok)||!read_ok)return false;
+    *s=candidate;*gen=generation;*slot=selected;return true;
 }
 static bool save(const os_settings_io *io,const os_settings *s,bool force){
     if(!os_settings_valid(s))return false;
