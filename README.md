@@ -1,138 +1,86 @@
-# SERVO42C Custom Firmware
-
-> **Hardware-rework branch:** FOC / OPEN / UART mode selection and persistent mode settings are under development. Automatic power-on holding is temporarily disabled. The tracked HEX files are inherited from main, not new rework binaries. See the [hardware qualification plan](docs/hardware-rework.md) before programming or energizing a controller.
+# OpenSERVO42C
 
 > [!WARNING]
-> **Experimental firmware — not ready for normal use.** This project is in early development. Motor control, calibration, electrical protection and hardware compatibility have not been fully worked out or validated. Further development and physical testing are required before the firmware can be considered reliable. Incorrect operation may cause unexpected movement, overheating, controller damage or loss of calibration data. Do not install these builds on a working machine or use them in production. Use the original Makerbase firmware for normal operation.
+> **Experimental firmware. Not ready for normal motor operation.** Current-feedback faults during energized calibration remain unresolved. Use the original Makerbase firmware on working machines. Development builds may cause unexpected movement, overheating, hardware damage or loss of calibration data.
 
-Custom firmware for the MKS SERVO42C with closed-loop motion control, configurable protection, encoder calibration and a PC application for setup, monitoring and PID tuning.
+OpenSERVO42C is an unofficial replacement firmware for the MKS SERVO42C closed-loop stepper controller. OpenSERVO42C Studio is the companion desktop application for configuration, monitoring, tuning and diagnostics.
 
-![Build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml/badge.svg?branch=main)
+## Supported hardware
 
-The project targets the original MKS SERVO42C controller equipped with the HC32L130F8UA microcontroller. It includes a complete independent firmware source tree and OpenSERVO42C Studio, a desktop application for configuring the controller over UART.
+The project targets the original SERVO42C with an HC32L130F8UA microcontroller and MT6816 magnetic encoder. Other SERVO42 models and board revisions have not been qualified. Check the markings on your board before programming.
 
-The firmware provides standalone motor control and external Step/Dir operation, with access to the settings and feedback needed to tune the motor for a particular mechanism. Step/Dir operation requires a separate device to generate the command pulses.
+## Features
 
-## Current development status
-
-The firmware and PC software are under active development. The feature lists below describe implemented or intended functionality, not hardware-qualified capabilities.
-
-- Automated builds and software regression tests have passed; this does not establish safe operation on physical hardware.
-- UART communication, raw encoder readings and idle ADC acquisition have been exercised on a physical controller.
-- Energized calibration has failed with electrical protection trips and saturated current-feedback readings. The underlying cause is unresolved; a defective controller, motor setup or firmware issue has not been ruled out.
-- Reliable calibration, closed-loop holding, motion, torque control and protection behavior remain unverified. Communication loss during calibration has also been observed.
-
-See the [energized feedback investigation](docs/energized-feedback-audit.md) for recorded findings. Development HEX files are provided for controlled engineering investigation only, not as stable releases.
-
-## Firmware
-
-| Control mode | Purpose |
+| Firmware | Studio |
 | --- | --- |
-| Closed-loop Step/Dir | Follow command pulses from an external controller using encoder feedback. |
-| Position | Move to an absolute position using the internal motion planner. |
-| Velocity | Run at a commanded signed speed. |
-| Jog | Move at a commanded rate for a limited command duration. |
-| Torque | Apply a signed current demand for a limited command duration. |
-| Open loop | External Step/Dir operation without closed-loop position correction. |
+| FOC and open-loop Step/Dir control | Live position, RPM, error and load |
+| UART position, velocity, jog and torque modes | Mode selection and configuration profiles |
+| Adjustable PID and motion limits | Graphs, response traces and PID trials |
+| Encoder feedback and calibration | Guided calibration and travel-limit setup |
+| Configurable protection and saved settings | Hardware diagnostics and report export |
 
-Other features include:
+These are implemented development features, not a claim that every mode works on physical hardware. UART, raw encoder feedback and idle ADC acquisition have been exercised on a controller. Reliable energized calibration, motion and electrical protection still require hardware testing.
 
-- Encoder-based position feedback and phase-current control.
-- Adjustable PID gains, deadband and output limit.
-- Trapezoidal and quintic S-curve motion profiles with configurable speed, acceleration, deceleration and jerk.
-- Configurable microstepping, motor geometry, direction and enable-input polarity.
-- Software travel limits with manual endpoint teaching.
-- Following-error, stall, encoder, electrical, travel and timing fault handling.
-- Monitor, warn and protect policies for configurable noncritical protection.
-- Onboard settings storage, encoder correction table support and OLED status/setup menus.
+## Downloads
 
-See the [firmware README](firmware/README.md) for operating modes, protection, hardware details and build information.
+Open [GitHub Actions](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml), select the intended branch and a successful **SERVO42C firmware and Studio** run, and download the artifacts at the bottom of the run.
 
-## OpenSERVO42C Studio
-
-Studio is the companion PC application. It provides a dark-themed graphical interface for setting up the controller, controlling motion, examining feedback and tuning the motor without having to enter raw serial commands.
-
-| Monitor & motion | Configuration & tuning |
+| File | Purpose |
 | --- | --- |
-| Live actual and target position | Read and edit controller settings |
-| Position, error, speed and load graphs | Save settings to controller flash |
-| Counts, degrees, revolutions, mm and inches | Import and export JSON profiles |
-| Position, velocity, jog and torque commands | Recorded PID trials and gain suggestions |
-| Manual travel-limit teaching | Encoder calibration and LUT programming |
-| Fault and hardware diagnostics | CSV export of telemetry and recorded traces |
+| `BRINGUP-development.hex` | Diagnostic firmware. Motor output is intentionally inhibited. |
+| `MOTOR-development.hex` | Experimental motor-control firmware. Not approved for energized testing or normal use. |
+| `README.txt` and `SHA256SUMS.txt` | Build commit, warnings and file checksums. |
+| Source ZIP | Matching firmware source and Studio application. |
 
-**Travel-limit teaching:** disable the motor, move the shaft or mechanism by hand to each endpoint, capture the encoder positions, set inward margins and apply the limits. The encoder remains available while motor output is disabled.
+Use the source ZIP and firmware images from the same build. GitHub Actions artifacts are development downloads, not stable releases. Older HEX files in the repository may not match the selected branch; prefer the artifacts from the exact successful run.
 
-**PID tuning:** record a controlled position move and compare the measured following error, overshoot, settling time and demand with other gain settings. Studio can suggest additional gain combinations within user-defined bounds.
+## Install Studio
 
-Read the [Studio README](studio/README.md) for the interface overview, installation and operating instructions.
+On Windows, install Python with Tcl/Tk support. Python 3.8 is the intended compatibility baseline for Windows 7; Windows 7 itself has not been verified with every current build.
 
-## Getting started
+1. Extract the complete source ZIP.
+2. Run `setup_studio.cmd` to install the serial dependency.
+3. Open `Start Studio.vbs` to launch the application, or use `start_studio.cmd` for startup troubleshooting.
+4. Connect a voltage-compatible UART adapter, select the serial port and click **Connect / reconnect**.
 
-### PC software
-
-Install Python with Tcl/Tk support. On Windows, Python 3.8 is the intended baseline for older systems.
-
-1. Download or clone this repository and extract it to a folder.
-2. Run `setup_studio.cmd` once to install the serial dependency.
-3. Double-click `Start Studio.vbs` to open Studio without a console window. `start_studio.cmd` also launches the windowed application and exits.
-4. Select the controller's serial port and connect.
-
-Linux and other Python environments can start Studio from the repository root:
+On Linux or from a terminal in the repository root:
 
 ```sh
 python -m pip install -r studio/requirements.txt
 python -m studio.app
 ```
 
-Studio communicates with this project's firmware using its own UART protocol at 115200 baud. It is not a configuration utility for the stock Makerbase firmware.
+Studio uses 115200 baud and the OpenSERVO42C serial protocol. It is not a configuration utility for stock Makerbase firmware. See the [Studio user guide](studio/README.md).
 
-### Firmware builds
+## Before programming firmware
 
-**Do not flash the motor-control image for ordinary testing or use.** Energized testing should remain suspended until the electrical feedback issue is understood and the hardware is qualified.
+- Confirm the board works with stock firmware and identify the exact board revision.
+- Read and verify two complete factory backups from that controller using an appropriate HC32 programmer. Keep them private and establish a recovery method.
+- Do not mass erase. The development HEX images replace the application only and do not contain the complete original device data.
+- For diagnostic testing, use an unloaded, secured motor, suitable current-limited power and independent power removal. Do not install on a working machine.
+- Start with BRINGUP. Studio recognizes it and opens Diagnostics automatically.
 
-The firmware is written in C with a small ARM assembly runtime. GitHub Actions builds the host tools, runs the regression suite, checks the Cortex-M0+ application layout and publishes application HEX files.
+See the [firmware guide](firmware/README.md), [backup and qualification procedure](docs/hardware-rework.md) and [scope testing guide](docs/bringup-scope.md). Studio does not program the firmware itself.
 
-Open the [Actions tab](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions), select a successful run and download the application images or source snapshot from its artifacts.
+## Diagnostics and support
 
-| Image | Contents |
-| --- | --- |
-| `MOTOR-development.hex` | Motor controller application, including the control modes and configuration protocol. |
-| `BRINGUP-development.hex` | Hardware acquisition and diagnostic application with motor output inhibited. |
+In Studio, open **Diagnostics → Testing & issue guide** for expected readings, measurement points and instructions for collecting a report. Save a text report and, if useful, a BRINGUP CSV capture.
 
-For local build commands, toolchain requirements and flash layout, see the [firmware README](firmware/README.md).
+If the controller behaves unexpectedly, check [GitHub Issues](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues) for an existing report. Include the build commit, board revision, motor and supply details, steps to reproduce, expected and actual behavior, and relevant diagnostic files. Review attachments before posting; do not upload factory backups or device identity.
 
-**Programming:** use an external programmer appropriate for the HC32L130. These are application-only images, not full device backups. Keep a complete backup of the controller's original flash, preserve its identity and calibration pages, and do not use mass erase with an application-only HEX. Studio does not flash the firmware itself. Backups must belong to the exact controller being programmed; verify that the backup can be restored before replacing any application or calibration data.
+## Documentation
 
-## Repository layout
+- [Firmware, operating modes and building](firmware/README.md)
+- [Studio installation and controls](studio/README.md)
+- [Hardware reference](docs/hardware.md) and [scope testing](docs/bringup-scope.md)
+- [Encoder and calibration](docs/encoder.md)
+- [Motion and PID](docs/motion-and-pid.md)
+- [Serial protocol](docs/protocol.md)
+- [Memory and timing](docs/memory-and-timing.md)
+- [Development test procedure](docs/bench-validation.md) and [known electrical issue](docs/energized-feedback-audit.md)
 
-```text
-firmware/       Embedded controller source, HAL and target runtime
-studio/         Desktop application and serial client
-tests/          C and Python regression tests
-tools/          ARM build checks and Intel HEX export
-docs/           Technical notes and hardware references
-.github/        GitHub Actions build workflows
-CMakeLists.txt  Native build and test definitions
-```
+## Source and license
 
-## Technical documentation
+`firmware/` contains the embedded source; `studio/` contains the desktop application; `tools/` and `tests/` contain build and test utilities.
 
-- [Hardware reference](docs/hardware.md)
-- [Encoder and calibration reference](docs/encoder.md)
-- [Motion and PID design notes](docs/motion-and-pid.md)
-- [UART protocol reference and history](docs/protocol.md)
-- [Memory and timing design notes](docs/memory-and-timing.md)
-- [Commissioning procedure](docs/bench-validation.md)
-
-The design notes record earlier implementation decisions; the firmware and Studio READMEs describe the current source.
-
-## License and project background
-
-Project-authored source and documentation are available under the [MIT license](LICENSE). This is an unofficial project and is not affiliated with Makerbase.
-
-Hardware research and earlier development history are retained in the separate [SERVO42C firmware reconstruction repository](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation). The reconstructed factory firmware is not part of this repository. See the [source notice](NOTICE.md).
-
-## Diagnostics and issue reporting
-
-Open Studio → Diagnostics → **Testing & issue guide** for passive bench checks, measurement boundaries and reporting instructions. Save or copy the report, review it for private information, and attach it to a reproducible [GitHub issue](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues). Do not attach complete factory backups or device identity. See [scope-assisted testing](docs/bringup-scope.md).
+Project-authored code and documentation are available under the [MIT license](LICENSE). This project is not affiliated with Makerbase. Factory firmware research is maintained separately in the [firmware reconstruction repository](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation); see [NOTICE](NOTICE.md).
