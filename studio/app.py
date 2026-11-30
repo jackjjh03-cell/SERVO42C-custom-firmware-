@@ -889,7 +889,7 @@ class Studio:
             self.last_diagnostic_report=report
             self.root.clipboard_clear()
             self.root.clipboard_append(report)
-            self.message.set("Diagnostics copied. Paste the report into your support conversation.")
+            self.message.set("Diagnostics copied. Review for private information before attaching to a GitHub issue.")
         if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
             cached=self.last_live_report
             copy(context+"\n\nLive read unavailable; no commands sent.\n"+("CACHED earlier readings, not current:\n"+cached if cached else "No earlier live readings available."))
