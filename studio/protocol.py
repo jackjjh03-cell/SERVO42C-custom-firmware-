@@ -120,3 +120,6 @@ GET_ADC_STATS = 54
 ADC_STATS_DATA = struct.Struct('<4I6H')
 GET_INHIBIT_REGS = 55
 INHIBIT_REGS_DATA = struct.Struct('<8I')
+
+GET_BENCH_EVENT = 56
+BENCH_EVENT_DATA = struct.Struct('<7I')

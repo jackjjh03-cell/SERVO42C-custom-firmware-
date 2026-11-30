@@ -321,6 +321,8 @@ class Studio:
         report_actions=ttk.Frame(diagnostics);report_actions.pack(anchor="w",pady=4)
         ttk.Button(report_actions,text="Copy full report",command=self.copy_diagnostics).pack(side="left")
         ttk.Button(report_actions,text="Save report (.txt)",command=lambda:self.copy_diagnostics(save=True)).pack(side="left",padx=6)
+        ttk.Button(diagnostics,text="Capture 5 s bench CSV",command=self.capture_bench_csv).pack(anchor="w",pady=4)
+        ttk.Label(diagnostics,text="BRINGUP only: time-stamped host snapshots for comparison with scope measurements.",wraplength=700).pack(anchor="w")
         ttk.Label(diagnostics,textvariable=self.detail_text,justify="left",wraplength=850).pack(anchor="w",pady=8)
         tuning = ttk.Frame(tune_tabs, padding=12); tune_tabs.add(tuning, text="Response trace")
         self.trace_count = self.field(tuning, 0, "Samples (1–160)", "160")
@@ -1051,6 +1053,26 @@ class Studio:
             copy(context+"\n\nLive controller readings:\n"+report)
         if not self.submit(lambda c:diagnostic_report.collect_snapshot(c,current),completed,internal=True):
             copy(context+"\n\nController busy; no additional reads sent.")
+    def capture_bench_csv(self):
+        if not self.connected or self.link_uncertain or self.recovery!="Diagnostic firmware":
+            self.message.set("Connect to BRINGUP firmware for a read-only bench capture.");return
+        path=filedialog.asksaveasfilename(defaultextension=".csv",initialfile="SERVO42C-bench.csv",filetypes=[("CSV","*.csv")])
+        if not path:return
+        def completed(result):
+            rows,error=result
+            try:
+                with open(path,"w",newline="",encoding="utf-8") as handle:
+                    writer=csv.writer(handle);writer.writerow(diagnostic_report.BENCH_CSV_FIELDS);writer.writerows(rows)
+            except OSError as exc:
+                self.message.set("Could not save bench capture: "+str(exc));return
+            if error:
+                self.link_uncertain=True;self.last_diagnostic_error=error
+                self.connection_text.set("LINK LOST / UNKNOWN");self.refresh_workspace()
+                self.message.set("Partial bench capture saved ({} samples). Link lost: {}".format(len(rows),error))
+            else:self.message.set("Bench capture saved ({} host snapshots).".format(len(rows)))
+        if self.submit(diagnostic_report.capture_bench,completed,internal=True):
+            self.message.set("Capturing BRINGUP snapshots for 5 seconds. No motor commands sent.")
+
     def read_diagnostics(self, quiet=False):
         recovery=self.recovery
         def read(c):

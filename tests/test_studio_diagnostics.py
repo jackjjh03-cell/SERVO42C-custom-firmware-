@@ -36,6 +36,26 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("BRINGUP (diagnostic only)",report)
         self.assertIn("slot1_rail_samples=2",report)
         self.assertIn("both gates clear, compares inactive",report)
+    def test_bench_capture(self):
+        class Bench(Fake):
+            def read(self,op):
+                if op==p.HELLO:return (0,1,2,p.CAP_DIAGNOSTIC_ONLY)
+                return super().read(op)
+        now=[0.]
+        def sleep(seconds):now[0]+=seconds
+        c=Bench()
+        rows,error=diagnostics.capture_bench(c,0.3,0.1,lambda:now[0],sleep)
+        self.assertIsNone(error)
+        self.assertEqual(len(rows),3)
+        self.assertEqual(len(rows[0]),len(diagnostics.BENCH_CSV_FIELDS))
+        self.assertEqual(c.calls,[p.GET_BENCH]*3)
+        with self.assertRaises(ValueError):diagnostics.capture_bench(Fake())
+    def test_bench_anomaly_report(self):
+        class Bench(Fake):
+            def read(self,op):
+                if op==p.GET_BENCH_EVENT:return (24,123,5,1330,4095,0,122)
+                return super().read(op)
+        self.assertIn("slot1 at rail, slot2 at rail",diagnostics.collect(Bench()))
     def test_adc_rate(self):
         class Running(Fake):
             def read(self,op):

@@ -2,6 +2,7 @@
 from . import protocol as p
 from .client import DeviceRejected, LinkError, STATUS_FIELDS, RUN_FIELDS
 from . import visuals
+import time
 
 READS = (
     ("Firmware version/capabilities",p.HELLO,("major","minor","patch","capabilities")),
@@ -22,6 +23,7 @@ READS = (
     ("First failure snapshot",p.GET_FAILURE,("reason","tick","pending_fault","dma_status","scale","slot1","slot2","raw_angle","sweep_index_wait","adc_since_tick","current_peak")),
     ("Electrical failure register snapshot",p.GET_ELECTRICAL_FAILURE,("adc_result0_at_capture","adc_result1_at_capture","adc_result2_at_capture","compare_a0_before_close","compare_a1_before_close","compare_b0_before_close","compare_b1_before_close","adc_status_at_capture")),
     ("ADC lifetime statistics",p.GET_ADC_STATS,("samples","low_scale_samples","slot1_rail_samples","slot2_rail_samples","scale_min","scale_max","slot1_min","slot1_max","slot2_min","slot2_max")),
+    ("First BRINGUP acquisition anomaly",p.GET_BENCH_EVENT,("reason_mask","controller_tick_ms","dma_status","scale_raw","slot1_raw","slot2_raw","prior_samples")),
     ("PWM inhibit registers",p.GET_INHIBIT_REGS,("gate_a","gate_b","compare_a0","compare_a1","compare_b0","compare_b1","adc_sequence","dma_source")),
     ("Timing",p.GET_TIMING,("current_peak","current_overruns","position_peak","position_overruns","command_peak","command_overruns")),
 )
@@ -47,6 +49,11 @@ def collect_snapshot(client,current=0):
             lines.append("Image type: "+("BRINGUP (diagnostic only)" if values[3]&p.CAP_DIAGNOSTIC_ONLY else "MOTOR / controller"))
         if opcode==p.GET_ADC_STATS and not values[0]:
             lines.append("ADC extrema unavailable: no valid-width samples yet.")
+        if opcode==p.GET_BENCH_EVENT:
+            reason=values[0]
+            labels=[label for bit,label in ((1,"DMA error"),(2,"ADC word outside 12-bit range"),(4,"low scale"),(8,"slot1 at rail"),(16,"slot2 at rail")) if reason&bit]
+            lines.append("First BRINGUP anomaly: "+(", ".join(labels) if labels else "None recorded" if not reason else "Unknown reason"))
+            if reason and values[2]!=5:lines.append("Raw ADC words unavailable for failed DMA transfer.")
         if opcode==p.GET_INHIBIT_REGS:
             inactive=not ((values[0]|values[1])&0x1000) and all((v&65535)==1200 for v in values[2:6])
             lines.append("PWM register check: "+("both gates clear, compares inactive" if inactive else "UNEXPECTED gate/compare readback; stop testing"))
@@ -85,3 +92,24 @@ def collect_snapshot(client,current=0):
 
 def collect(client,current=0):
     return collect_snapshot(client,current)[0]
+
+# Host-rate snapshots only, never a substitute for a scope or firmware-rate trace.
+def capture_bench(client,duration=5.0,interval=0.1,clock=time.monotonic,sleep=time.sleep):
+    if not 0<duration<=10 or not 0.05<=interval<=duration:
+        raise ValueError("Invalid bench capture duration or interval")
+    version=client.read(p.HELLO)
+    if not version[3]&p.CAP_DIAGNOSTIC_ONLY:
+        raise ValueError("Bench capture requires BRINGUP firmware")
+    start=clock();rows=[]
+    while clock()-start<duration:
+        before=clock()
+        try:
+            sample=client.read(p.GET_BENCH)
+        except LinkError as exc:
+            return rows,str(exc)
+        rows.append((round(before-start,6),round(clock()-start,6))+tuple(sample))
+        remaining=min(interval-(clock()-before),duration-(clock()-start))
+        if remaining>0:sleep(remaining)
+    return rows,None
+
+BENCH_CSV_FIELDS=("host_request_s","host_reply_s")+p.BENCH_FIELDS

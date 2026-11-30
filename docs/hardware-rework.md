@@ -42,3 +42,7 @@ Reference: reconstructed SERVO42C V1.1.3 firmware, OpenSERVO42C-Firmware-Decompi
 Use the workflow artifact attached to the exact hardware-rework commit after successful CI. The tracked HEX files inherited from main are not this branch's new builds. Do not flash them to test the rework. Both images remain experimental; a software build is not a recommendation to energize the motor image.
 
 Mode persistence adds a version-3 custom settings record for non-default modes. Prior records remain readable by the rework firmware. Old applications may ignore version-3 records. Restore the exact board's complete original backup for stock recovery instead of assuming application-only downgrade restores its data.
+
+## Scope-assisted diagnostic testing
+
+See [BRINGUP scope and capture procedure](bringup-scope.md) for passive measurement comparisons and Studio exports. BRINGUP does not generate energized test PWM or write arbitrary registers.

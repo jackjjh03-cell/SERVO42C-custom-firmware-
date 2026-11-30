@@ -41,3 +41,20 @@ size_t os_adc_stats_reply(const os_adc_stats *s,const uint8_t *in,size_t n,uint8
     os_wire_put16(out+31,s->slot2_min);os_wire_put16(out+33,s->slot2_max);
     return os_frame_reply(in,out,29);
 }
+
+void os_bench_event_add(volatile os_bench_event *e,uint32_t tick,uint32_t status,uint32_t scale,uint32_t slot1,uint32_t slot2,uint32_t prior_samples){
+    if(e->reason||!status)return;
+    uint32_t reason=status!=5u?1u:scale>4095u||slot1>4095u||slot2>4095u?2u:
+        (scale<745u?4u:0u)|((!slot1||slot1==4095u)?8u:0u)|((!slot2||slot2==4095u)?16u:0u);
+    if(!reason)return;
+    e->tick=tick;e->dma_status=status;e->scale=status==5u?scale:0;
+    e->slot1=status==5u?slot1:0;e->slot2=status==5u?slot2:0;e->prior_samples=prior_samples;e->reason=reason;
+}
+size_t os_bench_event_reply(const os_bench_event *e,const uint8_t *in,size_t n,uint8_t *out){
+    if(!os_frame_valid(in,n)||in[4]!=OS_GET_BENCH_EVENT)return 0;
+    out[6]=OS_OK;
+    if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
+    os_wire_put32(out+7,e->reason);os_wire_put32(out+11,e->tick);os_wire_put32(out+15,e->dma_status);
+    os_wire_put32(out+19,e->scale);os_wire_put32(out+23,e->slot1);os_wire_put32(out+27,e->slot2);
+    os_wire_put32(out+31,e->prior_samples);return os_frame_reply(in,out,29);
+}

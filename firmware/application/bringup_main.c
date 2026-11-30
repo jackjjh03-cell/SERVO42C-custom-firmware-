@@ -33,6 +33,7 @@ static volatile bool adc_valid,board_ready;
 static os_bench bench;
 #if !OS_MOTOR_RUNTIME
 static volatile os_adc_stats adc_stats;
+static volatile os_bench_event bench_event;
 #endif
 static os_calibration_check calibration;
 /* Read-only acquisition registers, for diagnosis without opening the power stage. */
@@ -163,6 +164,9 @@ void current_irq(void){
     if(status==5u){
         __asm volatile("dmb":::"memory");
         uint32_t s=dma_words.scale,a=dma_words.slot2,b=dma_words.slot1;
+#if !OS_MOTOR_RUNTIME
+        os_bench_event_add(&bench_event,ticks,status,s,b,a,adc_samples);
+#endif
         if(s<=4095u&&a<=4095u&&b<=4095u){
             sample=(os_adc_words){s,b,a};adc_valid=true;count(&adc_samples);
 #if !OS_MOTOR_RUNTIME
@@ -170,7 +174,12 @@ void current_irq(void){
 #endif
         }
         else{adc_valid=false;count(&adc_errors);}
-    }else{adc_valid=false;count(&adc_errors);}
+    }else{
+        adc_valid=false;count(&adc_errors);
+#if !OS_MOTOR_RUNTIME
+        os_bench_event_add(&bench_event,ticks,status,0,0,0,adc_samples);
+#endif
+    }
     (void)os_feedback_dma_complete(&io);
 #if OS_MOTOR_RUNTIME
     service_enable_edge();
@@ -431,6 +440,10 @@ void os_target_main(void){
                 case OS_GET_ADC_STATS: {
                     m=lock();os_adc_stats snapshot=adc_stats;unlock(m);
                     len=os_adc_stats_reply(&snapshot,in,n,out);break;
+                }
+                case OS_GET_BENCH_EVENT: {
+                    m=lock();os_bench_event snapshot=bench_event;unlock(m);
+                    len=os_bench_event_reply(&snapshot,in,n,out);break;
                 }
                 case OS_GET_INHIBIT_REGS: {
                     /* Fixed, read-only register list; no arbitrary memory access. */

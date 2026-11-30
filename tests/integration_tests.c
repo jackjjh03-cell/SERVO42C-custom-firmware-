@@ -65,5 +65,12 @@ int main(void){
     os_wire_put16(query+6,os_crc16(query+2,4));
     assert(os_adc_stats_reply(&stats,query,sizeof query,response)==37);
     assert(os_frame_valid(response,37)&&os_wire_get32(response+7)==2&&os_wire_get16(response+23)==700);
+    os_bench_event event={0};
+    os_bench_event_add(&event,1,5,1330,2048,2072,0);assert(!event.reason);
+    os_bench_event_add(&event,2,5,700,4095,0,1);assert(event.reason==28&&event.tick==2&&event.prior_samples==1);
+    os_bench_event_add(&event,3,1,0,0,0,2);assert(event.tick==2&&event.reason==28);
+    query[4]=OS_GET_BENCH_EVENT;os_wire_put16(query+6,os_crc16(query+2,4));
+    assert(os_bench_event_reply(&event,query,sizeof query,response)==37);
+    assert(os_frame_valid(response,37)&&os_wire_get32(response+7)==28&&os_wire_get32(response+11)==2);
     puts("Controller integration tests passed");return 0;
 }
