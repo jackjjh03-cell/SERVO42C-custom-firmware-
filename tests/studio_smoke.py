@@ -42,6 +42,20 @@ def main():
             root.update();app.connect();until(lambda:app.connected and app.snapshot is not None)
             assert app.connection_text.get()=='CONNECTED 0.1.1'
             assert app.mode_family.get()=='FOC'
+            app.navigate_workspace("Travel limits")
+            assert app.workspace_book.select()==str(app.diagnostics_page[1])
+            app.navigate_workspace("Dashboard")
+            # Exercise diagnostic-only navigation without issuing any writes.
+            saved=app.recovery
+            app.recovery="Diagnostic firmware";app.refresh_workspace()
+            assert str(app.workspace_buttons["Motor control"].cget("state"))=="disabled"
+            assert app.workspace_book.select()==str(app.diagnostics_page[1])
+            assert app.diagnostics_page[2].select()==str(app.diagnostics_page[3])
+            app.navigate_workspace("Motor control")
+            assert app.workspace_book.select()==str(app.diagnostics_page[1])
+            app.recovery=saved;app.refresh_workspace()
+            assert str(app.workspace_buttons["Motor control"].cget("state"))=="normal"
+            app.navigate_workspace("Dashboard")
             app.mode_family.set('OPEN');app.refresh_mode_controls()
             assert str(app.arm_button.cget('state'))=='disabled'
             app.mode_family.set('UART');app.uart_mode.set('Jog');app.refresh_mode_controls()
@@ -86,6 +100,8 @@ def main():
             ports[-1].fail=True;until(lambda:app.link_uncertain)
             assert not app.submit(lambda c:c.write(p.MOVE_ABS,10))
             assert app.connection_text.get()=='LINK LOST / UNKNOWN'
+            assert str(app.arm_button.cget('state'))=='disabled'
+            assert 'LINK LOST' in app.workspace_status.get()
             # Reconnect directly from LINK LOST; no restart or disconnect prerequisite.
             old_port=ports[-1];previous_error=app.last_diagnostic_error
             app.connect();until(lambda:app.connected and not app.link_uncertain and app.snapshot is not None and len(ports)==2)

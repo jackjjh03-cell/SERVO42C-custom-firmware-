@@ -60,7 +60,7 @@ class Studio:
         self.config_vars = []
         self.start = time.monotonic()
         root.title("OpenSERVO42C Studio")
-        root.geometry("{}x{}".format(min(980, max(700, root.winfo_screenwidth()-40)), min(700, max(480, root.winfo_screenheight()-100))))
+        root.geometry("{}x{}".format(min(1160, max(700, root.winfo_screenwidth()-40)), min(800, max(480, root.winfo_screenheight()-100))))
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure("TFrame", background="#20252d")
@@ -104,7 +104,13 @@ class Studio:
         footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
         ttk.Button(footer,text="Copy full report",command=self.copy_diagnostics).pack(side="right")
         ttk.Label(footer,textvariable=self.message,wraplength=560).pack(side="left",fill="x",expand=True)
-        tabs = ttk.Notebook(root); tabs.pack(fill="both", expand=True, padx=10, pady=5)
+        self.sidebar=ttk.Frame(root,padding=(8,8,4,8))
+        self.sidebar.pack(side="left",fill="y")
+        ttk.Label(self.sidebar,text="WORKSPACE",foreground="#aeb9c8").pack(anchor="w",pady=(0,8))
+        self.workspace_status=tk.StringVar(value="Not connected")
+        ttk.Label(self.sidebar,textvariable=self.workspace_status,wraplength=130,justify="left").pack(side="bottom",anchor="w",pady=8)
+        tabs = ttk.Notebook(root); tabs.pack(side="left",fill="both", expand=True, padx=8, pady=5)
+        self.workspace_book=tabs
         monitor = ttk.Frame(tabs, padding=12); tabs.add(monitor, text="Dashboard")
         self.status_text = tk.StringVar(value="No controller data")
         ttk.Label(monitor, text="Motor overview", style="Heading.TLabel").pack(anchor="w", pady=(0,7))
@@ -413,10 +419,53 @@ class Studio:
         ttk.Button(programbar,text="Abort write",command=self.abort_lut).pack(side="left")
         self.lut_progress=ttk.Progressbar(programbar,maximum=32768,length=150)
         self.lut_progress.pack(side="left",fill="x",expand=True,padx=5)
+        # Direct navigation retains the original tab groups for familiar access.
+        self.workspace_routes={
+            "Dashboard":(tabs,monitor,None,None),
+            "Motor control":(tabs,motion,None,None),
+            "Motor setup":(tabs,settings,None,None),
+            "PID tuning":(tabs,tuning_page,tune_tabs,pid_panel),
+            "Response trace":(tabs,tuning_page,tune_tabs,tuning),
+            "Calibration":self.calibration_page,
+            "Travel limits":(tabs,advanced,advanced_tabs,teach),
+            "Phase feedback":self.phase_page,
+            "Diagnostics":self.diagnostics_page,
+        }
+        self.workspace_buttons={}
+        for name in self.workspace_routes:
+            button=ttk.Button(self.sidebar,text=name,width=15,command=lambda n=name:self.navigate_workspace(n))
+            button.pack(fill="x",pady=2);self.workspace_buttons[name]=button
+        self.workspace_books=(tabs,advanced_tabs)
+        self.refresh_workspace()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(50, self.pump)
         self.next_poll = 0
         self.refresh_ports()
+
+    def navigate_workspace(self,name):
+        if self.recovery=="Diagnostic firmware" and name!="Diagnostics":return
+        book,page,subbook,subpage=self.workspace_routes[name]
+        book.select(page)
+        if subbook is not None:subbook.select(subpage)
+
+    def refresh_workspace(self):
+        if not hasattr(self,"workspace_routes"):return
+        diag=self.recovery=="Diagnostic firmware"
+        main,advanced,sub,detail=self.diagnostics_page
+        if diag:
+            main.select(advanced);sub.select(detail)
+        for book,allowed in ((main,advanced),(sub,detail)):
+            for tab in book.tabs():
+                book.tab(tab,state="disabled" if diag and tab!=str(allowed) else "normal")
+        for name,button in self.workspace_buttons.items():
+            button.configure(state="disabled" if diag and name!="Diagnostics" else "normal")
+        if self.link_uncertain:self.workspace_status.set("LINK LOST\nMotor state unknown")
+        elif diag:self.workspace_status.set("BRINGUP\nOutput inhibited")
+        elif self.recovery:self.workspace_status.set("Recovery only")
+        elif self.snapshot:
+            status,run=self.snapshot
+            self.workspace_status.set("FAULT / CHECK OUTPUT" if status["faults"] or run["pending_fault"] else "Motor energized" if run["flags"]&1 else "Output disabled")
+        else:self.workspace_status.set("Waiting for data" if self.connected else "Not connected")
 
     @staticmethod
     def field(parent, row, label, initial):
@@ -566,6 +615,7 @@ class Studio:
             family,submode=mode_selection(monitor[0]['mode'])
             self.mode_family.set(family);self.uart_mode.set(submode)
         self.refresh_mode_controls()
+        self.refresh_workspace()
         if self.recovery=="Diagnostic firmware":
             self.connection_text.set("BRINGUP / DIAGNOSTICS ONLY")
             self.snapshot=None;self.update_units()
@@ -607,7 +657,7 @@ class Studio:
     def on_disconnected(self, _):
         self.connected = False; self.snapshot = None; self.trial_monitor=False
         self.link_uncertain=False;self.recovery=None;self.connection_text.set("DISCONNECTED")
-        self.device_version=None;self.refresh_mode_controls()
+        self.device_version=None;self.refresh_mode_controls();self.refresh_workspace()
         self.status_text.set("Disconnected — motor state unknown")
         self.action_hint.set("Connect to inspect the controller.")
         self.reset_readiness("Disconnected — readiness unknown.")
@@ -699,8 +749,8 @@ class Studio:
         if selected==4:description+=" Torque control remains unqualified."
         self.mode_detail.set(description)
         self.uart_picker.configure(state="readonly" if self.mode_family.get()=="UART" else "disabled")
-        self.save_mode_button.configure(state="normal" if self.connected and self.device_version and self.device_version[:3]>=(0,1,4) else "disabled")
-        enabled=self.snapshot is not None and self.connected and not self.link_uncertain and active==selected
+        self.save_mode_button.configure(state="normal" if self.connected and not self.recovery and not self.link_uncertain and self.snapshot is not None and self.device_version and self.device_version[:3]>=(0,1,4) else "disabled")
+        enabled=self.snapshot is not None and self.connected and not self.recovery and not self.link_uncertain and active==selected
         self.arm_button.configure(state="normal" if enabled and not self.snapshot[1]["flags"]&1 else "disabled")
         rows=visible_motion_rows(selected)
         for i,widgets in self.motion_rows.items():
@@ -810,6 +860,8 @@ class Studio:
                 self.message.set(str(exc)); self.snapshot = None
                 self.status_text.set("Controller state unknown — verify output independently.")
                 self.action_hint.set("Controller state unknown. Verify output independently and copy full report.")
+                self.telemetry_text.set("Raw encoder —  |  ADC —  |  Physical EN —")
+                self.refresh_mode_controls();self.refresh_workspace()
                 self.update_units();self.draw_graph()
             if self.pending is not None:
                 action, callback, urgent, internal = self.pending; self.pending = None
@@ -862,7 +914,7 @@ class Studio:
     def update_monitor(self, data):
         self.snapshot = data
         s, r = data
-        self.refresh_mode_controls()
+        self.refresh_mode_controls();self.refresh_workspace()
         states = ("Off", "Ready", "Active", "Fault")
         state = states[s["state"]] if s["state"] < len(states) else "Unknown"
         mode = MODE_LABELS[s["mode"]] if 0<=s["mode"]<len(MODE_LABELS) else "Unknown"
@@ -989,6 +1041,10 @@ class Studio:
                 self.link_uncertain=True;self.connection_text.set("LINK LOST / UNKNOWN")
                 self.last_diagnostic_error=link_error;self.reset_readiness("Link lost — readiness unknown.")
                 self.phase_sample=None;self.draw_phases()
+                self.snapshot=None;self.refresh_mode_controls();self.refresh_workspace()
+                self.status_text.set("Controller state unknown — verify output independently.")
+                self.telemetry_text.set("Raw encoder —  |  ADC —  |  Physical EN —")
+                self.update_units();self.draw_graph()
             elif checks is not None and not self.recovery:
                 self.cal_ready_limit=limit;self.cal_checks=checks;self.update_cal_current()
             self.last_live_report=report
@@ -999,15 +1055,15 @@ class Studio:
         recovery=self.recovery
         def read(c):
             bench=c.read(p.GET_BENCH)
-            if recovery and recovery not in ("Diagnostic firmware","Bench diagnostics only"):return bench,None,None,None,None
+            if recovery and recovery not in ("Diagnostic firmware","Bench diagnostics only"):return bench,None,None,None,None,None,None
             def optional(op):
                 try:return c.read(op)
                 except DeviceRejected as exc:
                     if exc.status==3:return None
                     raise
-            return bench,optional(p.GET_TIMING),optional(p.GET_STORAGE),optional(p.LUT_STATUS),optional(p.GET_CALIBRATION)
+            return bench,optional(p.GET_TIMING),optional(p.GET_STORAGE),optional(p.LUT_STATUS),optional(p.GET_CALIBRATION),optional(p.GET_ADC_STATS) if recovery=="Diagnostic firmware" else None,optional(p.GET_INHIBIT_REGS) if recovery=="Diagnostic firmware" else None
         def show(data):
-            bench,timing,storage,lut,cal=data
+            bench,timing,storage,lut,cal,stats,inhibit=data
             b=dict(zip(p.BENCH_FIELDS,bench));hz=b["core_hz"]
             board={0:"OK",1:"Clock failed",2:"Startup button held",3:"ADC conversion failed",4:"Current offset out of range"}.get(b["board_status"],"Unknown")
             enc={0:"OK",1:"SPI timeout",2:"Parity error",3:"Weak magnetic field"}.get(b["encoder_status"],"Unknown")
@@ -1033,7 +1089,15 @@ class Studio:
             if lut is not None:
                 lines.append("Calibration journal: {} | Upload active: {} | Written halfwords: {}".format({0:"legacy",1:"dirty",2:"verified"}.get(lut[2],"unknown"),bool(lut[1]),lut[0]))
             if recovery=="Diagnostic firmware":
-                lines.append("Output inhibited. STEP counter is a 16-bit wrapping input counter.")
+                lines.append("Diagnostic image; STEP counter is a 16-bit wrapping input counter.")
+                if stats is not None and stats[0]:
+                    lines.append("ADC samples since boot: {} | Low scale: {} | Rails A/B: {}/{}".format(*stats[:4]))
+                    lines.append("ADC min–max: scale {}–{} | A {}–{} | B {}–{}".format(*stats[4:]))
+                if inhibit is not None:
+                    inactive=not ((inhibit[0]|inhibit[1])&0x1000) and all((v&65535)==1200 for v in inhibit[2:6])
+                    lines.append("PWM readback: "+("both gates clear, inactive compares" if inactive else "UNEXPECTED — stop testing"))
+                    if not inactive:self.workspace_status.set("UNEXPECTED PWM\nSTOP TESTING")
+                else:lines.append("PWM register verification unavailable.")
             elif timing is None or storage is None or lut is None:
                 lines.append("Some diagnostics are unavailable in this controller state or build.")
             self.detail_text.set("\n".join(lines))
@@ -1442,7 +1506,9 @@ class Studio:
         history=self.frozen_history if self.graph_paused.get() else self.history
         rows,series=preferences.graph_series(history,seconds,view)
         unit={"Position":"counts","Error":"counts","Speed":"counts/s","Load":"%"}[view]
-        self.graph_caption.set(view+" · "+unit+" · "+self.graph_range.get()+" · "+(", ".join(name for _,name,_ in series))+ (" · frozen" if self.graph_paused.get() else "")+(" · stale" if not self.connected or self.link_uncertain else ""))
+        duration=rows[-1][0]-rows[0][0] if len(rows)>1 else 0
+        cadence=" · {:.1f} host samples/s".format((len(rows)-1)/duration) if duration>0 else ""
+        self.graph_caption.set(view+" · "+unit+" · "+self.graph_range.get()+" · "+(", ".join(name for _,name,_ in series))+cadence+(" · frozen" if self.graph_paused.get() else "")+(" · stale" if not self.connected or self.link_uncertain or self.snapshot is None else ""))
         if len(rows)<2:
             canvas.create_text(12,12,text="Waiting for telemetry samples",fill="#b4c0ce",anchor="nw");return
         left,top=84,18;w=max(canvas.winfo_width()-left-18,1);h=max(canvas.winfo_height()-top-32,1)
