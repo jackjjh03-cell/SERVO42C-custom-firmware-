@@ -146,3 +146,6 @@ add_test(NAME studio_commissioning COMMAND ${Python3_EXECUTABLE} -m unittest dis
 set_tests_properties(studio_commissioning PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME studio_visuals COMMAND ${Python3_EXECUTABLE} -m unittest discover -s tests -p test_studio_visuals.py)
 set_tests_properties(studio_visuals PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_test(NAME factory_backup COMMAND ${Python3_EXECUTABLE} -m unittest discover -s tests -p test_factory_backup.py)
+set_tests_properties(factory_backup PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")

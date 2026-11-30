@@ -1,5 +1,7 @@
 # OpenSERVO42C Studio
 
+> **Hardware-rework branch:** FOC / OPEN / UART mode selection and persistent mode settings are under development. Automatic power-on holding is temporarily disabled. The tracked HEX files are inherited from main, not new rework binaries. See the [hardware qualification plan](../docs/hardware-rework.md) before programming or energizing a controller.
+
 > [!WARNING]
 > **Experimental firmware — not ready for normal use.** This project is in early development. Motor control, calibration, electrical protection and hardware compatibility have not been fully worked out or validated. Further development and physical testing are required before the firmware can be considered reliable. Incorrect operation may cause unexpected movement, overheating, controller damage or loss of calibration data. Do not install these builds on a working machine or use them in production. Use the original Makerbase firmware for normal operation.
 
