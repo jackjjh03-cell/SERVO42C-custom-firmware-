@@ -166,9 +166,12 @@ void current_irq(void){
     (void)os_feedback_dma_complete(&io);
 #if OS_MOTOR_RUNTIME
     service_enable_edge();
-    /* Full-rate encoder acquisition is needed only when the power stage is
-     * energized. Idle position tracking uses the independent 1 ms tick. */
-    if(run.gate.enabled&&!(sweep.flags&OS_CAL_ACTIVE)){read_encoder();service_enable_edge();}
+    /* OPEN and calibration command the electrical phase independently of
+     * the encoder. Keep their safety monitoring on the 1 ms tick.
+     * An invalid electrical sample must reach the shutdown path before SPI. */
+    if(run.gate.enabled&&run.drive.control.mode!=OS_OPEN_LOOP&&!(sweep.flags&OS_CAL_ACTIVE)&&
+       adc_valid&&sample.scale>=745u&&sample.slot1>0u&&sample.slot1<4095u&&
+       sample.slot2>0u&&sample.slot2<4095u){read_encoder();service_enable_edge();}
     if(sweep.flags&OS_CAL_ACTIVE)os_cal_adc(&sweep,&run,&io,input_enabled(),(bench.flags&2u)!=0u,adc_valid,(uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1);
     else os_run_adc(&run,&io,input_enabled(),(bench.flags&1u)!=0u,bench.cal_angle,adc_valid,
                (uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1);
@@ -214,7 +217,7 @@ void systick_irq(void){
     /* A calibration sweep commands a known electrical phase and checks
      * raw motion on this tick; only normal energized commutation needs
      * a full-rate SPI angle. Idle and sweep reads stay at 1 kHz. */
-    if(!run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))read_encoder();
+    if(!run.gate.enabled||run.drive.control.mode==OS_OPEN_LOOP||(sweep.flags&OS_CAL_ACTIVE))read_encoder();
     bench.ms=ticks;bench.adc_samples=adc_samples;bench.adc_errors=adc_errors;
     bench.scale=(uint16_t)sample.scale;bench.slot1=(uint16_t)sample.slot1;bench.slot2=(uint16_t)sample.slot2;
     bench.pulse=(uint16_t)REG(0x40003000u);bench.uart_dropped=uart.dropped;
@@ -254,7 +257,16 @@ static size_t storage_request(const uint8_t *in,size_t n,uint8_t *out){
     lut=in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH;
 #endif
     if(!os_frame_valid(in,n))return 0;
-    if(!lut&&(in[4]!=OS_SAVE_SETTINGS||n!=8u))return os_storage_dispatch(&session,&run,&store,false,in,n,out);
+    if(!lut&&(in[4]!=OS_SAVE_SETTINGS||n!=8u)){
+        uint8_t geometry=run.drive.cfg.geometry;
+        size_t len=os_storage_dispatch(&session,&run,&store,false,in,n,out);
+        if(len&&in[4]==OS_SET_DRIVE&&out[6]==OS_OK&&geometry!=run.drive.cfg.geometry){
+            calibration=(os_calibration_check){0};
+            bench.flags&=(uint8_t)~1u;
+            run.drive.phase_valid=false;
+        }
+        return len;
+    }
     uint32_t m=lock();
     bool en=input_enabled();
     bool allowed=!en&&!run.enable&&!run.teaching&&!run.gate.enabled&&!run.drive.pending_fault&&!uart.tx_len;

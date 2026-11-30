@@ -1,10 +1,14 @@
 #include "protocol.h"
 __attribute__((noinline)) uint16_t os_crc16(const uint8_t *p,size_t n) {
+    /* Same CCITT-FALSE checksum, two table steps instead of eight bit steps.
+     * Keep request/reply processing short while the scheduler is locked. */
+    static const uint16_t table[16]={0x0000,0x1021,0x2042,0x3063,0x4084,0x50a5,0x60c6,0x70e7,
+        0x8108,0x9129,0xa14a,0xb16b,0xc18c,0xd1ad,0xe1ce,0xf1ef};
     uint16_t crc=0xffffu;
     for(size_t i=0;i<n;i++){
         crc=(uint16_t)(crc ^ ((uint16_t)p[i]<<8));
-        for(unsigned b=0;b<8;b++)
-            crc=(uint16_t)((uint32_t)crc<<1 ^ ((crc&0x8000u)?0x1021u:0u));
+        crc=(uint16_t)(((uint32_t)crc<<4)^table[crc>>12]);
+        crc=(uint16_t)(((uint32_t)crc<<4)^table[crc>>12]);
     }
     return crc;
 }

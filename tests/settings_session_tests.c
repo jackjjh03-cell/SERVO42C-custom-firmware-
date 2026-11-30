@@ -42,4 +42,8 @@ int main(void){mock m={0};memset(m.pages,255,sizeof m.pages);os_board_io b={&m,r
     assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true));assert(r.drive.control.mode==OS_OPEN_LOOP&&!r.gate.enabled);
     assert(os_run_select_mode(&r,OS_POSITION));assert(os_settings_commit(&s,&r,&io,true));
     assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true));assert(r.drive.control.mode==OS_POSITION&&!r.gate.enabled);
+    s.calibration_state=OS_CAL_VERIFIED;s.calibration_crc=0x12345678u;
+    set[16]=50;set[17]=0;crc=os_crc16(set+2,19);set[21]=(uint8_t)crc;set[22]=(uint8_t)(crc>>8);
+    assert(os_storage_dispatch(&s,&r,&io,false,set,23,reply)==9&&reply[6]==OS_OK);
+    assert(s.calibration_state==OS_CAL_DIRTY&&s.calibration_crc==0&&!r.drive.control.hal_validated);
     puts("settings session passed");return 0;}
