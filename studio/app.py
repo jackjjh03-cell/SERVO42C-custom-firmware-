@@ -18,7 +18,9 @@ from .trial_capture import begin_trial, finish_trial, inspect_trial, apply_trial
 from .sweep import Sweep
 from .lut_transfer import LutTransfer
 from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning
-from .presentation import MODE_LABELS, drive_summary, metric_values, relative_target
+from .presentation import (MODE_LABELS, MODE_FAMILIES, UART_MODES, MODE_DESCRIPTIONS,
+                           mode_id, mode_selection, visible_motion_rows,
+                           drive_summary, metric_values, relative_target)
 
 GROUPS = (
     ("Protection", p.GET_CONFIG, p.SET_CONFIG, ("Following error (counts)", "Stall error (counts)", "Stall speed (counts/s)", "Stall load (permille)", "Fault dwell (ms)", "Clear dwell (ms)", "Policy (0 monitor, 1 warn, 2 protect)")),
@@ -71,6 +73,8 @@ class Studio:
         style.configure("TEntry", fieldbackground="#151a21", foreground="#f1f5f9", insertcolor="white", padding=5)
         style.configure("TCombobox", fieldbackground="#151a21", foreground="#f1f5f9", arrowcolor="#e2e8ef", padding=5)
         style.map("TCombobox", fieldbackground=[("readonly","#151a21")], foreground=[("readonly","#f1f5f9")])
+        style.configure("TRadiobutton", background="#20252d", foreground="#e2e8ef")
+        style.map("TRadiobutton", background=[("active","#303844")])
         style.configure("TCheckbutton", background="#20252d", foreground="#e2e8ef")
         style.map("TCheckbutton", background=[("active","#303844")])
         style.configure("Metric.TFrame", background="#29323e")
@@ -158,21 +162,40 @@ class Studio:
         ttk.Label(monitor,textvariable=self.graph_caption).pack(anchor="w")
         ttk.Button(monitor, text="Export recent samples to CSV", command=self.export_csv).pack(anchor="w", pady=5)
         motion = ttk.Frame(tabs, padding=12); tabs.add(motion, text="Motion")
-        self.mode = tk.StringVar(value=MODE_LABELS[0])
-        ttk.Combobox(motion, textvariable=self.mode, values=MODE_LABELS, state="readonly", width=24).grid(row=0, column=0, sticky="w")
-        ttk.Button(motion, text="Select mode", command=lambda: self.command(p.SELECT_MODE, MODE_LABELS.index(self.mode.get()))).grid(row=0, column=1)
-        ttk.Button(motion, text="Arm", command=self.arm).grid(row=1, column=0, sticky="w", pady=8)
+        self.device_version=None
+        self.mode_family=tk.StringVar(value="FOC")
+        self.uart_mode=tk.StringVar(value="Position")
+        self.mode_detail=tk.StringVar(value=MODE_DESCRIPTIONS["FOC"])
+        self.active_mode=tk.StringVar(value="Controller mode: not connected")
+        mode_panel=ttk.LabelFrame(motion,text="Operating mode",padding=8)
+        mode_panel.grid(row=0,column=0,columnspan=3,sticky="ew",pady=(0,8))
+        ttk.Label(mode_panel,textvariable=self.active_mode,style="Heading.TLabel").grid(row=0,column=0,columnspan=4,sticky="w")
+        for i,family in enumerate(MODE_FAMILIES):
+            ttk.Radiobutton(mode_panel,text=family,variable=self.mode_family,value=family,command=self.refresh_mode_controls).grid(row=1,column=i,sticky="w",padx=4,pady=4)
+        self.uart_picker=ttk.Combobox(mode_panel,textvariable=self.uart_mode,values=UART_MODES,state="readonly",width=14)
+        self.uart_picker.grid(row=1,column=3,sticky="w")
+        self.uart_picker.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode_controls())
+        ttk.Label(mode_panel,textvariable=self.mode_detail,wraplength=620).grid(row=2,column=0,columnspan=4,sticky="w")
+        ttk.Button(mode_panel,text="Apply mode",command=self.apply_operating_mode).grid(row=3,column=0,columnspan=2,sticky="w",pady=(6,0))
+        self.save_mode_button=ttk.Button(mode_panel,text="Apply & save mode",command=lambda:self.apply_operating_mode(True),style="Primary.TButton")
+        self.save_mode_button.grid(row=3,column=2,columnspan=2,sticky="w",pady=(6,0))
+        self.arm_button=ttk.Button(motion,text="Enable motor",command=self.arm,style="Primary.TButton")
+        self.arm_button.grid(row=1,column=0,sticky="w",pady=8)
         ttk.Button(motion, text="Acknowledge fault", command=lambda: self.command(p.ACK)).grid(row=1, column=1)
         self.position = self.field(motion, 2, "Absolute target (selected units)", "0")
         ttk.Button(motion, text="Move", command=lambda: self.motion_command(p.MOVE_ABS, self.position)).grid(row=2, column=2)
         self.rate = self.field(motion, 3, "Signed rate (selected units/s)", "0")
         self.lease = self.field(motion, 4, "Jog/torque lease (ms)", "250")
-        ttk.Button(motion, text="Set velocity", command=lambda: self.motion_command(p.SET_RATE, self.rate, 0)).grid(row=3, column=2)
-        ttk.Button(motion, text="Jog for lease", command=lambda: self.motion_command(p.SET_RATE, self.rate, self.lease)).grid(row=4, column=2)
+        self.velocity_button=ttk.Button(motion,text="Set velocity",command=lambda:self.motion_command(p.SET_RATE,self.rate,0))
+        self.velocity_button.grid(row=3,column=2)
+        self.jog_button=ttk.Button(motion,text="Jog for duration",command=lambda:self.motion_command(p.SET_RATE,self.rate,self.lease))
+        self.jog_button.grid(row=4,column=2)
         self.torque = self.field(motion, 5, "Signed torque (raw current)", "0")
         ttk.Button(motion, text="Apply torque for lease", command=lambda: self.numeric_command(p.SET_TORQUE, self.torque, self.lease)).grid(row=5, column=2)
-        ttk.Button(motion, text="Zero velocity/jog demand", command=lambda: self.command(p.SET_RATE, 0, 0)).grid(row=6, column=0, pady=8)
-        ttk.Button(motion, text="Zero torque demand", command=lambda: self.command(p.SET_TORQUE, 0, 0)).grid(row=6, column=1)
+        self.stop_rate_button=ttk.Button(motion,text="Stop rate / jog",command=lambda:self.command(p.SET_RATE,0,0))
+        self.stop_rate_button.grid(row=6,column=0,pady=8)
+        self.stop_torque_button=ttk.Button(motion,text="Zero torque demand",command=lambda:self.command(p.SET_TORQUE,0,0))
+        self.stop_torque_button.grid(row=6,column=1)
         unit_controls=ttk.Frame(motion);unit_controls.grid(row=7,column=0,columnspan=3,sticky="w",pady=6)
         self.motion_unit=tk.StringVar(value="Revolutions")
         ttk.Label(unit_controls,text="Motion input units").pack(side="left")
@@ -184,7 +207,9 @@ class Studio:
         self.relative_distance=self.field(motion,8,"Relative distance (selected units)","")
         ttk.Button(motion,text="Move by distance",command=self.move_relative,style="Primary.TButton").grid(row=8,column=2,sticky="w")
         ttk.Button(motion,text="Set current position to zero",command=self.zero_position).grid(row=9,column=0,sticky="w",pady=8)
-        ttk.Label(motion, text="Select mode while disabled. External EN must be active before arming. Serial disable is not a hardware emergency stop.", wraplength=680).grid(row=10, column=0, columnspan=3, sticky="w", pady=8)
+        ttk.Label(motion,text="Apply the mode with output off. Physical EN must permit motion. An independent hardware stop is required.",wraplength=680).grid(row=10,column=0,columnspan=3,sticky="w",pady=8)
+        self.motion_rows={i:tuple(motion.grid_slaves(row=i)) for i in range(2,9)}
+        self.refresh_mode_controls()
         settings = ttk.Frame(tabs, padding=12); tabs.insert(1,settings,text="Motor setup")
         inner = ttk.Notebook(settings); inner.pack(fill="both", expand=True)
         self.setup_tabs=inner
@@ -534,6 +559,11 @@ class Studio:
 
     def show_discovery(self, discovery):
         self.recovery, version, monitor = discovery
+        self.device_version=version
+        if monitor is not None:
+            family,submode=mode_selection(monitor[0]['mode'])
+            self.mode_family.set(family);self.uart_mode.set(submode)
+        self.refresh_mode_controls()
         if self.recovery=="Diagnostic firmware":
             self.connection_text.set("DIAGNOSTICS ONLY")
             self.snapshot=None;self.update_units()
@@ -575,6 +605,7 @@ class Studio:
     def on_disconnected(self, _):
         self.connected = False; self.snapshot = None; self.trial_monitor=False
         self.link_uncertain=False;self.recovery=None;self.connection_text.set("DISCONNECTED")
+        self.device_version=None;self.refresh_mode_controls()
         self.status_text.set("Disconnected — motor state unknown")
         self.action_hint.set("Connect to inspect the controller.")
         self.reset_readiness("Disconnected — readiness unknown.")
@@ -657,7 +688,51 @@ class Studio:
                 return
         self.command(opcode,*args)
 
+    def refresh_mode_controls(self):
+        selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+        active=self.snapshot[0]["mode"] if self.snapshot else None
+        self.active_mode.set("Controller mode: "+(MODE_LABELS[active] if active is not None and 0<=active<len(MODE_LABELS) else "unknown"))
+        description=MODE_DESCRIPTIONS[self.mode_family.get()]
+        if active is not None and active!=selected:description+=" Apply the selection before enabling or commanding motion."
+        if selected==4:description+=" Torque control remains unqualified."
+        self.mode_detail.set(description)
+        self.uart_picker.configure(state="readonly" if self.mode_family.get()=="UART" else "disabled")
+        self.save_mode_button.configure(state="normal" if self.connected and self.device_version and self.device_version[:3]>=(0,1,4) else "disabled")
+        enabled=self.snapshot is not None and self.connected and not self.link_uncertain and active==selected
+        self.arm_button.configure(state="normal" if enabled and not self.snapshot[1]["flags"]&1 else "disabled")
+        rows=visible_motion_rows(selected)
+        for i,widgets in self.motion_rows.items():
+            for widget in widgets:
+                visible=i in rows
+                if widget is self.velocity_button:visible=selected==2
+                if widget is self.jog_button:visible=selected==3
+                if widget is self.stop_rate_button:visible=selected in (2,3)
+                if widget is self.stop_torque_button:visible=selected==4
+                if visible:widget.grid()
+                else:widget.grid_remove()
+                if isinstance(widget,ttk.Button):
+                    widget.configure(state="normal" if enabled and self.snapshot[1]["flags"]&1 else "disabled")
+
+    def apply_operating_mode(self,save=False):
+        selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+        if save and (not self.device_version or self.device_version[:3]<(0,1,4)):
+            self.message.set("Persistent mode selection requires matching 0.1.4 or newer firmware.");return
+        if save and not messagebox.askyesno("Save operating mode","Save the selected mode and current applied configuration? Output remains inhibited; the reference will be invalidated."):
+            return
+        def work(c):
+            status,run=commissioning.configure(c,p.SELECT_MODE,selected)
+            if status["mode"]!=selected:raise ValueError("Mode readback did not match the request.")
+            generation=commissioning.save(c) if save else None
+            return (c.status(),c.run_status()),generation
+        def done(result):
+            monitor,generation=result
+            self.update_monitor(monitor)
+            self.message.set("Mode applied; motor remains disabled." if generation is None else "Mode and settings saved (generation {}). Motor remains disabled.".format(generation))
+        self.submit(work,done)
+
     def arm(self):
+        if not self.snapshot or mode_id(self.mode_family.get(),self.uart_mode.get())!=self.snapshot[0]["mode"]:
+            self.message.set("Apply the selected mode and verify readback before enabling.");return
         if messagebox.askyesno("Arm motor", "Confirm safe clearance, current settings and independent stop. Enable motor output?"):
             def start(c):
                 commissioning.release(c)
@@ -785,6 +860,7 @@ class Studio:
     def update_monitor(self, data):
         self.snapshot = data
         s, r = data
+        self.refresh_mode_controls()
         states = ("Off", "Ready", "Active", "Fault")
         state = states[s["state"]] if s["state"] < len(states) else "Unknown"
         mode = MODE_LABELS[s["mode"]] if 0<=s["mode"]<len(MODE_LABELS) else "Unknown"

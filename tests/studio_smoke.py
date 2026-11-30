@@ -41,6 +41,12 @@ def main():
         try:
             root.update();app.connect();until(lambda:app.connected and app.snapshot is not None)
             assert app.connection_text.get()=='CONNECTED 0.1.1'
+            assert app.mode_family.get()=='FOC'
+            app.mode_family.set('OPEN');app.refresh_mode_controls()
+            assert str(app.arm_button.cget('state'))=='disabled'
+            app.mode_family.set('UART');app.uart_mode.set('Jog');app.refresh_mode_controls()
+            assert app.jog_button.grid_info() and not app.velocity_button.grid_info()
+            app.mode_family.set('FOC');app.refresh_mode_controls()
             app.open_calibration();until(lambda:app.cal_checks is not None)
             assert app.cal_tree.get_children()
             assert str(app.cal_start_button.cget('state'))=='disabled'

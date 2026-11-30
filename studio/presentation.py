@@ -1,7 +1,29 @@
 """Presentation helpers; no serial operations or persistent machine settings."""
 from . import units
 
-MODE_LABELS=("Closed-loop Step/Dir","Position","Velocity","Jog","Torque","Open-loop Step/Dir")
+MODE_LABELS=("FOC · Step/Dir","UART · Position","UART · Velocity","UART · Jog","UART · Torque","OPEN · Step/Dir")
+MODE_FAMILIES=("FOC","OPEN","UART")
+UART_MODES=("Position","Velocity","Jog","Torque")
+MODE_DESCRIPTIONS={
+    "FOC":"External STEP/DIR with closed-loop position correction.",
+    "OPEN":"External STEP/DIR with a commanded field; encoder/electrical safety monitoring retained.",
+    "UART":"Studio or a serial host commands motion. Select a motion function below.",
+}
+
+def mode_id(family, uart_mode="Position"):
+    if family=="FOC":return 0
+    if family=="OPEN":return 5
+    if family=="UART" and uart_mode in UART_MODES:return 1+UART_MODES.index(uart_mode)
+    raise ValueError("Select a valid operating mode.")
+
+def mode_selection(value):
+    if value==0:return "FOC","Position"
+    if value==5:return "OPEN","Position"
+    if 1<=value<=4:return "UART",UART_MODES[value-1]
+    raise ValueError("Unknown controller operating mode.")
+
+def visible_motion_rows(mode):
+    return {0:(),5:(),1:(2,7,8),2:(3,6,7),3:(3,4,6,7),4:(4,5,6)}[mode]
 
 
 def drive_summary(microsteps, geometry, travel):
