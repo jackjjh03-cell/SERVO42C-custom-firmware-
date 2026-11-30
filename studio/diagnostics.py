@@ -113,3 +113,47 @@ def capture_bench(client,duration=5.0,interval=0.1,clock=time.monotonic,sleep=ti
     return rows,None
 
 BENCH_CSV_FIELDS=("host_request_s","host_reply_s")+p.BENCH_FIELDS
+
+ISSUES_URL = "https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues"
+
+TEST_GUIDE = """BRINGUP — PASSIVE BENCH CHECKS
+
+Before testing: confirm the board revision and stock operation, verify two full private factory backups, secure and unload the motor, and provide independent power removal. Do not mass erase. BRINGUP does not authorize motor output.
+
+MEASUREMENT POINTS
+Identify nets using the schematic for the exact PCB revision and unpowered continuity. Do not assume pad locations. A conventional probe ground goes only to confirmed compatible circuit ground. Do not probe motor terminals, switching nodes or high-side gates with an ordinary ground-referenced scope.
+
+1. Logic supply: confirmed 3.3 V rail to logic ground. DC coupling; record DC level and ripple. Approximately nominal voltage, no obvious dips.
+2. Encoder: confirmed SCK, CS and data nets at the MT6816; compatible logic analyzer or scope. Rotate shaft by hand; raw angle should change smoothly and wrap, without growing error counts.
+3. Current feedback: confirmed SensorA/SensorB ground-referenced analog outputs, motor disabled. DC coupling; record idle level and ripple for both. Compare with ADC offsets (1861–2234 raw counts at startup). Scale must be at least 745 raw counts; current channels should not reach 0 or 4095. Raw codes are not calibrated volts or amperes.
+4. UART: confirmed logic-level TX/RX and compatible adapter. BRINGUP uses 115200 baud. Observe requests/replies and dropped bytes.
+5. STEP/DIR/EN: use existing compatible input wiring. Observe counter and EN state in Studio; no motor movement expected.
+6. PWM inhibit: compare registers should be 1200 and both gate bits clear. Physical inactive logic levels depend on the circuit. Only verified ground-referenced low-voltage logic points may be probed with an ordinary scope. No energized test pulses are available.
+
+CAPTURE
+Use Read hardware snapshot, then Copy full report or Save report. For a changing input or manual shaft movement, Capture 5 s bench CSV. Scope photographs should show volts/div, time/div, trigger, coupling and attenuation; note signal, ground reference and stock/BRINGUP image. The CSV is host-rate, not PWM-rate or scope-synchronized. Stop on unexpected current, movement, heat or electrical faults.
+
+REPORTING A PROBLEM
+Check existing GitHub issues first:
+""" + ISSUES_URL + """
+
+If the behavior is reproducible and not already reported, open an issue with firmware build/commit, Studio version, OS, PCB revision, motor and supply details, steps to reproduce, expected versus observed behavior, and the saved diagnostic report. Attach optional bench CSV and scope photos from the same session. Review attachments and redact private details. Do not upload full factory dumps, device identity or unrelated personal data.
+
+The project is experimental. A good diagnostic snapshot does not demonstrate safe energized motor operation. Exact physical test points are revision-dependent; see docs/hardware.md and docs/bringup-scope.md in the repository.
+"""
+
+def bench_findings(b,stats=None,inhibit=None):
+    """Flag observed mismatches, not missing optional commands or calibration."""
+    findings=[]
+    if b["board_status"]:findings.append("board initialization")
+    if b["adc_errors"]:findings.append("ADC errors recorded")
+    if b["encoder_errors"]:findings.append("encoder errors recorded")
+    if b["missed_ticks"]:findings.append("missed ticks recorded")
+    if b["uart_dropped"]:findings.append("UART drops recorded")
+    if b["adc_samples"] and b["flags"]&8:
+        if b["scale"]<745:findings.append("low ADC scale")
+        if b["slot1"] in (0,4095) or b["slot2"] in (0,4095):findings.append("current feedback at rail")
+    if stats is not None and any(stats[1:4]):findings.append("ADC anomalies since boot")
+    if inhibit is not None and (((inhibit[0]|inhibit[1])&0x1000) or any((v&65535)!=1200 for v in inhibit[2:6])):
+        findings.append("PWM inhibit register mismatch")
+    return findings

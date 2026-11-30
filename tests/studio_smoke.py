@@ -41,6 +41,10 @@ def main():
         try:
             root.update();app.connect();until(lambda:app.connected and app.snapshot is not None)
             assert app.connection_text.get()=='CONNECTED 0.1.1'
+            assert not app.bench_tools.winfo_manager()
+            app.open_diagnostic_guide();root.update()
+            guide=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
+            guide.destroy()
             assert app.mode_family.get()=='FOC'
             app.navigate_workspace("Travel limits")
             assert app.workspace_book.select()==str(app.diagnostics_page[1])

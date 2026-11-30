@@ -318,6 +318,63 @@ static size_t storage_request(const uint8_t *in,size_t n,uint8_t *out){
     unlock(m);return len;
 }
 #endif
+#if !OS_MOTOR_RUNTIME
+/* Keep the diagnostic dispatcher separate from the large entry function.
+ * This also avoids a Cortex-M0+ Thumb backend constant-island size failure. */
+__attribute__((noinline)) static size_t diagnostic_request(os_board_result status,const uint8_t *in,size_t n,uint8_t *out){
+    size_t len;uint32_t m;
+            /* Acquisition image is read-only, even over a raw serial client. */
+            len=0;
+            if(os_frame_valid(in,n)){
+                if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
+                else switch(in[4]){
+                case OS_HELLO:
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=2;out[10]=1;
+                    len=os_frame_reply(in,out,5);break;
+                case OS_GET_BENCH: case OS_STATUS:
+                    len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
+                case 50u:
+                    if(status==OS_BOARD_OK)len=acquisition_reply(in,n,out);
+                    break;
+                case OS_GET_ADC_STATS: {
+                    m=lock();os_adc_stats snapshot=adc_stats;unlock(m);
+                    len=os_adc_stats_reply(&snapshot,in,n,out);break;
+                }
+                case OS_GET_BENCH_EVENT: {
+                    m=lock();os_bench_event snapshot=bench_event;unlock(m);
+                    len=os_bench_event_reply(&snapshot,in,n,out);break;
+                }
+                case OS_GET_INHIBIT_REGS: {
+                    /* Fixed, read-only register list; no arbitrary memory access. */
+                    static const uint32_t regs[]={0x40000c30u,0x40000d30u,
+                        0x40000c3cu,0x40000c40u,0x40000d3cu,0x40000d40u,
+                        0x4000244cu,0x40021018u};
+                    if(status==OS_BOARD_OK){
+                        m=lock();out[6]=OS_OK;
+                        for(unsigned i=0;i<sizeof regs/sizeof regs[0];i++)
+                            os_wire_put32(out+7+4u*i,REG(regs[i]));
+                        unlock(m);len=os_frame_reply(in,out,33);
+                    }
+                    break;
+                }
+                case 35u:
+                    len=calibration_reply(in,n,out);break;
+                case OS_GET_STORAGE: case OS_GET_DRIVE:
+                    if(status==OS_BOARD_OK)len=os_storage_dispatch(&session,&run,&store,false,in,n,out);
+                    break;
+                case OS_GET_RUN: case OS_GET_CONFIG: case OS_GET_PID: case OS_GET_MOTION:
+                case OS_GET_CONTROL: case OS_GET_LIMITS: case OS_GET_LIVE_PID: case OS_GET_RATE: case OS_GET_TORQUE:
+                    if(status==OS_BOARD_OK)len=os_run_dispatch(&run,&io,in,n,out);
+                    break;
+                case OS_DISABLE:
+                    os_run_disable(&run,&io);out[6]=OS_OK;len=os_frame_reply(in,out,1);break;
+                default:break;
+                }
+                if(!len){out[6]=OS_UNSUPPORTED;len=os_frame_reply(in,out,1);}
+            }
+    return len;
+}
+#endif
 void os_target_main(void){
     io=os_hc32_board_io();os_init(&run.drive.control);
     os_offsets offsets;os_board_result status=os_board_prepare(&io,&offsets);
@@ -424,55 +481,7 @@ void os_target_main(void){
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
             else len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);
 #else
-            /* Acquisition image is read-only, even over a raw serial client. */
-            len=0;
-            if(os_frame_valid(in,n)){
-                if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
-                else switch(in[4]){
-                case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=2;out[10]=1;
-                    len=os_frame_reply(in,out,5);break;
-                case OS_GET_BENCH: case OS_STATUS:
-                    len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
-                case 50u:
-                    if(status==OS_BOARD_OK)len=acquisition_reply(in,n,out);
-                    break;
-                case OS_GET_ADC_STATS: {
-                    m=lock();os_adc_stats snapshot=adc_stats;unlock(m);
-                    len=os_adc_stats_reply(&snapshot,in,n,out);break;
-                }
-                case OS_GET_BENCH_EVENT: {
-                    m=lock();os_bench_event snapshot=bench_event;unlock(m);
-                    len=os_bench_event_reply(&snapshot,in,n,out);break;
-                }
-                case OS_GET_INHIBIT_REGS: {
-                    /* Fixed, read-only register list; no arbitrary memory access. */
-                    static const uint32_t regs[]={0x40000c30u,0x40000d30u,
-                        0x40000c3cu,0x40000c40u,0x40000d3cu,0x40000d40u,
-                        0x4000244cu,0x40021018u};
-                    if(status==OS_BOARD_OK){
-                        m=lock();out[6]=OS_OK;
-                        for(unsigned i=0;i<sizeof regs/sizeof regs[0];i++)
-                            os_wire_put32(out+7+4u*i,REG(regs[i]));
-                        unlock(m);len=os_frame_reply(in,out,33);
-                    }
-                    break;
-                }
-                case 35u:
-                    len=calibration_reply(in,n,out);break;
-                case OS_GET_STORAGE: case OS_GET_DRIVE:
-                    if(status==OS_BOARD_OK)len=os_storage_dispatch(&session,&run,&store,false,in,n,out);
-                    break;
-                case OS_GET_RUN: case OS_GET_CONFIG: case OS_GET_PID: case OS_GET_MOTION:
-                case OS_GET_CONTROL: case OS_GET_LIMITS: case OS_GET_LIVE_PID: case OS_GET_RATE: case OS_GET_TORQUE:
-                    if(status==OS_BOARD_OK)len=os_run_dispatch(&run,&io,in,n,out);
-                    break;
-                case OS_DISABLE:
-                    os_run_disable(&run,&io);out[6]=OS_OK;len=os_frame_reply(in,out,1);break;
-                default:break;
-                }
-                if(!len){out[6]=OS_UNSUPPORTED;len=os_frame_reply(in,out,1);}
-            }
+            len=diagnostic_request(status,in,n,out);
 #endif
 #if OS_MOTOR_RUNTIME
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}

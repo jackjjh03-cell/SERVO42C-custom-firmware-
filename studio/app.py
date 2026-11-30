@@ -315,10 +315,13 @@ class Studio:
         ttk.Button(diagnostics, text="Inspect calibration", command=self.inspect_calibration).pack(anchor="w")
         ttk.Label(diagnostics, textvariable=self.calibration_text, justify="left", wraplength=850).pack(anchor="w", pady=10)
         self.detail_text=tk.StringVar(value="No diagnostic snapshot")
+        self.diagnostic_notice=tk.StringVar(value="If readings differ from expected behavior, review the test guide and report reproducible problems.")
+        ttk.Label(diagnostics,textvariable=self.diagnostic_notice,wraplength=700,justify="left").pack(anchor="w",pady=4)
         ttk.Button(diagnostics,text="Read hardware and timing snapshot",command=self.read_diagnostics).pack(anchor="w")
         report_actions=ttk.Frame(diagnostics);report_actions.pack(anchor="w",pady=4)
         ttk.Button(report_actions,text="Copy full report",command=self.copy_diagnostics).pack(side="left")
         ttk.Button(report_actions,text="Save report (.txt)",command=lambda:self.copy_diagnostics(save=True)).pack(side="left",padx=6)
+        ttk.Button(report_actions,text="Testing & issue guide",command=self.open_diagnostic_guide).pack(side="left")
         self.bench_tools=ttk.Frame(diagnostics)
         self.bench_capture_button=ttk.Button(self.bench_tools,text="Capture 5 s bench CSV",command=self.capture_bench_csv)
         self.bench_capture_button.pack(anchor="w",pady=4)
@@ -614,6 +617,7 @@ class Studio:
         self.reset_search()
         self.update_units()
         self.detail_text.set("No diagnostic snapshot")
+        self.diagnostic_notice.set("Review the testing guide before bench testing.")
         self.show_discovery(discovery)
 
     def show_discovery(self, discovery):
@@ -672,7 +676,7 @@ class Studio:
         self.phase_history.clear();self.phase_last=None;self.phase_sample=None;self.draw_phases()
         self.travel_per_rev.set("")
         self.calibration_text.set("No calibration snapshot")
-        self.update_units();self.detail_text.set("Disconnected");self.draw_graph()
+        self.update_units();self.detail_text.set("Disconnected");self.diagnostic_notice.set("No live diagnostics. Review the testing guide.");self.draw_graph()
 
     def fill_profile(self, groups):
         for (name, _, _, _), variables in zip(GROUPS,self.config_vars):
@@ -1005,6 +1009,16 @@ class Studio:
     def inspect_calibration(self):
         self.submit(lambda c:c.read(p.GET_CALIBRATION),self.show_calibration,internal=self.recovery in ("Diagnostic firmware","Bench diagnostics only") and not self.link_uncertain)
 
+    def open_diagnostic_guide(self):
+        window=tk.Toplevel(self.root);window.title("Diagnostics — bench testing and issue reporting")
+        window.geometry("720x540");window.configure(background="#20252d")
+        frame=ttk.Frame(window,padding=10);frame.pack(fill="both",expand=True)
+        text=tk.Text(frame,wrap="word",background="#151a21",foreground="#e2e8ef",padx=10,pady=8)
+        scroll=ttk.Scrollbar(frame,command=text.yview);text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y");text.pack(side="left",fill="both",expand=True)
+        text.insert("1.0",diagnostic_report.TEST_GUIDE);text.configure(state="disabled")
+        ttk.Button(window,text="Close",command=window.destroy).pack(pady=6)
+
     def copy_diagnostics(self,save=False):
         # Preserve the failure before any subsequent successful read replaces it.
         context="\n".join((
@@ -1032,11 +1046,11 @@ class Studio:
                     with open(path,"w",encoding="utf-8") as handle:handle.write(report+"\n")
                 except OSError as exc:
                     self.message.set("Could not save diagnostics: "+str(exc));return
-                self.message.set("Diagnostic report saved.")
+                self.message.set("Diagnostic report saved. Review before attaching to a GitHub issue.")
             else:
                 self.root.clipboard_clear()
                 self.root.clipboard_append(report)
-                self.message.set("Diagnostics copied. Paste the report into your support conversation.")
+                self.message.set("Diagnostics copied. Review for private information before attaching to a GitHub issue.")
         if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
             cached=self.last_live_report
             copy(context+"\n\nLive read unavailable; no commands sent.\n"+("CACHED earlier readings, not current:\n"+cached if cached else "No earlier live readings available."))
@@ -1129,6 +1143,10 @@ class Studio:
             elif timing is None or storage is None or lut is None:
                 lines.append("Some diagnostics are unavailable in this controller state or build.")
             self.detail_text.set("\n".join(lines))
+            if recovery=="Diagnostic firmware":
+                findings=diagnostic_report.bench_findings(b,stats,inhibit)
+                self.diagnostic_notice.set("Unexpected readings: "+ "; ".join(findings)+". Stop testing if unsafe; save a report and review the GitHub issue guide." if findings else "No monitored mismatch detected in this snapshot. This does not qualify energized operation.")
+            else:self.diagnostic_notice.set("For unexpected behavior, save a report and review the GitHub issue guide.")
         self.submit(read,show,quiet=quiet,internal=bool(recovery) and not self.link_uncertain)
 
     def open_calibration(self):

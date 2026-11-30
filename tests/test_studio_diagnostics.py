@@ -56,6 +56,15 @@ class DiagnosticsTests(unittest.TestCase):
                 if op==p.GET_BENCH_EVENT:return (24,123,5,1330,4095,0,122)
                 return super().read(op)
         self.assertIn("slot1 at rail, slot2 at rail",diagnostics.collect(Bench()))
+    def test_bench_findings(self):
+        b=dict(zip(p.BENCH_FIELDS,(0,)*18))
+        self.assertEqual(diagnostics.bench_findings(b),[])
+        b.update(adc_samples=2,flags=8,scale=700,slot1=4095,slot2=2048)
+        findings=diagnostics.bench_findings(b,(2,1,1,0,0,0,0,0,0,0),(4096,0,1200,1200,1200,1200,0,0))
+        self.assertIn("low ADC scale",findings)
+        self.assertIn("current feedback at rail",findings)
+        self.assertIn("PWM inhibit register mismatch",findings)
+        self.assertIn(diagnostics.ISSUES_URL,diagnostics.TEST_GUIDE)
     def test_adc_rate(self):
         class Running(Fake):
             def read(self,op):

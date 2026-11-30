@@ -132,3 +132,7 @@ The design notes record earlier implementation decisions; the firmware and Studi
 Project-authored source and documentation are available under the [MIT license](LICENSE). This is an unofficial project and is not affiliated with Makerbase.
 
 Hardware research and earlier development history are retained in the separate [SERVO42C firmware reconstruction repository](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation). The reconstructed factory firmware is not part of this repository. See the [source notice](NOTICE.md).
+
+## Diagnostics and issue reporting
+
+Open Studio → Diagnostics → **Testing & issue guide** for passive bench checks, measurement boundaries and reporting instructions. Save or copy the report, review it for private information, and attach it to a reproducible [GitHub issue](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues). Do not attach complete factory backups or device identity. See [scope-assisted testing](docs/bringup-scope.md).
