@@ -1,4 +1,4 @@
-name: Factory-core recovery baseline
+name: Factory-core candidate and parity verification
 on:
   push:
     branches: [hardware-rework]
@@ -34,17 +34,25 @@ jobs:
           ld.lld --version | grep -F 'LLD 17.0.0'
           clang --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
           ld.lld --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
-      - name: Apply versioned Studio interface only
+      - name: Build unoptimized reference and qualify primary candidate
         run: |
-          python3 tools/factory_core/apply_studio_interface.py 'factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
-          git -C factory-upstream diff --stat
-          test "$(git -C factory-upstream diff --name-only | wc -l)" -eq 6
-      - name: Build factory-derived core with Studio interface and run its tests
-        run: |
-          cd 'factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
-          cmake -S . -B build/custom -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake
-          cmake --build build/custom
-          cmake --build build/custom --target verify
+          set -eu
+          src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
+          cp -a "$src" "$PWD/factory-reference"
+          python3 tools/factory_core/apply_studio_interface.py "$PWD/factory-reference"
+          cmake -S "$PWD/factory-reference" -B "$PWD/factory-reference/build/compare" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake
+          cmake --build "$PWD/factory-reference/build/compare"
+          cmake --build "$PWD/factory-reference/build/compare" --target verify
+          python3 tools/factory_core/apply_trajectory_research.py "$src" --without-limits
+          python3 tools/factory_core/research_lto.py "$src" control-native-lto
+          test ! -f "$src/factory/src/factory_limits.c"
+          cmake -S "$src" -B "$src/build/custom" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
+          cmake --build "$src/build/custom"
+          cmake --build "$src/build/custom" --target verify
+          python3 tools/factory_core/compare_factory_control.py "$src" "$PWD/factory-reference/build/compare/servo42c.elf" "$src/build/custom/servo42c.elf" > control-parity.log
+          cat control-parity.log
+          grep -F 'PASS: 96 motion_timer_irq comparisons' control-parity.log
+          grep -F 'PASS: 96 current_adc_irq comparisons' control-parity.log
       - name: Check reconstructed original against exact application reference
         working-directory: factory-upstream/assembly
         run: python3 build.py
@@ -52,10 +60,10 @@ jobs:
         run: |
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
-          python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA"
-          cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" factory-core-artifacts/
+          python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate
+          cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" control-parity.log factory-core-artifacts/
           cp "$src/tools/config_editor.py" factory-core-artifacts/
-          cp tools/factory_core/factory_studio.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/README.md factory-core-artifacts/
+          cp tools/factory_core/factory_studio.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
           python3 tools/factory_core/test_factory_studio.py
       - uses: actions/upload-artifact@v4
         with:
@@ -88,6 +96,8 @@ jobs:
           m=json.loads((p/'FACTORY-CORE-BUILD.json').read_text())
           h=p/'FACTORY-CORE-R02-application.hex'
           assert m['integration_commit']==os.environ['GITHUB_SHA']
+          assert m['trajectory_profiles'] is True and m['travel_limits'] is False
+          assert m['control_model_parity'] is True and m['compiler_configuration']=='control-native-lto'
           assert m['upstream_commit']=='8b8e51611a0a497b6cec638fbcdfb0de16a47391'
           assert hashlib.sha256(h.read_bytes()).hexdigest()==m['hex_sha256']
           assert hashlib.sha256(decode(h.read_text())).hexdigest()==m['application_sha256']
