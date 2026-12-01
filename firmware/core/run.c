@@ -8,7 +8,7 @@ bool os_run_init(os_run *r,const os_board_io *io,const os_drive_config *cfg,cons
     *r=(os_run){0};os_gate_close(&r->gate,io);return os_drive_init(&r->drive,cfg,offsets);
 }
 void os_run_disable(os_run *r,const os_board_io *io){
-    r->boot_hold_pending=false;
+    r->boot_hold_pending=false;r->supply_dips=0;
     /* An immediate re-arm must not reuse the last active pulse target.
      * Require a fresh ADC completion and an output-disabled position tick. */
     if(r->drive.control.state==OS_ACTIVE){r->tick_seen=false;r->adc_good=false;}
@@ -48,24 +48,36 @@ void os_run_tick(os_run *r,const os_board_io *io,uint32_t now,uint16_t angle,boo
     if(!r->adc_good)r->drive.control.healthy_ms=0;
     if(r->drive.control.state!=OS_ACTIVE)close_gate(r,io);
 }
-void os_run_adc(os_run *r,const os_board_io *io,bool enable,bool angle_valid,uint16_t angle,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1){
+/* Factory threshold remains 745. Never drive from an out-of-range supply
+ * sample. Only 16 codes below it may be a narrow transient; after three
+ * consecutive samples (150 us nominal) latch the fault. Deep undervoltage,
+ * invalid acquisition, rail and overcurrent are immediate trips. */
+__attribute__((noinline)) bool os_run_feedback(os_run *r,const os_board_io *io,bool enable,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1,os_pair *fb){
     r->adc_count++;r->adc_seen=true;os_run_enable(r,io,enable);
-    os_pair fb;
-    /* Factory waits for motor supply with the output off. Validate both
-     * current channels even in that state; only the low-supply condition
-     * itself is nonfaulting. Never allow arming or calibration on low supply. */
     bool supply=scale>=745u;
-    bool feedback=os_drive_feedback(&r->drive,valid,supply?scale:745u,slot2,slot1,&fb);
+    bool feedback=os_drive_feedback(&r->drive,valid,supply?scale:745u,slot2,slot1,fb);
     r->adc_good=feedback&&supply;
-    if(!r->adc_good){
-        if(!feedback||r->gate.enabled||r->drive.control.state==OS_ACTIVE)trip(r,io,OS_F_ELECTRICAL);
-        return;
-    }
+    if(r->adc_good){r->supply_dips=0;return true;}
+    r->drive.control.healthy_ms=0;
+    if(!feedback){trip(r,io,OS_F_ELECTRICAL);return false;}
+    if(r->gate.enabled){
+        os_pwm_compare off;os_pwm_inactive(&off);
+        if(scale<729u||++r->supply_dips>=3u||!os_gate_update(&r->gate,io,true,&off))trip(r,io,OS_F_ELECTRICAL);
+    }else r->supply_dips=0;
+    return false;
+}
+void os_run_commutate(os_run *r,const os_board_io *io,bool angle_valid,uint16_t angle,uint16_t scale,os_pair fb){
+    if(r->drive.pending_fault){close_gate(r,io);return;}
+    if(!r->adc_good)return;
     if(!angle_valid&&(r->gate.enabled||r->teaching||r->reference_confirmed)){trip(r,io,OS_F_ENCODER);return;}
     if(r->drive.control.state!=OS_ACTIVE||!r->gate.enabled)return;
     os_pwm_compare p;
-    if(!os_drive_current_checked(&r->drive,enable,angle_valid,angle,scale,fb,&p)){close_gate(r,io);return;}
-    if(!os_gate_update(&r->gate,io,enable,&p))trip(r,io,OS_F_ELECTRICAL);
+    if(!os_drive_current_checked(&r->drive,r->enable,angle_valid,angle,scale,fb,&p)){close_gate(r,io);return;}
+    if(!os_gate_update(&r->gate,io,r->enable,&p))trip(r,io,OS_F_ELECTRICAL);
+}
+void os_run_adc(os_run *r,const os_board_io *io,bool enable,bool angle_valid,uint16_t angle,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1){
+    os_pair fb;
+    if(os_run_feedback(r,io,enable,valid,scale,slot2,slot1,&fb))os_run_commutate(r,io,angle_valid,angle,scale,fb);
 }
 bool os_run_confirm_reference(os_run *r,int32_t position){
     const os_limits *l=&r->drive.control.limits;

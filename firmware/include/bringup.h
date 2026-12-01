@@ -10,6 +10,7 @@ typedef struct {
 } os_bench;
 /* flags: bit0 calibrated angle valid, bit1 raw angle valid,
  * bit2 electrical enable input level (not interpreted), bit3 ADC sample valid. */
+uint8_t os_bench_payload(os_controller *c,const os_bench *b,const uint8_t *in,uint8_t *out);
 size_t os_bench_dispatch(os_controller *c,const os_bench *b,const uint8_t *in,size_t n,uint8_t *out);
 /* Lifetime statistics from valid-width DMA completions. */
 #define OS_GET_ADC_STATS 54u

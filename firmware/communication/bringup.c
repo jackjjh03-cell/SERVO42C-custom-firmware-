@@ -1,12 +1,16 @@
 #include "bringup.h"
-size_t os_bench_dispatch(os_controller *c,const os_bench *b,const uint8_t *in,size_t n,uint8_t *out){
-    if(n!=8u||in[4]!=OS_GET_BENCH)return os_dispatch(c,in,n,out);
-    if(!os_frame_valid(in,n))return 0;
+uint8_t os_bench_payload(os_controller *c,const os_bench *b,const uint8_t *in,uint8_t *out){
+    if(in[4]!=OS_GET_BENCH)return os_dispatch_payload(c,in,out);
     uint8_t *p=out+6;p[0]=OS_OK;
+    if(in[5]){p[0]=OS_BAD_LENGTH;return 1;}
     _Static_assert(offsetof(os_bench,scale)==28 && offsetof(os_bench,board_status)==44 &&
                    offsetof(os_bench,flags)==46,"bench wire layout");
     os_wire_copy(p+1,b,47u);
-    return os_frame_reply(in,out,48);
+    return 48;
+}
+size_t os_bench_dispatch(os_controller *c,const os_bench *b,const uint8_t *in,size_t n,uint8_t *out){
+    if(!os_frame_valid(in,n))return 0;
+    return os_frame_reply(in,out,os_bench_payload(c,b,in,out));
 }
 
 static void inc(volatile uint32_t *v){if(*v!=UINT32_MAX)++*v;}

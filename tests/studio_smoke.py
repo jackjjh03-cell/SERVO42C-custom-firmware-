@@ -125,12 +125,23 @@ def main():
             for mode in (5,1,2,3,4,0):
                 app.mode_choice.set(module.MODE_LABELS[mode]);app.choose_mode()
                 assert app.motion_panels[mode].grid_info()
+                assert bool(app.increment_row.winfo_manager())==(mode==1)
+                assert not app.motion_buttons[2] and not app.motion_buttons[3]
+                assert not app.config_sections["PID"].winfo_manager()
                 assert all(not panel.grid_info() for key,panel in app.motion_panels.items() if key!=mode)
                 assert all(str(button.cget("state"))=="disabled" for button in app.motion_buttons[mode])
                 if mode!=0:assert str(app.arm_button.cget("state"))=="disabled"
                 if mode!=app.snapshot[0]["mode"]:
                     app.apply_operating_mode()
                     until(lambda:app.snapshot[0]["mode"]==mode and app.future is None)
+                if mode in (2,3):
+                    calls=[];original=app.quick_motion
+                    try:
+                        app.quick_motion=lambda m,d:calls.append((m,d))
+                        app.step_increment.set("Hold") # Hidden position selection must not consume clicks.
+                        app.dashboard_jog(-1);app.dashboard_jog(1)
+                        assert calls==[(mode,-1),(mode,1)]
+                    finally:app.quick_motion=original;app.step_increment.set("10")
             app.navigate_workspace("Dashboard")
             app.open_calibration();until(lambda:app.cal_checks is not None)
             assert app.cal_tree.get_children()

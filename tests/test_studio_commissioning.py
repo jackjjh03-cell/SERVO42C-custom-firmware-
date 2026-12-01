@@ -197,6 +197,14 @@ class CommissioningTests(unittest.TestCase):
         self.assertEqual(c.sweep_checks([("External enable",False,""),("Current feedback",False,"")],{"flags":64}),[("External enable",True,""),("Current feedback",False,"")])
 
 class DashboardMotionTests(unittest.TestCase):
+    def test_pc_enable_preserves_selected_velocity(self):
+        d=ConfigurationController(flags=172,faults=0);d.generation=1
+        d.mode=2
+        d.status=lambda:dict(state=0,mode=2,faults=0,position_lost=False)
+        with patch("studio.commissioning.arm_motor",return_value=(d.status(),d.run_status())) as arm:
+            c.enable_pc_control(d,mode=2)
+            arm.assert_called_once_with(d)
+        self.assertEqual(d.writes,[])
     def test_full_step_geometry_and_direction(self):
         d=ConfigurationController()
         with patch("studio.commissioning.directional_motion") as move:

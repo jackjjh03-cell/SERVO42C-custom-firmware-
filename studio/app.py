@@ -166,7 +166,7 @@ class Studio:
         self.dashboard_stop=ttk.Button(buttons,text="STOP / Disable",command=self.disable,style="Stop.TButton")
         self.dashboard_stop.grid(row=0,column=2,sticky="ew",padx=(3,0))
         for i in range(3):buttons.columnconfigure(i,weight=1)
-        jogrow=ttk.Frame(self.dashboard_motion);jogrow.pack(fill="x",pady=(0,5))
+        jogrow=ttk.Frame(self.dashboard_motion);self.increment_row=jogrow;jogrow.pack(fill="x",pady=(0,5))
         ttk.Label(jogrow,text="Increment (full steps)").pack(side="left")
         self.increment_picker=ttk.Combobox(jogrow,textvariable=self.step_increment,values=("Hold","1","5","10","25","50","100","200"),state="readonly",width=7)
         self.increment_picker.pack(side="left",padx=4)
@@ -202,11 +202,8 @@ class Studio:
                 ttk.Label(panel,text="Duration (ms)").pack(side="left")
                 ttk.Entry(panel,textvariable=self.lease,width=8).pack(side="left",padx=4)
             else:ttk.Label(panel,text="Continuous until stopped; link loss does not stop it.").pack(side="left")
-            for direction,label in ((-1,"Reverse"),(1,"Forward")):
-                run_button=ttk.Button(panel,text=label,command=lambda m=mode,d=direction:self.quick_motion(m,d))
-                run_button.pack(side="left",padx=3);self.motion_buttons[mode].append(run_button)
-            stop=ttk.Button(panel,text="Stop rotation",command=lambda m=mode:self.stop_motion(m))
-            stop.pack(side="left",padx=4);self.motion_buttons[mode].append(stop)
+            # Dashboard direction buttons serve these modes too. The single
+            # STOP / Disable remains available regardless of mode.
         panel=self.motion_panels[4]
         ttk.Label(panel,text="Torque (raw)").pack(side="left")
         ttk.Entry(panel,textvariable=self.torque,width=7).pack(side="left",padx=3)
@@ -361,8 +358,9 @@ class Studio:
         self.motor_current_picker.pack(side="left",padx=5)
         ttk.Label(self.motor_current_row,text="Use Apply settings or Save settings above.").pack(side="left",padx=4)
         self.refresh_motor_current()
-        for name in ("Drive","Motion","Protection","PID","Travel"):
+        for name in ("Drive","Motion","Protection","Travel"):
             self.config_sections[name].pack(fill="x",pady=(0,6))
+        ttk.Button(content,text="Edit position-loop gains in PID tuning",command=lambda:self.navigate_workspace("PID tuning")).pack(anchor="w",pady=(0,6))
         ttk.Label(content,text="Settings affect real hardware. Readbacks show applied RAM; flash save is separate. Setup inhibits output; explicit Arm releases inhibit. PID and motion previews are available in the existing Tuning and Motion views.",wraplength=700).pack(anchor="w",pady=4)
         ttk.Label(content,text="Factory settings not yet implemented: UART baud/address, STEP/DIR interpolation, automatic origin return, display sleep, separate hold current. Actual current in amperes not calibrated.",wraplength=700).pack(anchor="w",pady=4)
 
@@ -1145,7 +1143,11 @@ class Studio:
         active=bool(r["flags"]&1)
         ready=available and not s.get("faults") and not r["pending_fault"] and r["flags"]&12==12
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())
-        serial_motion=ready and active and s.get("mode")==1 and r["flags"]&47==47
+        serial_motion=ready and active and s.get("mode") in (1,2,3) and s.get("mode")==selected and r["flags"]&47==47
+        # The increment/hold selector applies only to UART Position.
+        if selected==1:
+            if not self.increment_row.winfo_manager():self.increment_row.pack(fill="x",pady=(0,5),before=self.motion_panels[1].master)
+        else:self.increment_row.pack_forget()
         self.dashboard_enable.configure(state="normal" if ready and not active else "disabled")
         for button in (self.dashboard_reverse,self.dashboard_forward):button.configure(state="normal" if serial_motion else "disabled")
         self.dashboard_stop.configure(state="normal" if self.connected else "disabled")
@@ -1154,7 +1156,9 @@ class Studio:
             hint="Fault {} / pending {} — ".format(s["faults"],r["pending_fault"])
             hint+=("calibration required." if s["faults"]==8 and not r["flags"]&8 else "open Diagnostics.")
         elif not ready:hint="Calibration or current feedback unavailable."
-        elif active:hint="Output ON — "+("Hold: release to stop; numeric increment: one move per click." if serial_motion else "use the selected mode controls below.")
+        elif active:
+            detail={1:"Hold: release to stop; numeric increment: one move per click.",2:"Direction buttons start continuous rotation; STOP disables output.",3:"Direction buttons start a timed jog; STOP disables output."}
+            hint="Output ON — "+(detail[s["mode"]] if serial_motion else "use the selected mode controls.")
         elif selected!=s.get("mode"):hint="Enable PC control for dashboard motion, or use Motor setup for external control."
         else:hint="Output OFF — Enable PC control for dashboard motion."
         self.dashboard_hint.set(hint)
@@ -1162,20 +1166,25 @@ class Studio:
     def enable_pc_control(self):
         needs_zero=bool(self.snapshot and (self.snapshot[0]["position_lost"] or not self.snapshot[1]["flags"]&32))
         extra="\n\nConfirm the motor is stationary and uncoupled and its present shaft position may be set to local zero. This is not allowed with travel limits." if needs_zero else ""
-        if not messagebox.askyesno("Enable PC control","Temporarily select UART Position and enable dashboard step/jog (no rotation yet). Confirm clearance, appropriate current and independent hardware stop. External EN may be ignored in Hold."+extra):return
+        selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+        mode=selected if selected in (1,2,3) else 1
+        if not messagebox.askyesno("Enable PC control","Select {} and enable dashboard motion (no rotation command yet). Confirm clearance, appropriate current and independent hardware stop. External EN may be ignored in Hold.".format(MODE_LABELS[mode])+extra):return
         def done(monitor):
             family,submode=mode_selection(monitor[0]["mode"]);self.mode_family.set(family);self.uart_mode.set(submode)
             self.update_monitor(monitor);self.message.set("PC control enabled. Use Dashboard direction buttons.")
-        self.submit(lambda c:commissioning.enable_pc_control(c,needs_zero,mode=1),done)
+        self.submit(lambda c:commissioning.enable_pc_control(c,needs_zero,mode=mode),done)
 
     def dashboard_jog(self,direction):
-        if not self.snapshot or self.snapshot[0]["mode"]!=1:return
+        if not self.snapshot:return
+        mode=self.snapshot[0]["mode"]
+        if mode in (2,3):self.quick_motion(mode,direction);return
+        if mode!=1:return
         if self.step_increment.get()=="Hold":return # keyboard invoke cannot latch continuous motion
         steps=int(self.step_increment.get())
         self.submit(lambda c:commissioning.step_increment(c,steps,direction),lambda result:self.message.set(result))
 
     def start_dashboard_press(self,event,direction):
-        if self.step_increment.get()!="Hold":return None # normal ttk click, exactly one finite move
+        if not self.snapshot or self.snapshot[0]["mode"]!=1 or self.step_increment.get()!="Hold":return None # normal ttk click
         if str(event.widget.cget("state"))=="disabled" or self.jog_press is not None:return "break"
         if not self.device_version or self.device_version[:3]<(0,1,17):
             self.message.set("Hold requires MOTOR firmware 0.1.17 or newer.");return "break"
@@ -1199,7 +1208,7 @@ class Studio:
     def end_dashboard_press(self,event=None):
         if self.jog_press is not None:
             self.cancel_dashboard_press();return "break"
-        if self.step_increment.get()=="Hold":return "break"
+        if self.snapshot and self.snapshot[0]["mode"]==1 and self.step_increment.get()=="Hold":return "break"
         return None
 
     def cancel_dashboard_press(self,event=None):

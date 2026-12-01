@@ -259,7 +259,7 @@ def zero_reference(client):
 
 def enable_pc_control(client,allow_local_zero=False,mode=3):
     """Explicit handover to UART motion; no write on failed preflight."""
-    if mode not in (1,3):raise ValueError('Invalid PC control mode.')
+    if mode not in (1,2,3):raise ValueError('Invalid PC control mode.')
     status,run=client.status(),client.run_status()
     if status["faults"] or run["pending_fault"] or not run["flags"]&12==12:
         raise ValueError("Cannot enable PC control: fault {} / pending {}. Calibration and current feedback must be valid. Use Calibration or Diagnostics.".format(status["faults"],run["pending_fault"]))

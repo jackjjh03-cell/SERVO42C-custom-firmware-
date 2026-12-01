@@ -29,8 +29,7 @@ _Static_assert(offsetof(os_motion_config,speed)==0 && offsetof(os_motion_config,
 __attribute__((noinline)) void os_wire_copy(void *dst,const void *src,size_t n){
     uint8_t *d=dst;const uint8_t *s=src;while(n--)*d++=*s++;
 }
-size_t os_dispatch(os_controller *c,const uint8_t *in,size_t n,uint8_t *out){
-    if(!os_frame_valid(in,n))return 0;
+uint8_t os_dispatch_payload(os_controller *c,const uint8_t *in,uint8_t *out){
     uint8_t len=1u, *p=out+6;
     p[0]=OS_OK;
     if(in[4]!=OS_SET_CONFIG && in[4]!=OS_SET_PID && in[4]!=OS_SET_MOTION && in[5]!=0u) p[0]=OS_BAD_LENGTH;
@@ -68,7 +67,11 @@ size_t os_dispatch(os_controller *c,const uint8_t *in,size_t n,uint8_t *out){
         p[13]=(uint8_t)c->moving;len=14;break;
     default:p[0]=OS_UNSUPPORTED;break;
     }
-    return os_frame_reply(in,out,len);
+    return len;
+}
+size_t os_dispatch(os_controller *c,const uint8_t *in,size_t n,uint8_t *out){
+    if(!os_frame_valid(in,n))return 0;
+    return os_frame_reply(in,out,os_dispatch_payload(c,in,out));
 }
 __attribute__((noinline)) bool os_frame_valid(const uint8_t *in,size_t n){
     return n>=8u&&in[0]==0xa5u&&in[1]==0x5au&&in[2]==OS_PROTO_VERSION&&

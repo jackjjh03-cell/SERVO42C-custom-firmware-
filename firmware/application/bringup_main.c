@@ -49,12 +49,15 @@ static size_t acquisition_reply(const uint8_t *in,size_t n,uint8_t *out){
     for(unsigned i=0;i<sizeof addr/sizeof addr[0];i++)os_wire_put32(out+7+4*i,REG(addr[i]));
     return os_frame_reply(in,out,37);
 }
-static size_t calibration_reply(const uint8_t *in,size_t n,uint8_t *out){
+/* Fixed-size read-only records share the framing/admission path. */
+static __attribute__((noinline)) size_t snapshot_reply(const uint8_t *in,size_t n,uint8_t *out,const void *data,uint8_t bytes){
     if(!os_frame_valid(in,n))return 0;
-    out[6]=OS_OK;
     if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
+    out[6]=OS_OK;os_wire_copy(out+7,data,bytes);return os_frame_reply(in,out,(uint8_t)(bytes+1u));
+}
+static size_t calibration_reply(const uint8_t *in,size_t n,uint8_t *out){
     _Static_assert(offsetof(os_calibration_check,flags)==12,"calibration wire layout");
-    os_wire_copy(out+7,&calibration,13u);return os_frame_reply(in,out,14);
+    return snapshot_reply(in,n,out,&calibration,13u);
 }
 static uint32_t fast_budget;
 static bool input_enabled(void){return os_effective_enable(&run,os_enable_permission(session.enable_high,(REG(0x40020d44u)&128u)!=0u));}
@@ -88,12 +91,8 @@ static bool timing_end(unsigned index,uint32_t start){
     return os_timing_record_limit(&timing[index],period,index?period:fast_budget,start,end,wrapped);
 }
 static size_t timing_reply(const uint8_t *in,size_t n,uint8_t *out){
-    if(!os_frame_valid(in,n))return 0;
-    out[6]=OS_OK;
-    if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
     _Static_assert(sizeof(os_timing_stat)==8 && offsetof(os_timing_stat,overruns)==4,"timing wire layout");
-    os_wire_copy(out+7,timing,24u);
-    return os_frame_reply(in,out,25);
+    return snapshot_reply(in,n,out,timing,24u);
 }
 static void service_enable_edge(void){
     if(os_board_enable_irq_take(&io)&&session.enable_high!=OS_EN_HOLD){
@@ -123,10 +122,7 @@ static void capture_failure(uint32_t reason,uint32_t dma_status){
     failure_electrical[7]=REG(0x400024b0u);
 }
 static size_t failure_reply(const uint8_t *in,size_t n,uint8_t *out){
-    if(!os_frame_valid(in,n))return 0;
-    out[6]=OS_OK;if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
-    os_wire_copy(out+7,failure,44u);
-    return os_frame_reply(in,out,45);
+    return snapshot_reply(in,n,out,failure,44u);
 }
 static size_t electrical_reply(const uint8_t *in,size_t n,uint8_t *out){
     if(!os_frame_valid(in,n))return 0;
@@ -198,15 +194,16 @@ void current_irq(void){
     (void)os_feedback_dma_complete(&io);
 #if OS_MOTOR_RUNTIME
     service_enable_edge();
-    /* OPEN and calibration command the electrical phase independently of
-     * the encoder. Keep their safety monitoring on the 1 ms tick.
-     * An invalid electrical sample must reach the shutdown path before SPI. */
-    if(run.gate.enabled&&run.drive.control.mode!=OS_OPEN_LOOP&&!(sweep.flags&OS_CAL_ACTIVE)&&
-       adc_valid&&sample.scale>=745u&&sample.slot1>0u&&sample.slot1<4095u&&
-       sample.slot2>0u&&sample.slot2<4095u){read_encoder();service_enable_edge();}
+    /* Validate measured current and supply before any SPI wait. Reuse that
+     * exact feedback for commutation; do not read or regulate a bad sample. */
     if(sweep.flags&OS_CAL_ACTIVE)os_cal_adc(&sweep,&run,&io,input_enabled(),(bench.flags&2u)!=0u,adc_valid,(uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1);
-    else os_run_adc(&run,&io,input_enabled(),(bench.flags&1u)!=0u,bench.cal_angle,adc_valid,
-               (uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1);
+    else{
+        os_pair fb;
+        if(os_run_feedback(&run,&io,input_enabled(),adc_valid,(uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1,&fb)){
+            if(run.gate.enabled&&run.drive.control.mode!=OS_OPEN_LOOP){read_encoder();service_enable_edge();os_run_enable(&run,&io,input_enabled());}
+            os_run_commutate(&run,&io,(bench.flags&1u)!=0u,bench.cal_angle,(uint16_t)sample.scale,fb);
+        }
+    }
     /* A single pending sample may be due to foreground/position latency.
      * Process it immediately; repeated backlog means no sustainable margin.
      * Genuine DMA error states are handled by the next IRQ, not mislabelled
@@ -215,8 +212,9 @@ void current_irq(void){
     if(run.drive.pending_fault&OS_F_ELECTRICAL){
         /* Preserve the triggering sample; do not mistake a later normal
          * idle reading for the cause of the original electrical fault. */
-        uint32_t reason=status!=5u?1u:!adc_valid?2u:sample.scale<745u?3u:
-            (!sample.slot1||!sample.slot2||sample.slot1==4095u||sample.slot2==4095u)?(gate_before?12u:16u):gate_before?15u:fast?14u:13u;
+        uint32_t reason=status!=5u?1u:!adc_valid?2u:
+            (!sample.slot1||!sample.slot2||sample.slot1==4095u||sample.slot2==4095u)?(gate_before?12u:16u):
+            sample.scale<745u?3u:gate_before?15u:fast?14u:13u;
         capture_failure(reason,status);
     }else if(run.drive.pending_fault&OS_F_ENCODER)capture_failure(5u,status);
     if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE)){
@@ -400,7 +398,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=23;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=24;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -495,7 +493,8 @@ void os_target_main(void){
              * DMA and motor IRQs masked. Calibration replies likewise frame
              * outside the motor owner lock. */
             bool cal_command=!upload.active&&((in[4]>=OS_CAL_START&&in[4]<=OS_CAL_STOP)||in[4]==OS_CAL_READINESS);
-            if(cal_command&&!os_frame_valid(in,n))continue;
+            if(!os_frame_valid(in,n))continue;
+            bool payload=cal_command;
             m=lock();
             uint32_t start=timing_start();
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
@@ -503,23 +502,19 @@ void os_target_main(void){
 #if OS_MOTOR_RUNTIME
             if(cal_command)len=os_cal_payload(&sweep,&run,&io,ticks,(bench.flags&2u)!=0u,bench.raw_angle,in,out);
             else if((sweep.flags&OS_CAL_ACTIVE)&&in[4]!=OS_GET_BENCH){
-                if(os_frame_valid(in,n)){
-                    if(in[4]==OS_DISABLE&&!in[5]){os_cal_stop(&sweep,&run,&io,false);out[6]=OS_OK;}
-                    else out[6]=OS_REJECTED;
-                    len=os_frame_reply(in,out,1);
-                }else len=0;
+                if(in[4]==OS_DISABLE&&!in[5]){os_cal_stop(&sweep,&run,&io,false);out[6]=OS_OK;}
+                else out[6]=OS_REJECTED;
+                payload=true;len=1;
             }
             else if(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_ABORT){
                 if(in[4]>=OS_LUT_STATUS)len=os_lut_dispatch(&upload,&session,&flash,&store,&calibration,0,false,in,n,out);
                 else if(status==OS_BOARD_OK)len=storage_request(in,n,out);
-                else if(os_frame_valid(in,n)){out[6]=OS_REJECTED;len=os_frame_reply(in,out,1);}else len=0;
+                else{out[6]=OS_REJECTED;payload=true;len=1;}
             }
             else if(upload.active&&in[4]!=OS_GET_BENCH){
-                if(os_frame_valid(in,n)){
-                    if(in[4]==OS_DISABLE&&!in[5]){upload.active=false;os_run_disable(&run,&io);out[6]=OS_OK;}
-                    else out[6]=OS_REJECTED;
-                    len=os_frame_reply(in,out,1);
-                }else len=0;
+                if(in[4]==OS_DISABLE&&!in[5]){upload.active=false;os_run_disable(&run,&io);out[6]=OS_OK;}
+                else out[6]=OS_REJECTED;
+                payload=true;len=1;
             }
             else if(in[4]>=OS_TRACE_START&&in[4]<=OS_TRACE_READ)len=os_trace_dispatch(&trace,in,n,out);
             else if(in[4]==30u)len=timing_reply(in,n,out);
@@ -534,12 +529,17 @@ void os_target_main(void){
             else
 #endif
 #if OS_MOTOR_RUNTIME
-            if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=23;out[10]=0;len=os_frame_reply(in,out,5);
+            if(in[4]==OS_HELLO){
+                payload=true;len=1;out[6]=OS_BAD_LENGTH;
+                if(!in[5]){out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=24;out[10]=0;len=5;}
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
-            else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
-            else len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);
+            else{
+                payload=true;
+                if(in[4]==OS_GET_BENCH||in[4]==OS_STATUS)len=os_bench_payload(&run.drive.control,&bench,in,out);
+                else if(status==OS_BOARD_OK)len=os_run_payload(&run,&io,in,out);
+                else{out[6]=OS_UNSUPPORTED;len=1;}
+            }
 #else
             m=lock();len=diagnostic_request(status,in,n,out);unlock(m);
 #endif
@@ -553,7 +553,7 @@ void os_target_main(void){
             if(in[4]!=OS_SAVE_SETTINGS&&!(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH)&&timing_end(2,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){timing_trip(11u);os_cal_stop(&sweep,&run,&io,false);}
             if(trace.running&&(!run.gate.enabled||run.drive.pending_fault||run.drive.control.live_pid))trace.unqualified=true;
             unlock(m);
-            if(cal_command)len=os_frame_reply(in,out,(uint8_t)len);
+            if(payload)len=os_frame_reply(in,out,(uint8_t)len);
             if(len){m=lock();(void)os_uart_send(&uart,&io,out,len);unlock(m);}
 #else
             if(len){m=lock();(void)os_uart_send(&uart,&io,out,len);unlock(m);}

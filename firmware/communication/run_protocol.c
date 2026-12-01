@@ -1,7 +1,5 @@
 #include "run_protocol.h"
-size_t os_run_dispatch(os_run *r,const os_board_io *io,const uint8_t *in,size_t n,uint8_t *out){
-    if(n>=5u&&in[4]<=OS_GET_CONTROL&&in[4]!=OS_DISABLE&&in[4]!=OS_ACK)return os_dispatch(&r->drive.control,in,n,out);
-    if(!os_frame_valid(in,n))return 0;
+uint8_t os_run_payload(os_run *r,const os_board_io *io,const uint8_t *in,uint8_t *out){
     uint8_t len=1u,*p=out+6;p[0]=OS_OK;
     os_controller *c=&r->drive.control;
     switch(in[4]){
@@ -92,7 +90,11 @@ size_t os_run_dispatch(os_run *r,const os_board_io *io,const uint8_t *in,size_t 
         if(in[5]){p[0]=OS_BAD_LENGTH;break;}
         os_wire_put32(p+1,(uint32_t)c->requested_torque);os_wire_put32(p+5,(uint32_t)(c->mode==OS_TORQUE?c->demand:0));
         os_wire_put16(p+9,c->torque_ms);p[11]=c->torque_cutoff;len=12;break;
-    default:return os_dispatch(c,in,n,out);
+    default:return os_dispatch_payload(c,in,out);
     }
-    return os_frame_reply(in,out,len);
+    return len;
+}
+size_t os_run_dispatch(os_run *r,const os_board_io *io,const uint8_t *in,size_t n,uint8_t *out){
+    if(!os_frame_valid(in,n))return 0;
+    return os_frame_reply(in,out,os_run_payload(r,io,in,out));
 }

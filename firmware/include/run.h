@@ -10,13 +10,18 @@ typedef struct {
     uint32_t last_tick, adc_count, last_count, missed_ticks;
     bool tick_seen, adc_seen, adc_good, enable, reference_confirmed;
     bool teaching,software_hold,boot_hold_pending;
-    uint8_t captured;
+    uint8_t captured, supply_dips;
     int32_t taught_min, taught_max;
 } os_run;
 /* Software may inhibit physical permission, never override a physical stop. */
 static inline bool os_effective_enable(const os_run *r,bool physical){return physical&&!r->software_hold;}
 bool os_run_init(os_run *r,const os_board_io *io,const os_drive_config *cfg,const os_offsets *offsets);
 void os_run_tick(os_run *r,const os_board_io *io,uint32_t now,uint16_t angle,bool valid,uint16_t pulse,bool enable,bool reference,bool travel);
+/* Shared acquisition admission for normal and calibration control. A narrow
+ * supply dip blanks PWM immediately; only a persistent dip latches. */
+bool os_run_feedback(os_run *r,const os_board_io *io,bool enable,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1,os_pair *fb);
+/* Use only the feedback returned by the same successful admission. */
+void os_run_commutate(os_run *r,const os_board_io *io,bool angle_valid,uint16_t angle,uint16_t scale,os_pair fb);
 void os_run_adc(os_run *r,const os_board_io *io,bool enable,bool angle_valid,uint16_t angle,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1);
 bool os_run_select_mode(os_run *r,os_mode mode);
 bool os_run_ack(os_run *r);

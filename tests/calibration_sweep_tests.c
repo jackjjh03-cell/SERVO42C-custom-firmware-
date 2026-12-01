@@ -103,7 +103,29 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
         if(i%100u==0)assert(cmd(&s,&r,&io,i,OS_CAL_STATUS,0)==OS_OK);
         os_cal_tick(&s,&r,&io,i,true,true,16380);
     }
-    assert(r.gate.enabled);os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
+    assert(r.gate.enabled);
+    os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
+    assert(s.flags==OS_CAL_ACTIVE&&r.gate.enabled&&!r.adc_good&&!r.drive.pending_fault);
+    for(unsigned j=2;j<6;j++)assert(m.regs[j]==1200u);
+    os_cal_adc(&s,&r,&io,true,true,true,745,2048,2048);
+    assert(r.gate.enabled&&r.adc_good);
+    for(unsigned i=0;i<3;i++)os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
+    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.drive.pending_fault==OS_F_ELECTRICAL);
+    /* A recovered shallow dip while collecting a knot must discard the
+     * partial sample window, not contaminate the calibration table. */
+    init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
+    for(unsigned i=1;i<=1705;i++){
+        for(unsigned j=0;j<20;j++)os_cal_adc(&s,&r,&io,true,true,true,1321,2048,2048);
+        if(i%100u==0)assert(cmd(&s,&r,&io,i,OS_CAL_STATUS,0)==OS_OK);
+        os_cal_tick(&s,&r,&io,i,true,true,16380);
+    }
+    assert(r.gate.enabled&&s.samples==5u&&s.wait==0u);
+    os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
+    assert(s.samples==0&&s.sum==0&&s.wait==49u&&!r.drive.pending_fault);
+    os_cal_adc(&s,&r,&io,true,true,true,1321,2048,2048);
+    assert(r.gate.enabled&&r.adc_good);
+    /* Replay reported powered rail incident, not an undervoltage event. */
+    os_cal_adc(&s,&r,&io,true,true,true,1321,4095,4095);
     assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.drive.pending_fault==OS_F_ELECTRICAL);
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
     os_cal_adc(&s,&r,&io,true,false,true,744,2048,2048);

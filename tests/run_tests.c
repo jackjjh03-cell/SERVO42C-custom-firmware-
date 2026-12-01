@@ -297,8 +297,31 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     tick(&r,&io,101,true);assert(!os_run_arm(&r,&io));
     for(unsigned i=102;i<=200;i++)tick(&r,&io,i,true);
     assert(os_run_arm(&r,&io));
-    os_run_adc(&r,&io,true,true,0,true,744,2048,2048);
-    closed(&r,&m);tick(&r,&io,201,true);assert(r.drive.control.faults==OS_F_ELECTRICAL);
+    /* Brief shallow dips blank PWM, without a latch or invalid phase. */
+    for(unsigned i=0;i<2;i++){
+        os_run_adc(&r,&io,true,true,0,true,744,2048,2048);
+        assert(r.gate.enabled&&!r.adc_good&&!r.drive.pending_fault);
+        for(unsigned j=2;j<6;j++)assert(m.v[j]==1200u);
+    }
+    tick(&r,&io,201,true);assert(r.gate.enabled&&r.adc_good&&!r.drive.control.faults);
+    for(unsigned i=0;i<3;i++)os_run_adc(&r,&io,true,true,0,true,729,2048,2048);
+    closed(&r,&m);tick(&r,&io,202,true);assert(r.drive.control.faults==OS_F_ELECTRICAL);
+    /* A series of isolated threshold crossings must not latch. Every low
+     * sample still commands inactive compares, never a clamped drive scale. */
+    start(&r,&io,0);
+    for(unsigned i=0;i<100;i++){
+        os_run_adc(&r,&io,true,true,0,true,744,2048,2048);
+        assert(r.gate.enabled&&!r.adc_good&&!r.drive.pending_fault);
+        for(unsigned j=2;j<6;j++)assert(m.v[j]==1200u);
+        os_run_adc(&r,&io,true,true,0,true,745,2048,2048);
+        assert(r.gate.enabled&&r.adc_good&&!r.drive.pending_fault);
+    }
+    /* Deep supply loss, rail or overcurrent never use the transient grace. */
+    for(unsigned kind=0;kind<4;kind++){
+        start(&r,&io,0);
+        os_run_adc(&r,&io,true,true,0,kind!=3,kind==0?728:744,kind==1?4095:kind==2?1400:2048,2048);
+        assert(r.drive.pending_fault==OS_F_ELECTRICAL);closed(&r,&m);
+    }
     /* Missing motor supply cannot excuse rails, excessive current or DMA errors. */
     for(unsigned kind=0;kind<3;kind++){
         assert(os_run_init(&r,&io,&cfg,&offsets));r.software_hold=true;

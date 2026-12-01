@@ -26,5 +26,7 @@ size_t os_frame_reply(const uint8_t *in,uint8_t *out,uint8_t len);
 /* Complete frame in, response frame out. Returns zero for malformed frame.
  * Input and output must not overlap. Caller must supply OS_FRAME_MAX bytes out.
  * Stream framing, UART ISR, and exclusive control ownership are not wired yet. */
+/* Payload dispatch only after full frame validation; returns payload length. */
+uint8_t os_dispatch_payload(os_controller *c,const uint8_t *in,uint8_t *out);
 size_t os_dispatch(os_controller *c,const uint8_t *in,size_t n,uint8_t *out);
 #endif
