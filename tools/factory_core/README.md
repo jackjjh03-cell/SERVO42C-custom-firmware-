@@ -21,7 +21,7 @@ python -m pip install pyserial
 python tools/factory_core/factory_studio.py COM12 --baud 115200 --address 0xE0
 ```
 
-Or append `--dump` for a copyable report. The companion uses R02's 0x8D read-only diagnostics. It offers explicit persistent current, microsteps, EN, direction, protection, interpolation and raw tuning changes only with disabled CR_UART and idle motion, with readback. No automatic enable, move, calibration, saved-motion or mode-changing commands are sent. Calibration and normal holding/motion remain the factory controller's responsibility. No write is automatically retried. The GUI does not yet provide the custom Studio's advanced motion, tuning and trace features. The separate custom source remains available for subsequent integration.
+Or append `--dump` for a copyable report. The companion uses R02's 0x8D read-only diagnostics. It offers explicit persistent current, microsteps, EN, direction, protection, interpolation and raw tuning changes only with disabled CR_UART and idle motion, with readback. The explicit Stop & disable button sends only the recovered CR_UART disable and stop commands, then verifies the disabled state. No automatic enable, move, calibration, saved-motion or mode-changing commands are sent. Software stop is not an independent power cutoff. Calibration and normal holding/motion remain the factory controller's responsibility. No write is automatically retried. The GUI does not yet provide the custom Studio's advanced motion, tuning and trace features. The separate custom source remains available for subsequent integration.
 
 ## Acceptance criteria
 

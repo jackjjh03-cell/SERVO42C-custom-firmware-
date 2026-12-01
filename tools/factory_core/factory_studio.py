@@ -57,6 +57,17 @@ class FactoryClient:
         # Require the actual UART mode, not the EN label alone.
         if self.query(0)!=2 or any(self.query(i)!=0 for i in (24,25,31)) or self.exchange(0x3a,[],1)!=2:
             raise ValueError("Refused: select CR_UART, stop motion and disable the drive at the controller.")
+    def stop_disable(self):
+        if self.query(0)!=2:raise ValueError("Software stop is available in CR_UART only; use independent hardware stop in other modes.")
+        # Disable first rather than waiting for a motion stop acknowledgement.
+        # No enable command is available here. A serial failure cannot prove
+        # output is disabled; the operator's independent stop is mandatory.
+        if self.exchange(0xf3,[0],1)!=1:raise IOError("Disable command rejected; use independent hardware stop.")
+        if self.exchange(0xf7,[],1)!=1:raise IOError("Stop command rejected; use independent hardware stop.")
+        for _ in range(10):
+            try:self.disabled();return
+            except ValueError:time.sleep(.05)
+        raise IOError("Drive disable not confirmed; use independent hardware stop.")
     def write_setting(self,name,value):
         op,lo,hi,field,expected=SETTINGS[name]
         if not lo<=value<=hi:raise ValueError("Value outside menu range")
@@ -120,6 +131,10 @@ def gui(c):
     buttons=ttk.Frame(main);buttons.pack(fill="x")
     ttk.Button(buttons,text="Refresh",command=refresh).pack(side="left")
     ttk.Button(buttons,text="Copy report",command=copy).pack(side="left",padx=8)
+    def stop():
+        try:c.stop_disable();refresh();status.set("UART stop and disable verified by readback.")
+        except Exception as e:status.set(str(e));messagebox.showerror("Stop not confirmed",str(e))
+    ttk.Button(buttons,text="Stop & disable (UART)",command=stop).pack(side="right")
     edit=ttk.LabelFrame(main,text="Persistent settings — disabled CR_UART only",padding=8);edit.pack(fill="x",pady=10)
     options=tuple(SETTINGS)+tuple(TUNING)
     selected=tk.StringVar(value=options[0]);value=tk.StringVar()

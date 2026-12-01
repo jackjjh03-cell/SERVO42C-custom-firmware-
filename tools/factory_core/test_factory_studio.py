@@ -10,6 +10,8 @@ class Fake(FactoryClient):
         if op==0x8d:return self.data[args[0]]
         if op==0x3a:return 2 if self.data[24]==0 else 1
         self.writes.append((op,args))
+        if op==0xf3:self.data[24]=0;self.data[31]=args[0]
+        if op==0xf7:self.data[25]=0
         if op==0x85:self.data[6]=args[0]
         if op==0x83:self.data[4]=args[0]*200
         if op==0x84:self.data[3]=args[0] or 256
@@ -28,6 +30,12 @@ class Test(unittest.TestCase):
         self.assertEqual(c.write_tuning("Kp raw",1638),1638)
         self.assertEqual(c.write_setting("Current index (0–12)",2),400)
         self.assertIn("Enable mode: Hold",report_text(c.report()))
+    def test_stop_disable(self):
+        c=Fake();c.data[24]=1;c.data[25]=1;c.data[31]=1
+        c.stop_disable();self.assertEqual(c.writes,[(0xf3,[0]),(0xf7,[])])
+        c=Fake();c.data[0]=1
+        with self.assertRaises(ValueError):c.stop_disable()
+        self.assertEqual(c.writes,[])
     def test_interlocks(self):
         for i,v in ((0,1),(24,1),(25,1),(31,1)):
             c=Fake();c.data[i]=v
