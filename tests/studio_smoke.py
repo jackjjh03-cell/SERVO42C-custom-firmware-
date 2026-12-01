@@ -67,7 +67,12 @@ def main():
             app.mode_family.set('FOC');app.refresh_mode_controls()
             app.open_calibration();until(lambda:app.cal_checks is not None)
             assert app.cal_tree.get_children()
-            assert str(app.cal_start_button.cget('state'))=='disabled'
+            # Cached blockers must not disable the live-preflight entry point.
+            # Actual CAL_START remains guarded by fresh firmware checks.
+            assert str(app.cal_start_button.cget('state'))=='normal'
+            app.reset_readiness("Stale snapshot")
+            assert str(app.cal_start_button.cget('state'))=='normal'
+            app.check_calibration();until(lambda:app.cal_checks is not None)
             app.copy_diagnostics();until(lambda:'Diagnostics copied' in app.message.get())
             assert 'OpenSERVO42C Studio diagnostic report' in root.clipboard_get()
             assert 'Live controller readings:' in root.clipboard_get()
