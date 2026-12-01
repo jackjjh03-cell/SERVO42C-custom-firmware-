@@ -245,6 +245,11 @@ uint32_t studio_trial_restore(void){
  for i,value in enumerate((1638,1,1638)):put(w.ram,0x5ea+2*i,value,2)
  assert stage(0xa7,1800)==1 and word(0x5ea,2)==1800 and w.ram[trial]==1
  assert stage(0xa8,2)==1 and stage(0xa9,1400)==1
+ # Actual native settings snapshot must keep original gains even when
+ # unrelated menu changes call copy_runtime_settings during a trial.
+ w.execute(addr('copy_runtime_settings'))
+ assert [word(0x6f4+42+2*i,2) for i in range(3)]==[1638,1,1638]
+ assert [word(0x5ea+2*i,2) for i in range(3)]==[1800,2,1400]
  assert stage(0xa1,123)==0 and word(0x5ea,2)==1800
  w.ram[latch]=0;w.ram[0x5e2]=1
  assert stage(0xa7,123)==0
