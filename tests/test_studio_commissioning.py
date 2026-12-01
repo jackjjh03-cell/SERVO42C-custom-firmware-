@@ -119,6 +119,29 @@ class CommissioningTests(unittest.TestCase):
         d.flags=196
         with self.assertRaisesRegex(ValueError,"calibrated encoder"):c.arm_motor(d)
         self.assertEqual(d.writes,[])
+    def test_uncalibrated_open_preflight(self):
+        class OpenFixture(ConfigurationController):
+            raw=True
+            def status(self):
+                return dict(super().status(),position_lost=True,state=2 if self.flags&1 else 0)
+            def read(self,op):
+                if op==p.HELLO:return (0,1,30,0)
+                if op==p.GET_BENCH:return (0,)*17+(2 if self.raw else 0,)
+                return super().read(op)
+            def write(self,op,*args):
+                super().write(op,*args)
+                if op==p.ARM:self.flags|=1
+        for case in ("valid","raw","limits","policy"):
+            d=OpenFixture(flags=196,faults=0);d.mode=5;d.generation=1
+            d.groups[p.GET_CONFIG]=d.groups[p.GET_CONFIG][:-1]+(0 if case!="policy" else 2,)
+            if case=="raw":d.raw=False
+            if case=="limits":d.groups[p.GET_LIMITS]=(-100,100,1)
+            if case=="valid":
+                status,run=c.arm_motor(d);self.assertEqual(status["state"],2)
+                self.assertEqual(d.writes,[(p.SET_ENABLE_HOLD,(0,)),(p.ARM,())])
+            else:
+                with self.assertRaises(ValueError):c.arm_motor(d)
+                self.assertEqual(d.writes,[])
     def test_arm_rejection_restores_hold(self):
         class ArmedFixture(ConfigurationController):
             def status(self):

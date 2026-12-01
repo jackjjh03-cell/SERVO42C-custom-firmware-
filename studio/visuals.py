@@ -104,6 +104,8 @@ def next_action(status,run):
         return "Current feedback unavailable: check motor supply and Diagnostics before attempting motion."
     if status["faults"]&~72 or run["pending_fault"]:
         return "Controller fault. Disable output and copy full report."
+    if status.get("mode")==5 and run["flags"]&1 and not run["flags"]&8 and not status["faults"]:
+        return "OPEN output active; no calibrated position or travel protection. Keep the motor uncoupled."
     if not run["flags"]&8 or status["faults"]&8:
         return "Calibrated feedback unavailable. Open Calibrate motor to inspect readiness."
     if status["faults"]:

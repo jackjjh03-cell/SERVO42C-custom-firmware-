@@ -60,12 +60,16 @@ bool os_select_mode(os_controller *c, os_mode m) {
     if(!os_setup_allowed(c) || c->latest.enable_input || m<OS_STEP_DIR || m>OS_OPEN_LOOP) return false;
     c->mode=m; return true;
 }
+bool os_open_uncalibrated(const os_controller *c){
+    return c->mode==OS_OPEN_LOOP&&c->calibration_wait&&!c->limits.enabled&&c->cfg.policy==OS_MONITOR;
+}
 bool os_arm(os_controller *c) {
+    bool open=os_open_uncalibrated(c);
     if(c->state!=OS_OFF || !c->hal_validated || c->faults ||
-       c->position_lost || !c->latest.feedback_valid || !c->latest.enable_input ||
+       (!open&&(c->position_lost||!c->latest.feedback_valid)) || !c->latest.enable_input ||
        c->observed || c->healthy_ms<c->cfg.clear_ms ||
        (c->mode>OS_OPEN_LOOP) ||
-       (c->mode!=OS_STEP_DIR && !c->latest.reference_valid) ||
+       (!open&&c->mode!=OS_STEP_DIR && !c->latest.reference_valid) ||
        (c->limits.enabled && (!c->latest.reference_valid || !within(&c->limits,c->latest.actual)))) return false;
     stop_demand(c);c->command=c->latest.actual;c->motion=(os_motion){0};
     c->state=OS_ACTIVE; return true;
@@ -158,7 +162,7 @@ void os_tick_1ms(os_controller *c,const os_sample *s) {
      * failure. Never treat missing calibration as valid position feedback.
      * Loss of feedback during motion or with a known reference still trips. */
     if(!sample.feedback_valid){
-        if(c->calibration_wait&&c->state!=OS_ACTIVE&&!sample.reference_valid)c->position_lost=true;
+        if(c->calibration_wait&&!sample.reference_valid&&(c->state!=OS_ACTIVE||os_open_uncalibrated(c)))c->position_lost=true;
         else critical|=OS_F_ENCODER;
     }
     if(c->state==OS_ACTIVE&&(c->mode==OS_POSITION||rate_mode(c))){
@@ -177,7 +181,9 @@ void os_tick_1ms(os_controller *c,const os_sample *s) {
         sample.target=sample.actual;
         if(c->state==OS_ACTIVE&&!sample.reference_valid)critical|=OS_F_REFERENCE;
     }
-    if(c->state==OS_ACTIVE&&c->mode==OS_OPEN_LOOP&&!sample.reference_valid)critical|=OS_F_REFERENCE;
+    /* Uncalibrated OPEN never claimed a reference. Losing its raw sensor
+     * must latch encoder failure, not a second, artificial reference fault. */
+    if(c->state==OS_ACTIVE&&c->mode==OS_OPEN_LOOP&&!sample.reference_valid&&c->latest.reference_valid)critical|=OS_F_REFERENCE;
     if(c->limits.enabled){
         if(c->state==OS_ACTIVE&&!sample.reference_valid)critical|=OS_F_REFERENCE;
         if(sample.reference_valid&&(!within(&c->limits,sample.actual)||!within(&c->limits,sample.target)))sample.travel_violation=true;
@@ -185,10 +191,10 @@ void os_tick_1ms(os_controller *c,const os_sample *s) {
     bool unchanged=sample.target==c->latest.target;
     c->latest=sample;
     uint32_t error=distance(sample.target,sample.actual);
-    bool stall=error>=c->cfg.stall_error_counts &&
+    bool stall=sample.feedback_valid&&error>=c->cfg.stall_error_counts &&
         magnitude(sample.speed_counts_s)<=c->cfg.stall_speed_counts_s &&
         sample.load_permille>=c->cfg.stall_load_permille;
-    bool follow=error>=c->cfg.following_counts;
+    bool follow=sample.feedback_valid&&error>=c->cfg.following_counts;
     bool travel=sample.reference_valid && sample.travel_violation;
     c->stall_ms=dwell(c->stall_ms,c->state==OS_ACTIVE && stall);
     c->follow_ms=dwell(c->follow_ms,c->state==OS_ACTIVE && follow);

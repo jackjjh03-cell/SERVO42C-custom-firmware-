@@ -54,6 +54,8 @@ bool os_set_live_pid(os_controller *c,const os_pid_config *v);
 bool os_set_limits(os_controller *c,const os_limits *v);
 bool os_set_motion(os_controller *c,const os_motion_config *v);
 bool os_select_mode(os_controller *c, os_mode m);
+/* Explicit OPEN, healthy raw sensor, no calibrated position requirements. */
+bool os_open_uncalibrated(const os_controller *c);
 bool os_arm(os_controller *c);
 void os_disable(os_controller *c);
 bool os_start_move(os_controller *c,int32_t end);

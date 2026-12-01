@@ -194,10 +194,20 @@ def arm_motor(client):
     if status["faults"] or run["pending_fault"]:
         raise ValueError("Motor not enabled: fault {} / pending {}. Copy full report; resolve or acknowledge the fault before enabling.".format(status["faults"],run["pending_fault"]))
     if not run["flags"]&4:raise ValueError("Motor not enabled: current feedback unavailable. Open Diagnostics.")
-    if not run["flags"]&8:raise ValueError("Motor not enabled: calibrated encoder feedback unavailable. Open Calibration.")
+    uncal_open=status.get("mode")==5 and not run["flags"]&8
+    if uncal_open:
+        version=client.read(p.HELLO)
+        if version[:3]<(0,1,30) or version[3]&p.CAP_DIAGNOSTIC_ONLY:
+            raise ValueError("OPEN without calibration requires matching MOTOR firmware 0.1.30 or newer.")
+        bench=dict(zip(p.BENCH_FIELDS,client.read(p.GET_BENCH)))
+        if not bench["flags"]&2 or bench["board_status"]:
+            raise ValueError("OPEN requires a healthy raw encoder and board.")
+        if client.read(p.GET_LIMITS)[2] or client.read(p.GET_CONFIG)[6]!=0:
+            raise ValueError("Uncalibrated OPEN requires travel limits disabled and Monitor policy. Otherwise calibrate first.")
+    elif not run["flags"]&8:raise ValueError("Motor not enabled: calibrated encoder feedback unavailable. Open Calibration.")
     if not client.read(p.GET_STORAGE)[0]:raise ValueError("Motor not enabled: save configuration, program calibration if needed, then reboot.")
-    if status["position_lost"]:raise ValueError("Motor not enabled: position lost. After a settings save, reboot; otherwise confirm a known reference after acknowledging the fault.")
-    if status["mode"]!=0 and not run["flags"]&p.RUN_REFERENCE_VALID:
+    if not uncal_open and status["position_lost"]:raise ValueError("Motor not enabled: position lost. After a settings save, reboot; otherwise confirm a known reference after acknowledging the fault.")
+    if not uncal_open and status["mode"]!=0 and not run["flags"]&p.RUN_REFERENCE_VALID:
         raise ValueError("Motor not enabled: selected mode needs a confirmed position reference.")
     release(client)
     try:client.write(p.ARM)

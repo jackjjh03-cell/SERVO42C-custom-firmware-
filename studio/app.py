@@ -1119,9 +1119,10 @@ class Studio:
         self.apply_mode_button.configure(state="normal" if edit and active!=selected else "disabled")
         self.save_mode_button.configure(state="normal" if edit and self.device_version and self.device_version[:3]>=(0,1,4) else "disabled")
         enabled=available and active==selected
-        healthy=bool(enabled and not self.snapshot[0]["faults"] and not self.snapshot[1]["pending_fault"] and self.snapshot[1]["flags"]&12==12)
+        uncal_open=bool(selected==5 and self.device_version and self.device_version[:3]>=(0,1,30) and self.snapshot and not self.snapshot[1]["flags"]&8)
+        healthy=bool(enabled and not self.snapshot[0]["faults"] and not self.snapshot[1]["pending_fault"] and self.snapshot[1]["flags"]&4 and (self.snapshot[1]["flags"]&8 or uncal_open))
         self.arm_button.configure(state="normal" if healthy and not energized else "disabled")
-        self.zero_button.configure(state="normal" if edit else "disabled")
+        self.zero_button.configure(state="normal" if edit and self.snapshot[1]["flags"]&8 else "disabled")
         for mode,panel in self.motion_panels.items():
             if selected==mode:panel.grid()
             else:panel.grid_remove()
@@ -1130,6 +1131,7 @@ class Studio:
         if not available:hint="Connect to motor firmware. Controls are unavailable during calibration or link recovery."
         elif active!=selected:hint="Apply the selected mode with output off."
         elif self.snapshot[0]["faults"] or self.snapshot[1]["pending_fault"]:hint="Fault active — "+fault_names(self.snapshot[0]["faults"]|self.snapshot[1]["pending_fault"])+". Check Diagnostics / Calibration."
+        elif uncal_open:hint="OPEN: commanded field only, no calibrated position. Monitor policy and no travel limits required; shaft can align when enabled."
         elif not self.snapshot[1]["flags"]&8:hint="Calibration required before enabling."
         elif not energized and selected!=0 and not self.snapshot[1]["flags"]&32:hint="With motor off, set current position to zero to establish a reference (only if mechanically safe)."
         elif not energized:hint="Output disabled. Review settings, then Enable motor."
@@ -1141,33 +1143,38 @@ class Studio:
         available=self.connected and self.snapshot is not None and not self.link_uncertain and not self.recovery and not getattr(self,"cal_active",False) and not getattr(self,"lut_active",False)
         s,r=self.snapshot if self.snapshot else ({},{"flags":0,"pending_fault":0})
         active=bool(r["flags"]&1)
-        ready=available and not s.get("faults") and not r["pending_fault"] and r["flags"]&12==12
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+        external=selected not in (1,2,3)
+        uncal_open=bool(selected==5 and self.device_version and self.device_version[:3]>=(0,1,30))
+        ready=available and not s.get("faults") and not r["pending_fault"] and r["flags"]&4 and (r["flags"]&8 or uncal_open) and (not external or s.get("mode")==selected)
         serial_motion=ready and active and s.get("mode") in (1,2,3) and s.get("mode")==selected and r["flags"]&47==47
         # The increment/hold selector applies only to UART Position.
         if selected==1:
             if not self.increment_row.winfo_manager():self.increment_row.pack(fill="x",pady=(0,5),before=self.motion_panels[1].master)
         else:self.increment_row.pack_forget()
-        self.dashboard_enable.configure(state="normal" if ready and not active else "disabled")
+        self.dashboard_enable.configure(text="Enable motor" if external else "Enable PC control",state="normal" if ready and not active else "disabled")
         for button in (self.dashboard_reverse,self.dashboard_forward):button.configure(state="normal" if serial_motion else "disabled")
         self.dashboard_stop.configure(state="normal" if self.connected else "disabled")
         if not available:hint="Connect to motor firmware. Output state may be unknown."
         elif s.get("faults") or r["pending_fault"]:
             hint="Fault {} / pending {} — ".format(s["faults"],r["pending_fault"])
             hint+=("calibration required." if s["faults"]==8 and not r["flags"]&8 else "open Diagnostics.")
+        elif external and selected!=s.get("mode"):hint="Apply the selected mode before enabling."
         elif not ready:hint="Calibration or current feedback unavailable."
         elif active:
             detail={1:"Hold: release to stop; numeric increment: one move per click.",2:"Direction buttons start continuous rotation; STOP disables output.",3:"Direction buttons start a timed jog; STOP disables output."}
             hint="Output ON — "+(detail[s["mode"]] if serial_motion else "use the selected mode controls.")
         elif selected!=s.get("mode"):hint="Enable PC control for dashboard motion, or use Motor setup for external control."
-        else:hint="Output OFF — Enable PC control for dashboard motion."
+        else:hint="Output OFF — enable the selected mode." if external else "Output OFF — Enable PC control for dashboard motion."
         self.dashboard_hint.set(hint)
 
     def enable_pc_control(self):
         needs_zero=bool(self.snapshot and (self.snapshot[0]["position_lost"] or not self.snapshot[1]["flags"]&32))
         extra="\n\nConfirm the motor is stationary and uncoupled and its present shaft position may be set to local zero. This is not allowed with travel limits." if needs_zero else ""
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())
-        mode=selected if selected in (1,2,3) else 1
+        if selected not in (1,2,3):
+            self.arm();return
+        mode=selected
         if not messagebox.askyesno("Enable PC control","Select {} and enable dashboard motion (no rotation command yet). Confirm clearance, appropriate current and independent hardware stop. External EN may be ignored in Hold.".format(MODE_LABELS[mode])+extra):return
         def done(monitor):
             family,submode=mode_selection(monitor[0]["mode"]);self.mode_family.set(family);self.uart_mode.set(submode)
@@ -1259,7 +1266,8 @@ class Studio:
     def arm(self):
         if not self.snapshot or mode_id(self.mode_family.get(),self.uart_mode.get())!=self.snapshot[0]["mode"]:
             self.message.set("Apply the selected mode and verify readback before enabling.");return
-        if messagebox.askyesno("Arm motor", "Confirm safe clearance, current settings and independent stop. In EN Hold mode the external EN pin cannot stop the motor. Enable motor output?"):
+        extra="\n\nOPEN without calibration: the shaft can move to align with the commanded field. No measured position, following or travel protection is available. Use an uncoupled motor, Monitor policy and independent stop." if self.snapshot[0]["mode"]==5 and not self.snapshot[1]["flags"]&8 else ""
+        if messagebox.askyesno("Arm motor", "Confirm safe clearance, current settings and independent stop. In EN Hold mode the external EN pin cannot stop the motor. Enable motor output?"+extra):
             self.submit(commissioning.arm_motor,self.update_monitor)
 
     def apply_save(self,opcode,variables):
@@ -1408,12 +1416,17 @@ class Studio:
         state = states[s["state"]] if s["state"] < len(states) else "Unknown"
         mode = MODE_LABELS[s["mode"]] if 0<=s["mode"]<len(MODE_LABELS) else "Unknown"
         self.status_text.set("{} · {} · PWM {} · EN {} · Reference {}\nActual {:,}   Target {:,}   Speed {:,} counts/s   Load {:.1f}%\nFaults: {}   Pending: {}   Missed ticks: {}".format(state,mode,"on" if r["flags"]&1 else "off","on" if r["flags"]&2 else "off","valid" if r["flags"]&32 else "unconfirmed",s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]/10,fault_names(s["faults"]),fault_names(r["pending_fault"]),r["missed_ticks"]))
+        if not r["flags"]&8:
+            lines=self.status_text.get().splitlines();lines[1]="Calibrated position / speed unavailable   Load {:.1f}%".format(s["load_permille"]/10)
+            self.status_text.set("\n".join(lines))
         self.status_text.set(self.status_text.get()+"\nWarnings: {}   Observed: {}   ADC: {}   Phase: {}".format(fault_names(s["warnings"]),fault_names(s["observed"]),"fresh" if r["flags"]&4 else "not fresh","valid" if r["flags"]&8 else "invalid"))
         self.last_good_monitor=time.strftime("%H:%M:%S")+"\n"+self.status_text.get()+"\nRuntime tick: {} | ADC completions: {}".format(r["tick"],r["adc_count"])
         if r["flags"]&p.RUN_SOFTWARE_HOLD:self.status_text.set(self.status_text.get()+"\nSetup inhibit: ACTIVE (physical EN cannot override it)")
         self.action_hint.set(visuals.next_action(s,r))
         if s["faults"]&~72 or r["pending_fault"]:
             self.setup_state.set("Hardware fault — output inhibited");self.setup_detail.set("Check current feedback and use Prepare & save configuration when healthy.")
+        elif s["mode"]==5 and r["flags"]&1 and not r["flags"]&8:
+            self.setup_state.set("OPEN — motor energized");self.setup_detail.set("Commanded field only. Calibrated position and travel protection unavailable. Use independent stop.")
         elif not r["flags"]&8:
             self.setup_state.set("Calibration required" if not s["faults"] else "Feedback fault — {}".format(fault_names(s["faults"])));self.setup_detail.set("Output inhibited. Inspect raw sensor and calibration table; restore the original same-board table or calibrate.")
         elif r["flags"]&1:
@@ -1423,7 +1436,7 @@ class Studio:
         else:
             self.setup_state.set("Output disabled");self.setup_detail.set("Review reference and travel limits before arming.")
         self.update_units()
-        self.history.append((time.monotonic()-self.start,s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]))
+        if r["flags"]&8:self.history.append((time.monotonic()-self.start,s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]))
         if not self.graph_paused.get() and self.graph.winfo_ismapped():
             self.draw_graph()
 
@@ -1446,7 +1459,11 @@ class Studio:
         if not self.snapshot:
             for var in self.metric_vars: var.set("—")
             self.unit_text.set("No current position data. Graph and CSV use counts.");return
-        s,_=self.snapshot
+        s,run=self.snapshot
+        if not run["flags"]&8:
+            for var in self.metric_vars[:4]:var.set("—")
+            self.metric_vars[4].set("{:.1f}%".format(s["load_permille"]/10))
+            self.unit_text.set("Calibrated position and speed unavailable. Raw encoder dial remains available.");return
         try:
             values=metric_values(s,self.display_unit.get(),self.travel_per_rev.get())
             for var,value in zip(self.metric_vars,values):var.set(value)

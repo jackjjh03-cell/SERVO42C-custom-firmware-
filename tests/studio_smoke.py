@@ -40,7 +40,7 @@ def main():
                 if time.monotonic()>deadline:raise AssertionError('GUI transaction did not complete: '+app.message.get())
         try:
             root.update();app.connect();until(lambda:app.connected and app.snapshot is not None)
-            assert app.connection_text.get()=='CONNECTED 0.1.29'
+            assert app.connection_text.get()=='CONNECTED 0.1.30'
             assert not app.bench_tools.winfo_manager()
             app.open_diagnostic_guide();root.update()
             guide=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
@@ -134,6 +134,13 @@ def main():
                 if mode!=app.snapshot[0]["mode"]:
                     app.apply_operating_mode()
                     until(lambda:app.snapshot[0]["mode"]==mode and app.future is None)
+                if mode in (0,4,5):
+                    calls=[];original=app.arm
+                    try:
+                        app.arm=lambda:calls.append(mode)
+                        app.enable_pc_control();assert calls==[mode]
+                        assert app.dashboard_enable.cget("text")=="Enable motor"
+                    finally:app.arm=original
                 if mode in (2,3):
                     calls=[];original=app.quick_motion
                     try:
@@ -173,7 +180,7 @@ def main():
                     for child in book.nametowidget(tab).winfo_children():
                         if child.winfo_class()=="TNotebook":visit(child)
             visit(notebook)
-            assert app.metric_vars[3].get().endswith(" rpm")
+            assert app.metric_vars[3].get()=="—"  # Fixture has no calibrated angle.
             app.config_vars[3][0].set("16");app.config_vars[3][5].set("25");app.travel_per_rev.set("8")
             assert "3,200" in app.drive_summary_text.get() and "400.0000" in app.drive_summary_text.get()
             notebook.select(0);root.update()

@@ -337,6 +337,35 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     os_run_adc(&r,&io,false,true,20000,true,2000,2048,2048);
     os_run_tick(&r,&io,202,20000,true,0,false,false,false);
     assert(r.drive.control.faults==OS_F_ENCODER&&!r.reference_confirmed);closed(&r,&m);
+    /* Factory OPEN can command a relative field without a LUT; no fake
+     * calibrated position or reference, no limits or position policy bypass. */
+    for(unsigned kind=0;kind<6;kind++){
+        assert(os_run_init(&r,&io,&cfg,&offsets));
+        r.drive.control.mode=kind==1?OS_STEP_DIR:kind==2?OS_POSITION:OS_OPEN_LOOP;
+        r.drive.control.calibration_wait=true;
+        if(kind==3)r.drive.control.limits.enabled=true;
+        if(kind==4)r.drive.control.cfg.policy=OS_PROTECT;
+        if(kind==5)r.drive.control.hal_validated=false;
+        for(unsigned i=1;i<=100;i++){
+            os_run_adc(&r,&io,true,false,0,true,1321,2048,2048);
+            os_run_tick(&r,&io,i,0,false,42,true,false,false);
+        }
+        assert(!r.drive.control.faults&&!r.drive.phase_valid&&r.drive.control.position_lost);
+        assert(os_run_arm(&r,&io)==(kind==0));
+        if(kind){closed(&r,&m);continue;}
+        os_run_adc(&r,&io,true,false,0,true,1321,2048,2048);
+        assert(r.gate.enabled&&m.v[2]<1200u);
+        for(unsigned i=101;i<=300;i++){
+            os_run_tick(&r,&io,i,0,false,(uint16_t)(42+(i-100)*16),true,false,false);
+            os_run_adc(&r,&io,true,false,0,true,1321,2048,2048);
+            assert(r.gate.enabled&&!r.drive.control.faults&&!r.drive.pending_fault&&!r.drive.control.latest.reference_valid);
+        }
+        assert(r.drive.pulse_target==65536&&r.drive.control.position_lost&&!r.drive.phase_valid);
+        r.drive.control.calibration_wait=false; /* actual raw sensor failure */
+        os_run_adc(&r,&io,true,false,0,true,1321,2048,2048);closed(&r,&m);
+        os_run_tick(&r,&io,301,0,false,3242,true,false,false);
+        assert(r.drive.control.faults==OS_F_ENCODER);
+    }
     /* Missing current completion is not an encoder communication error. */
     assert(os_run_init(&r,&io,&cfg,&offsets));
     adc(&r,&io,false);os_run_tick(&r,&io,1,0,true,0,false,false,false);

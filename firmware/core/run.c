@@ -80,7 +80,7 @@ __attribute__((noinline)) bool os_run_feedback(os_run *r,const os_board_io *io,b
 void os_run_commutate(os_run *r,const os_board_io *io,bool angle_valid,uint16_t angle,uint16_t scale,os_pair fb){
     if(r->drive.pending_fault){close_gate(r,io);return;}
     if(!r->adc_good)return;
-    if(!angle_valid&&(r->gate.enabled||r->teaching||r->reference_confirmed)){trip(r,io,OS_F_ENCODER);return;}
+    if(!angle_valid&&!os_open_uncalibrated(&r->drive.control)&&(r->gate.enabled||r->teaching||r->reference_confirmed)){trip(r,io,OS_F_ENCODER);return;}
     if(r->drive.control.state!=OS_ACTIVE||!r->gate.enabled)return;
     os_pwm_compare p;
     if(!os_drive_current_checked(&r->drive,r->enable,angle_valid,angle,scale,fb,&p)){close_gate(r,io);return;}

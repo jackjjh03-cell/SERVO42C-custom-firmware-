@@ -384,7 +384,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=29;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=30;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -519,7 +519,7 @@ void os_target_main(void){
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO){
                 payload=true;len=1;out[6]=OS_BAD_LENGTH;
-                if(!in[5]){out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=29;out[10]=0;len=5;}
+                if(!in[5]){out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=30;out[10]=0;len=5;}
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else{
