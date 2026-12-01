@@ -303,6 +303,96 @@ extern uint32_t studio_trial_restore(void);""")
  vm.ram[owner_offset]=vm.ram[latch_offset]=0
  print('PASS: Studio-owned stall acknowledgement retains native warning, cancels motion, restores gains and stays inhibited.')
  vm.callbacks=saved_cb;put(vm.ram,0x62c,BASE+0x358,4);keys[:]=[0,0];put(vm.ram,0x5dd,0,1)""")
+        # EN Hold is a persistent physical-EN policy, not the PC inhibit.
+        # For Studio-owned sessions, reject a refresh before the foreground
+        # can acknowledge a stall, and never report an enabled drive if
+        # startup/calibration guards reject the request.
+        replace(root,src+"remaining_helpers.c","    if(magnet_lock||studio_inhibit)return 0;",
+            """    if(magnet_lock||studio_inhibit)return 0;
+    if(studio_owned && (RAM8(WORK_RAM(WS_STALL_FLAG)) ||
+       RAM8(WORK_RAM(WS_MOTION_FEEDBACK)) || !LIVE->protection ||
+       (LIVE->control_mode && (RAM8(WORK_RAM(WS_ENCODER_STATUS)) ||
+       !RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) ||
+       RAM16(WORK_RAM(WS_CALIBRATION_KNOT_VALID))!=1 ||
+       RAM16(WORK_RAM(WS_CALIBRATION_LUT_VALID))!=1))))return 0;""")
+        replace(root,src+"remaining_helpers.c","    if(magnet_lock||studio_inhibit)return;",
+            """    if(magnet_lock||studio_inhibit ||
+       (studio_owned && RAM8(WORK_RAM(WS_STALL_FLAG))))return;""")
+        replace(root,src+"control_flow.c","void factory_refresh_mode(void) {\n    if (read_enable_state()) {\n        reset_position_state();",
+            """extern volatile uint8_t studio_owned,studio_inhibit;
+void factory_refresh_mode(void) {
+    if(studio_owned && (studio_inhibit || LIVE->control_mode!=2))
+        RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=0;
+    if (read_enable_state()) {
+        reset_position_state();
+        /* A serial inhibit or native stall can arrive during reset. */
+        if(!studio_owned || read_enable_state()){""")
+        replace(root,src+"control_flow.c","        RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=1;\n    }\n    else {",
+            """        RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=1;
+        if(!studio_owned || read_enable_state())return;
+        }
+    }
+    {""")
+        replace(root,src+"control_flow.c","        fault_indicator_write(0);\n        RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=0;",
+            """        if(!studio_owned || !RAM8(WORK_RAM(WS_STALL_FLAG)))fault_indicator_write(0);
+        RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=0;""")
+        # Restore EN-edge detection before refresh (native pause disables
+        # it). For Hold the physical edge is deliberately ignored.
+        replace(root,src+"control_flow.c","    if(magnet_lock)return;\n    factory_refresh_mode();",
+            """    if(magnet_lock)return;
+    if(studio_owned && LIVE->control_mode!=2)step_input_enable();
+    factory_refresh_mode();""")
+        replace(root,src+"control_flow.c","    }else step_input_enable();",
+            "    }else if(!studio_owned)step_input_enable();")
+        replace(root,src+"commands.c","    case 0xF3: if (LIVE->control_mode==2&&v<2)",
+            "    case 0xF3: if (LIVE->control_mode==2&&v<2 && (!studio_owned||!v))")
+        replace(root,src+"commands.c","            studio_owned=studio_inhibit=1;",
+            """            studio_owned=studio_inhibit=1;
+            RAM8(WORK_RAM(WS_MODE_REFRESH_PENDING))=0;""")
+        # The factory's menu can set UART request even if mode refresh
+        # is inhibited. Keep request/drive state consistent in that case.
+        replace(root,src+"menu.c","    extern volatile uint8_t magnet_lock;\n    if (!magnet_lock && LIVE->control_mode==2)",
+            """    extern volatile uint8_t magnet_lock,studio_inhibit;
+    if (!magnet_lock && !studio_inhibit && LIVE->control_mode==2)""")
+        anchor=" print('PASS: native RAM-only tuning, enabled write refusal, persistent-write refusal and disable rollback.')"
+        replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ # Truth table for actual EN policy (low/high/Hold) in OPEN, FOC and UART.
+ pin=[0]
+ w.callbacks[addr('gpio_read_input_bit')]=('en-pin',lambda v:v.r.__setitem__(0,pin[0]))
+ w.ram[magnet]=0;w.ram[0x649]=0;w.ram[0x648]=0;w.ram[0x737]=1
+ w.ram[0x620]=0;w.ram[0xb]=1;put(w.ram,0x8dc,1,2);put(w.ram,0x8de,1,2)
+ for owned in (0,1):
+  w.ram[owner]=owned
+  for mode in (0,1,2):
+   w.ram[0x735]=mode
+   for en in (0,1,2):
+    w.ram[0x734]=en
+    for request in (0,1):
+     w.ram[0x607]=request
+     for level in (0,1):
+      pin[0]=level
+      for inhibited in (0,1):
+       w.ram[latch]=inhibited
+       w.execute(addr('read_enable_state'))
+       expected=0 if inhibited else request if mode==2 else int(en==2 or level==en)
+       assert w.r[0]==expected,(owned,mode,en,request,level,inhibited,w.r[0],expected)
+ # Fault present before foreground acknowledgement: no gate regardless of Hold.
+ w.ram[owner]=1;w.ram[latch]=0;w.ram[0x735]=1;w.ram[0x734]=2;w.ram[0x649]=1
+ w.execute(addr('read_enable_state'));assert w.r[0]==0
+ for a0 in (0x40000c30,0x40000d30):w.mmio[a0]=0
+ w.execute(addr('set_timer_output_field'))
+ assert not any(w.mmio[a0]&0x1000 for a0 in (0x40000c30,0x40000d30))
+ w.ram[0x649]=0
+ for offset in (0x648,0x620):
+  w.ram[offset]=1;w.execute(addr('read_enable_state'));assert w.r[0]==0;w.ram[offset]=0
+ w.ram[0xb]=0;w.execute(addr('read_enable_state'));assert w.r[0]==0;w.ram[0xb]=1
+ w.execute(addr('read_enable_state'));assert w.r[0]==1
+ w.execute(addr('set_timer_output_field'))
+ assert all(w.mmio[a0]&0x1000 for a0 in (0x40000c30,0x40000d30))
+ w.ram[0x735]=2;w.ram[latch]=1;w.ram[0x607]=0
+ assert command(0xf3,1)==0 and w.ram[0x607]==0
+ print('PASS: native OPEN/FOC/UART EN low/high/Hold truth table, inhibit, fault/calibration guards and legacy-enable refusal during PC ownership.')
+""")
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
     replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
