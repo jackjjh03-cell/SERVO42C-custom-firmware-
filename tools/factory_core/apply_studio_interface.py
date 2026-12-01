@@ -126,7 +126,54 @@ CONTROL_TEST_NEW = """ # Execute compiled PC inhibit/mode/release dispatch again
  w.ram[0x13]=0
  assert command(0xf6,1)==0
  assert command(0xfd,0)==0
- print('PASS: factory-core PC inhibit, guarded release and native motion rejection.')
+ # Exercise native finite movement, not just command rejection. Hardware
+ # timer start/reload are modeled; pulse progression is the real compiled ISR.
+ w.callbacks[addr('factory_timer_reload')]=('reload',lambda v:None)
+ w.callbacks[addr('factory_timer_start')]=('start',lambda v:None)
+ w.callbacks[addr('timer_test_flag')]=('flag',lambda v:v.r.__setitem__(0,1))
+ w.callbacks[addr('timer_clear_flag')]=('clear',lambda v:v.r.__setitem__(0,0))
+ notifications=[]
+ w.callbacks[addr('uart_start_reply')]=('notice',lambda v:notifications.append(1))
+ def finite(direction,count,speed=3):
+  w.ram[0x6a8:0x6bc]=bytes(20)
+  frame=bytes((0xe0,0xfd,(128 if direction else 0)|speed))+count.to_bytes(4,'big')
+  frame+=bytes((sum(frame)&255,))
+  w.ram[0x6ab:0x6b3]=frame
+  w.execute(addr('uart_dispatch'))
+  return w.ram[0x6b5]
+ def word(offset,n=4):return int.from_bytes(w.ram[offset:offset+n],'little')
+ def set_position(value):
+  put(w.ram,0x680,value&0xffffffff,4)
+  put(w.ram,0x684,(value>>32)&0xffffffff,4)
+ def target():return word(0x610)|(word(0x614)<<32)
+ # Forward crossing the low-word boundary, including 16-bit pulse wrap.
+ w.ram[0x5e2]=1;w.ram[0x13]=0
+ set_position(0xfffffffe);put(w.ram,0x64a,65534,2)
+ assert finite(True,5)==1 and target()==0x100000003 and word(0x618,2)==3
+ assert w.ram[0x13]==2
+ w.execute(addr('auxiliary_timer_irq'))
+ assert word(0x10,2)==1
+ set_position(0x100000001)
+ w.execute(addr('auxiliary_timer_irq'))
+ assert word(0x10,2)==3
+ set_position(0x100000003)
+ for _ in range(50):w.execute(addr('auxiliary_timer_irq'))
+ assert w.ram[0x13]==0 and not notifications
+ # Reverse crossing low-word underflow, exact end clipping.
+ set_position(0x100000001);put(w.ram,0x64a,1,2)
+ assert finite(False,5)==1 and target()==0xfffffffc
+ w.execute(addr('auxiliary_timer_irq'));assert word(0x10,2)==65534
+ set_position(0xfffffffe)
+ w.execute(addr('auxiliary_timer_irq'));assert word(0x10,2)==65532
+ set_position(0xfffffffc)
+ for _ in range(50):w.execute(addr('auxiliary_timer_irq'))
+ assert w.ram[0x13]==0 and not notifications
+ # Unowned legacy sessions retain the original unsolicited completion.
+ w.ram[owner]=0;set_position(123);assert finite(True,2)==1
+ set_position(125);put(w.ram,0x18,0,4)
+ for _ in range(50):w.execute(addr('auxiliary_timer_irq'))
+ assert w.ram[0x13]==0 and len(notifications)==1
+ print('PASS: factory-core native finite dispatch, signed target/pulse wrap, end clipping and legacy/Studio completion behavior.')
 """ + CONTROL_TEST_OLD
 
 # Keep the stock OLED menu and live motor/settings pages. Move duplicate
