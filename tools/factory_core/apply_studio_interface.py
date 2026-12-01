@@ -34,7 +34,7 @@ ENABLE_NEW = "uint32_t read_enable_state(void) {\n    if(magnet_lock||studio_inh
 DISPATCH_OLD = "    case 0x8D: result=sysinfo_read(v);n=4;break;"
 DISPATCH_NEW = DISPATCH_OLD + """
     case 0x8E: {
-        extern volatile uint8_t studio_inhibit;
+        extern volatile uint8_t magnet_lock;
         if(v==0){
             studio_inhibit=1;
             if(LIVE->control_mode==2)factory_stop();
@@ -46,12 +46,13 @@ DISPATCH_NEW = DISPATCH_OLD + """
             menu_control_mode(v-1);
             RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=0;
             result=LIVE->control_mode==v-1;
-        }else if(v==4 && studio_inhibit && !MOTION_MODE &&
+        }else if(v==4 && studio_inhibit && !magnet_lock && !MOTION_MODE &&
+                 !RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)) &&
                  !RAM8(WORK_RAM(WS_MOTION_FEEDBACK)) && !CONTROL_ACTIVE &&
                  LIVE->protection==1 && LIVE->motion_saved_raw==65535u &&
                  !RAM8(WORK_RAM(WS_ORIGIN_RETURN_PENDING)) &&
                  (!LIVE->control_mode ||
-                  (RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) &&
+                  (!RAM8(WORK_RAM(WS_ENCODER_STATUS)) && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) &&
                    RAM16(WORK_RAM(WS_CALIBRATION_KNOT_VALID))==1 &&
                    RAM16(WORK_RAM(WS_CALIBRATION_LUT_VALID))==1))){
             studio_inhibit=0;
@@ -68,10 +69,58 @@ DECL_NEW = DECL_OLD + "\nextern volatile uint8_t studio_inhibit;"
 CAL_OLD = "case 0x80: if (v==0 && LIVE->control_mode)"
 CAL_NEW = "case 0x80: if (v==0 && LIVE->control_mode && !studio_inhibit)"
 
+CONTROL_TEST_OLD = " if a.baseline:"
+CONTROL_TEST_NEW = """ # Execute compiled PC inhibit/mode/release dispatch against modeled factory
+ # callbacks. Validate the actual gate and read-enable functions separately.
+ latch=syms['studio_inhibit']-BASE
+ magnet=syms['magnet_lock']-BASE
+ ram=bytearray(8192)
+ def refresh(v):
+  assert v.ram[latch]==1
+  v.ram[0x5e2]=0
+ def stop(v):v.ram[0x13]=0
+ def mode(v):
+  assert v.ram[latch]==1
+  v.ram[0x735]=v.r[0]
+  v.ram[0x607]=1 # original CR_UART path can set request
+ callbacks={addr('factory_start_reply'):('reply',lambda v:None),
+            addr('factory_refresh_mode'):('refresh',refresh),
+            addr('factory_stop'):('stop',stop),
+            addr('menu_control_mode'):('mode',mode)}
+ w=VM(flash,ins,ram,{},callbacks=callbacks)
+ put(w.ram,0x740,0xe0,2);w.ram[0x735]=2;w.ram[0x737]=1
+ put(w.ram,0x742,65535,2);w.ram[0x5e2]=1;w.ram[0x13]=1
+ def command(op,arg):
+  w.ram[0x6a8:0x6bc]=bytes(20)
+  w.ram[0x6ab:0x6af]=bytes((0xe0,op,arg,(0xe0+op+arg)&255))
+  w.execute(addr('uart_dispatch'))
+  return w.ram[0x6b5]
+ assert command(0x8e,2)==0 and w.ram[latch]==0
+ assert command(0x8e,0)==1 and w.ram[latch]==1 and w.ram[0x5e2]==0 and w.ram[0x13]==0
+ w.execute(addr('read_enable_state'));assert w.r[0]==0
+ w.mmio[0x40000c30]=0;w.mmio[0x40000d30]=0
+ w.execute(addr('set_timer_output_field'))
+ assert w.mmio[0x40000c30]==0 and w.mmio[0x40000d30]==0
+ assert command(0xf6,1)==0
+ assert command(0x80,0)==0
+ assert command(0x8e,2)==1 and w.ram[0x735]==1 and w.ram[0x607]==0
+ assert command(0x8e,4)==0 and w.ram[latch]==1 # missing calibration
+ w.ram[0xb]=1;put(w.ram,0x8dc,1,2);put(w.ram,0x8de,1,2)
+ w.ram[magnet]=1
+ assert command(0x8e,4)==0 and w.ram[latch]==1
+ w.ram[magnet]=0;w.ram[0x649]=1
+ assert command(0x8e,4)==0 and w.ram[latch]==1
+ w.ram[0x649]=0
+ assert command(0x8e,3)==1 and w.ram[0x735]==2 and w.ram[0x607]==0
+ assert command(0x8e,4)==1 and w.ram[latch]==0 and w.ram[0x607]==1
+ print('PASS: factory-core PC mode inhibit, disabled gate, motion/calibration rejection and guarded release.')
+""" + CONTROL_TEST_OLD
+
 def apply(root):
     changes = (
         (root / "factory/src/sysinfo.c", SOURCE_OLD, SOURCE_NEW),
         (root / "tools/test_sysinfo.py", TEST_OLD, TEST_NEW),
+        (root / "tools/test_sysinfo.py", CONTROL_TEST_OLD, CONTROL_TEST_NEW),
         (root / "factory/src/remaining_helpers.c", HELPER_OLD, HELPER_NEW),
         (root / "factory/src/remaining_helpers.c", ENABLE_OLD, ENABLE_NEW),
         (root / "factory/src/commands.c", DECL_OLD, DECL_NEW),
