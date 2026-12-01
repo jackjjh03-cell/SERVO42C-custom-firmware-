@@ -2248,7 +2248,7 @@ class Studio:
     def close(self):
         if self.factory_window is not None:
             if not messagebox.askyesno("Exit","Closing Factory core does not stop motor motion. Continue?"):return
-            self.factory_window.factory_close()
+            if not self.factory_window.factory_close():return
         self.cancel_dashboard_press()
         if self.connected and not messagebox.askyesno("Exit", "Exiting does not stop ordinary motor motion. Continue?"):
             return
