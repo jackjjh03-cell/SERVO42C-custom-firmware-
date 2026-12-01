@@ -175,6 +175,7 @@ def gui(c, parent=None, on_close=None):
     active=True
     last_poll=0.0
     healthy=False
+    stop_queued=False
     controls=[]
     main=ttk.Frame(root,padding=12);main.pack(fill="both",expand=True)
     header=ttk.Frame(main);header.pack(fill="x",pady=(0,8))
@@ -221,6 +222,7 @@ def gui(c, parent=None, on_close=None):
             status.set("Controller state unknown. Refresh or reconnect before writing.");return False
         status.set(notice)
         for b in controls:b.configure(state="disabled")
+        stop_button.configure(state="normal")
         pending=(worker.submit(fn),done)
         return True
     def render_fields(data):
@@ -259,6 +261,11 @@ def gui(c, parent=None, on_close=None):
         root.clipboard_clear();root.clipboard_append(report_text(cache))
         status.set("Last complete diagnostic snapshot copied. Not a live refresh.")
     def stop():
+        nonlocal stop_queued
+        if pending is not None:
+            stop_queued=True
+            status.set("Disable queued after active serial transaction. Use independent power removal for immediate stopping.");return
+        stop_queued=False
         def work():
             c.stop_disable()
             return read_full()
@@ -296,9 +303,9 @@ def gui(c, parent=None, on_close=None):
     def button(frame,label,fn,side="left"):
         b=ttk.Button(frame,text=label,command=fn);b.pack(side=side,padx=4);controls.append(b)
         return b
-    button(control,"Apply mode",select)
-    button(control,"Enable",enable)
-    button(control,"Disable output",stop,"right")
+    mode_button=button(control,"Apply mode",select)
+    enable_button=button(control,"Enable",enable)
+    stop_button=button(control,"Disable output",stop,"right")
     button(edit,"Apply & read back",apply)
     button(header,"Refresh",refresh,"right")
     button(header,"Copy report",copy,"right")
@@ -327,12 +334,16 @@ def gui(c, parent=None, on_close=None):
                 for var in variables.values():var.set("—")
                 mode_readback.set("PC inhibit: unknown")
             for b in controls:b.configure(state="normal")
+            if not healthy or getattr(c,"abi",0)!=0x00010002:
+                mode_button.configure(state="disabled");enable_button.configure(state="disabled")
+            if stop_queued:stop()
         if pending is None and healthy and time.monotonic()-last_poll>=1.0:
             last_poll=time.monotonic()
             pending=(worker.submit(read_monitor),monitor_done)
         root.after(40,pump)
     root.factory_close=close
     if standalone:root.protocol("WM_DELETE_WINDOW",confirm_close)
+    mode_button.configure(state="disabled");enable_button.configure(state="disabled")
     root.after_idle(refresh);root.after(40,pump)
     if standalone:root.mainloop()
     return root
