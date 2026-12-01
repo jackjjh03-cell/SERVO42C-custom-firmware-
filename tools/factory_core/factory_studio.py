@@ -153,83 +153,189 @@ def report_text(data):
 def gui(c, parent=None, on_close=None):
     import tkinter as tk
     from tkinter import ttk,messagebox
-    root=tk.Toplevel(parent) if parent is not None else tk.Tk()
-    root.title("OpenSERVO42C Studio — Factory core");root.geometry("750x660")
-    root.configure(bg="#202124")
-    if parent is None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Inside main Studio, use its existing root and theme, not another window.
+    standalone=parent is None
+    root=tk.Tk() if standalone else ttk.Frame(parent)
+    if standalone:
+        root.title("OpenSERVO42C Studio — Factory core")
+        root.geometry("920x660")
+        root.configure(bg="#20252d")
         style=ttk.Style(root);style.theme_use("clam")
-        style.configure(".",background="#202124",foreground="#e6e6e6",fieldbackground="#303238")
-        style.configure("Treeview",background="#282a2e",fieldbackground="#282a2e",foreground="#e6e6e6")
-        style.configure("TButton",background="#383b42");style.map("TButton",background=[("active","#50545d")])
-    main=ttk.Frame(root,padding=12);main.pack(fill="both",expand=True)
-    ttk.Label(main,text="Factory-core R02 | original control and storage",font=("TkDefaultFont",12,"bold")).pack(anchor="w")
-    ttk.Label(main,text="Experimental factory core. Use independent power removal. Calibration uses the original controller menu. ABI 2 separates mode selection from output enable.",wraplength=700).pack(anchor="w",pady=6)
-    frame=ttk.Frame(main);frame.pack(fill="both",expand=True)
-    tree=ttk.Treeview(frame,columns=("name","value"),show="headings")
-    tree.heading("name",text="Controller field");tree.heading("value",text="Value");tree.column("name",width=360);tree.column("value",width=200)
-    for i,name in enumerate(FIELDS):tree.insert("","end",iid=str(i),values=(name,"—"))
-    bar=ttk.Scrollbar(frame,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=bar.set)
-    tree.pack(side="left",fill="both",expand=True);bar.pack(side="right",fill="y")
-    status=tk.StringVar(value="Disconnected from diagnostics until Refresh")
-    ttk.Label(main,textvariable=status,wraplength=700).pack(anchor="w",pady=5)
+        style.configure(".",background="#20252d",foreground="#e2e8ef",fieldbackground="#151a21")
+        style.configure("Treeview",background="#151a21",fieldbackground="#151a21",foreground="#e2e8ef")
+        style.configure("TButton",background="#354252")
+        style.map("TButton",background=[("active","#465a71")])
+    else:
+        root.place(x=0,y=0,relwidth=1,relheight=1);root.lift()
+    worker=ThreadPoolExecutor(max_workers=1)
+    pending=None
     cache=[]
-    def refresh():
-        try:
-            data=c.report();cache[:]=data
-            for i,name in enumerate(FIELDS):tree.item(str(i),values=(name,show(i,data[i])))
-            status.set(c.interface+" — live read complete; fields sampled sequentially.")
-        except Exception as e:status.set(str(e))
-    def copy():
-        if not cache:return
-        root.clipboard_clear();root.clipboard_append(report_text(cache));status.set("Report copied.")
-    buttons=ttk.Frame(main);buttons.pack(fill="x")
-    ttk.Button(buttons,text="Refresh",command=refresh).pack(side="left")
-    ttk.Button(buttons,text="Copy report",command=copy).pack(side="left",padx=8)
-    def stop():
-        try:c.stop_disable();refresh();status.set("UART stop and disable verified by readback.")
-        except Exception as e:status.set(str(e));messagebox.showerror("Stop not confirmed",str(e))
-    ttk.Button(buttons,text="Stop & disable",command=stop).pack(side="right")
-    control=ttk.LabelFrame(main,text="Motor control — factory ABI 2",padding=8);control.pack(fill="x",pady=6)
+    active=True
+    last_poll=0.0
+    healthy=False
+    controls=[]
+    main=ttk.Frame(root,padding=12);main.pack(fill="both",expand=True)
+    header=ttk.Frame(main);header.pack(fill="x",pady=(0,8))
+    ttk.Label(header,text="OpenSERVO42C Studio  |  Factory core",font=("TkDefaultFont",14,"bold")).pack(side="left")
+    status=tk.StringVar(value="Reading controller configuration…")
+    ttk.Label(main,textvariable=status,wraplength=740).pack(fill="x",pady=(0,5))
+    ttk.Label(main,text="Experimental hardware build. Use independent power removal. No automatic motion or enable.",wraplength=740).pack(anchor="w")
+    tabs=ttk.Notebook(main);tabs.pack(fill="both",expand=True,pady=6)
+    dash=ttk.Frame(tabs,padding=12);tabs.add(dash,text="Dashboard")
+    setup=ttk.Frame(tabs,padding=12);tabs.add(setup,text="Motor setup")
+    diag=ttk.Frame(tabs,padding=12);tabs.add(diag,text="Diagnostics")
+    metrics=ttk.Frame(dash);metrics.pack(fill="x",pady=(0,8))
+    variables={}
+    for i,(field,title) in enumerate(((0,"Operating mode"),(24,"Drive"),(26,"Stall"),(33,"Encoder angle"),(27,"Position error"),(4,"Current command"))):
+        box=ttk.LabelFrame(metrics,text=title,padding=8);box.grid(row=i//3,column=i%3,sticky="nsew",padx=4,pady=4)
+        metrics.columnconfigure(i%3,weight=1)
+        var=tk.StringVar(value="—");variables[field]=var
+        ttk.Label(box,textvariable=var,font=("TkDefaultFont",15,"bold")).pack(anchor="w")
+    control=ttk.LabelFrame(dash,text="Motor control",padding=8);control.pack(fill="x",pady=8)
     mode_choice=tk.StringVar(value="FOC")
-    ttk.Combobox(control,textvariable=mode_choice,values=("OPEN","FOC","UART"),state="readonly",width=10).pack(side="left")
-    def select():
-        try:
-            c.select_mode(("OPEN","FOC","UART").index(mode_choice.get()));refresh()
-            status.set("Mode readback matched. Output inhibited.")
-        except Exception as e:status.set(str(e))
-    ttk.Button(control,text="Apply mode",command=select).pack(side="left",padx=4)
-    def enable():
-        if not messagebox.askyesno("Explicit output enable","Experimental firmware: confirm unloaded, secured motor, current-limited supply and independent power cutoff. The motor may energize or move. Continue?"):return
-        try:
-            enabled=c.release_inhibit();refresh()
-            status.set("Drive enabled (controller readback)." if enabled else "PC inhibit released; drive enable not confirmed. Check physical EN.")
-        except Exception as e:status.set(str(e))
-    ttk.Button(control,text="Enable / release inhibit",command=enable).pack(side="left",padx=4)
-    ttk.Button(control,text="Inhibit output",command=stop).pack(side="right")
-    edit=ttk.LabelFrame(main,text="Persistent settings — output disabled",padding=8);edit.pack(fill="x",pady=10)
+    modes=("OPEN","FOC","UART")
+    picker=ttk.Combobox(control,textvariable=mode_choice,values=modes,state="readonly",width=10)
+    picker.pack(side="left")
+    mode_readback=tk.StringVar(value="PC inhibit: unknown")
+    ttk.Label(dash,textvariable=mode_readback).pack(anchor="w")
+    ttk.Label(dash,text="Calibration uses the original controller menu. Position/velocity commands are not available on this factory build yet.",wraplength=720).pack(anchor="w",pady=8)
+    tree=ttk.Treeview(diag,columns=("name","value"),show="headings")
+    tree.heading("name",text="Controller field");tree.heading("value",text="Value")
+    tree.column("name",width=350);tree.column("value",width=160)
+    for i,name in enumerate(FIELDS):tree.insert("","end",iid=str(i),values=(name,"—"))
+    bar=ttk.Scrollbar(diag,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=bar.set)
+    bar.pack(side="right",fill="y");tree.pack(fill="both",expand=True)
+    edit=ttk.LabelFrame(setup,text="Persistent settings — output disabled",padding=8);edit.pack(fill="x",pady=8)
     options=tuple(SETTINGS)+tuple(TUNING)
     selected=tk.StringVar(value=options[0]);value=tk.StringVar()
-    ttk.Combobox(edit,textvariable=selected,values=options,state="readonly",width=34).pack(side="left")
+    ttk.Combobox(edit,textvariable=selected,values=options,state="readonly",width=35).pack(side="left")
     ttk.Entry(edit,textvariable=value,width=10).pack(side="left",padx=8)
+    ttk.Label(setup,text="Values use the original factory units. Writes verify readback but require a power-cycle test to establish persistence.",wraplength=700).pack(anchor="w")
+    def submit(fn,done,notice,allow_unhealthy=False):
+        nonlocal pending
+        if pending is not None:
+            status.set("A serial operation is active; use the independent stop if needed.");return False
+        if not healthy and not allow_unhealthy:
+            status.set("Controller state unknown. Refresh or reconnect before writing.");return False
+        status.set(notice)
+        for b in controls:b.configure(state="disabled")
+        pending=(worker.submit(fn),done)
+        return True
+    def render_fields(data):
+        for i,v in data.items():
+            if i in variables:
+                text=({0:"Disabled",1:"Enabled"}.get(v,str(v)) if i==24 else
+                      {0:"No",1:"Yes"}.get(v,str(v)) if i==26 else show(i,v))
+                variables[i].set(text)
+    def read_full():
+        data=c.report()
+        inhibited=c.pc_inhibited() if c.abi==0x00010002 else None
+        return data,inhibited
+    def display_full(result):
+        nonlocal healthy
+        data,inhibited=result
+        cache[:]=data
+        for i,v in enumerate(data):tree.item(str(i),values=(FIELDS[i],show(i,v)))
+        render_fields(dict(enumerate(data)))
+        mode_choice.set(modes[data[0]])
+        mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
+        healthy=True
+        status.set(c.interface+" — live read complete; fields sampled sequentially.")
+    def refresh():
+        submit(read_full,display_full,"Reading controller…",True)
+    def read_monitor():
+        data={i:c.query(i) for i in variables}
+        inhibited=c.exchange(0x8d,[0xfc],4) if c.abi==0x00010002 else None
+        if data[0] not in (0,1,2) or data[24] not in (0,1) or inhibited not in (None,0,1):
+            raise IOError("Invalid controller monitor state")
+        return data,inhibited
+    def monitor_done(result):
+        data,inhibited=result;render_fields(data)
+        mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
+    def copy():
+        if not cache:return
+        root.clipboard_clear();root.clipboard_append(report_text(cache))
+        status.set("Last complete diagnostic snapshot copied. Not a live refresh.")
+    def stop():
+        def work():
+            c.stop_disable()
+            return read_full()
+        def done(result):
+            display_full(result);status.set("Output disabled by controller readback. Independent stop still required.")
+        submit(work,done,"Requesting output inhibit…",True)
+    def select():
+        mode=modes.index(mode_choice.get())
+        def work():c.select_mode(mode);return read_full()
+        def done(result):
+            display_full(result);status.set("Mode readback matched. Output remains inhibited.")
+        submit(work,done,"Applying inhibited mode change…")
+    def enable():
+        if not healthy or pending is not None:return
+        if not messagebox.askyesno("Explicit output enable","Experimental firmware: confirm unloaded, secured motor, current-limited supply and independent power cutoff. Motor may energize or move. Continue?"):return
+        def work():
+            enabled=c.release_inhibit()
+            return enabled,read_full()
+        def done(result):
+            enabled,full=result;display_full(full)
+            status.set("Drive enabled (controller readback)." if enabled else "PC inhibit released; drive enable not confirmed. Check physical EN.")
+        submit(work,done,"Requesting explicit enable…")
     def apply():
-        try:
-            name=selected.get();v=int(value.get(),0)
-            if not messagebox.askyesno("Persistent write","Confirm motor motion is independently prevented, the drive is disabled and the selected mode is appropriate, and the value is appropriate.\n\nOne write will be attempted. No automatic retry."):return
+        if not healthy or pending is not None:return
+        try:name=selected.get();v=int(value.get(),0)
+        except ValueError:status.set("Enter an integer in the selected factory setting's range.");return
+        if not messagebox.askyesno("Persistent write","Confirm output disabled and motor motion independently prevented. One write; no automatic retry. Continue?"):return
+        def work():
             result=c.write_setting(name,v) if name in SETTINGS else c.write_tuning(name,v)
-            refresh();status.set("Readback matched: {}. Power-cycle persistence not yet verified.".format(result))
-        except Exception as e:status.set(str(e));messagebox.showerror("Write failed",str(e))
-    ttk.Button(edit,text="Apply & read back",command=apply).pack(side="left")
-    root.after_idle(refresh)
-    if parent is not None:
-        def close():
-            try:c.port.close()
-            finally:
-                root.destroy()
-                if on_close:on_close()
-        root.protocol("WM_DELETE_WINDOW",close)
-        root.factory_close=close
-        return root
-    root.mainloop()
+            return result,read_full()
+        def done(result):
+            actual,full=result;display_full(full)
+            status.set("Readback matched: {}. Power-cycle persistence not yet verified.".format(actual))
+        submit(work,done,"Applying setting and reading back…")
+    def button(frame,label,fn,side="left"):
+        b=ttk.Button(frame,text=label,command=fn);b.pack(side=side,padx=4);controls.append(b)
+        return b
+    button(control,"Apply mode",select)
+    button(control,"Enable",enable)
+    button(control,"Disable output",stop,"right")
+    button(edit,"Apply & read back",apply)
+    button(header,"Refresh",refresh,"right")
+    button(header,"Copy report",copy,"right")
+    def close():
+        nonlocal active
+        if pending is not None:
+            status.set("Serial operation still active. Use the independent stop if needed.");return False
+        active=False
+        worker.shutdown(wait=False)
+        try:c.port.close()
+        finally:
+            root.destroy()
+            if on_close:on_close()
+        return True
+    def confirm_close():
+        if messagebox.askyesno("Disconnect","Closing this connection does not stop motor motion. Continue?"):close()
+    ttk.Button(header,text="Disconnect",command=confirm_close).pack(side="right",padx=4)
+    def pump():
+        nonlocal pending,healthy,last_poll
+        if not active:return
+        if pending is not None and pending[0].done():
+            future,done=pending;pending=None
+            try:done(future.result())
+            except Exception as exc:
+                healthy=False;status.set("Controller state unknown: "+str(exc))
+                for var in variables.values():var.set("—")
+                mode_readback.set("PC inhibit: unknown")
+            for b in controls:b.configure(state="normal")
+        if pending is None and healthy and time.monotonic()-last_poll>=1.0:
+            last_poll=time.monotonic()
+            pending=(worker.submit(read_monitor),monitor_done)
+        root.after(40,pump)
+    root.factory_close=close
+    if standalone:root.protocol("WM_DELETE_WINDOW",confirm_close)
+    root.after_idle(refresh);root.after(40,pump)
+    if standalone:root.mainloop()
+    return root
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
