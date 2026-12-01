@@ -44,3 +44,7 @@ Finite UART moves and dashboard jog, bounded motion scheduling, travel limits, t
 ## ABI 3 development: native finite movement
 
 ABI 3 adds a volatile Studio ownership flag after explicit inhibit. While owned, the original finite command 0xFD uses the factory auxiliary timer and position loop, and requires enabled/idle/no stall; continuous 0xF6 is rejected in that session. Unowned legacy UART retains its original behavior and asynchronous completion reply. Studio polls motion state, never automatically enables or changes modes, and offers finite forward/reverse commands only on ABI 3. The host caps each increment at one nominal revolution, which is not a physical travel limit. Speed remains raw until calibrated. This is development source, not proof of physical motion or a passed build. Existing factory startup behavior remains unchanged.
+
+## Factory configuration migration
+
+The new Motor setup page automatically reads the full configuration, displays current command in nominal 200-unit steps rather than menu indices, and applies changed fields only after fresh baseline verification. Profile files use a distinct factory schema; imports fill editors without sending commands. Batch updates stop on the first failed verification; prior individually saved settings are not rolled back. Final RAM readback is not proof of physical power-cycle persistence.

@@ -1,5 +1,5 @@
 import unittest
-from factory_studio import FactoryClient,packet,parse_reply,report_text,FIELDS
+from factory_studio import FactoryClient,packet,parse_reply,report_text,FIELDS,configuration_values,profile_text,parse_profile
 from export_application import encode,decode,LIMIT
 
 class Fake(FactoryClient):
@@ -117,6 +117,18 @@ class Test(unittest.TestCase):
         c.data[25]=2
         with self.assertRaises(ValueError):c.start_increment(90,1)
         self.assertEqual(len(c.writes),1)
+    def test_configuration_batch_and_profiles(self):
+        c=Fake();c.data[7]=1
+        baseline=configuration_values(c.report())
+        draft=dict(baseline);draft["Current index (0–12)"]=3
+        self.assertEqual(parse_profile(profile_text(draft)),draft)
+        self.assertEqual(c.apply_configuration(draft,baseline)[0],1)
+        self.assertEqual(c.writes,[(0x83,[3])])
+        with self.assertRaises(ValueError):c.apply_configuration(draft,baseline)
+        self.assertEqual(len(c.writes),1)
+        invalid=dict(draft);invalid["Protection (1=on)"]=0
+        with self.assertRaises(ValueError):profile_text(invalid)
+        with self.assertRaises(ValueError):parse_profile('{"schema":"wrong","settings":{}}')
     def test_hex(self):
         b=bytes((i&255 for i in range(LIMIT)));h=encode(b)
         self.assertEqual(decode(h),b)

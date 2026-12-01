@@ -2,6 +2,7 @@
 """Factory-core R02 desktop commissioning companion. No automatic motion."""
 import argparse
 import time
+import json
 try:
     from .factory_motion import plan_increment
 except ImportError:
@@ -29,6 +30,32 @@ SETTINGS={
 }
 TUNING={"Kp raw":(0xa1,21),"Ki raw":(0xa2,22),"Kd raw":(0xa3,23),
         "Current-loop gain raw (factory Q11 / ACC)":(0xa4,12),"PWM limit raw":(0xa5,13)}
+
+def configuration_values(data):
+    values={}
+    for name,(_,lo,hi,field,expected) in SETTINGS.items():
+        raw=data[field]
+        values[name]=next((v for v in range(lo,hi+1) if expected(v)==raw),None)
+    for name,(_,field) in TUNING.items():values[name]=data[field]
+    return values
+
+def validate_configuration(values):
+    if not isinstance(values,dict) or set(values)!=(set(SETTINGS)|set(TUNING)):
+        raise ValueError("Profile must contain exactly the factory settings")
+    for name,value in values.items():
+        lo,hi=SETTINGS[name][1:3] if name in SETTINGS else (0,1200 if TUNING[name][0]==0xa5 else 65535)
+        if type(value) is not int or not lo<=value<=hi:
+            raise ValueError("Invalid value for "+name)
+    return dict(values)
+
+def profile_text(values):
+    return json.dumps({"schema":"OpenSERVO42C-factory-config-1","settings":validate_configuration(values)},indent=2)
+
+def parse_profile(text):
+    doc=json.loads(text)
+    if not isinstance(doc,dict) or doc.get("schema")!="OpenSERVO42C-factory-config-1" or set(doc)!={"schema","settings"}:
+        raise ValueError("Not a factory-core configuration profile")
+    return validate_configuration(doc["settings"])
 
 def packet(address,op,*args):
     b=bytes((address,op,*args))
@@ -138,6 +165,27 @@ class FactoryClient:
             try:self.disabled();return
             except ValueError:time.sleep(.05)
         raise IOError("Drive disable not confirmed; use independent hardware stop.")
+    def apply_configuration(self,draft,baseline):
+        draft=validate_configuration(draft)
+        self.disabled()
+        live=configuration_values(self.report())
+        if live!=baseline:
+            raise ValueError("Controller settings changed; refresh before applying")
+        changed=[name for name in draft if draft[name]!=live[name]]
+        verified=[]
+        try:
+            for name in changed:
+                value=draft[name]
+                if name in SETTINGS:self.write_setting(name,value)
+                else:self.write_tuning(name,value)
+                verified.append(name)
+        except Exception as exc:
+            raise IOError("Verified before failure: {}. Remaining state unknown; refresh. {}".format(", ".join(verified) or "none",exc)) from exc
+        data=self.report()
+        if configuration_values(data)!=draft:
+            raise IOError("Final readback differs; refresh and inspect, no automatic retry")
+        return len(verified),data
+
     def write_setting(self,name,value):
         op,lo,hi,field,expected=SETTINGS[name]
         if not lo<=value<=hi:raise ValueError("Value outside menu range")
@@ -170,7 +218,7 @@ def report_text(data):
 
 def gui(c, parent=None, on_close=None):
     import tkinter as tk
-    from tkinter import ttk,messagebox
+    from tkinter import ttk,messagebox,filedialog
     from concurrent.futures import ThreadPoolExecutor
 
     # Inside main Studio, use its existing root and theme, not another window.
@@ -190,6 +238,7 @@ def gui(c, parent=None, on_close=None):
     worker=ThreadPoolExecutor(max_workers=1)
     pending=None
     cache=[]
+    baseline={}
     active=True
     last_poll=0.0
     healthy=False
@@ -235,12 +284,55 @@ def gui(c, parent=None, on_close=None):
     for i,name in enumerate(FIELDS):tree.insert("","end",iid=str(i),values=(name,"—"))
     bar=ttk.Scrollbar(diag,orient="vertical",command=tree.yview);tree.configure(yscrollcommand=bar.set)
     bar.pack(side="right",fill="y");tree.pack(fill="both",expand=True)
-    edit=ttk.LabelFrame(setup,text="Persistent settings — output disabled",padding=8);edit.pack(fill="x",pady=8)
-    options=tuple(SETTINGS)+tuple(TUNING)
-    selected=tk.StringVar(value=options[0]);value=tk.StringVar()
-    ttk.Combobox(edit,textvariable=selected,values=options,state="readonly",width=35).pack(side="left")
-    ttk.Entry(edit,textvariable=value,width=10).pack(side="left",padx=8)
-    ttk.Label(setup,text="Values use the original factory units. Writes verify readback but require a power-cycle test to establish persistence.",wraplength=700).pack(anchor="w")
+    toolbar=ttk.Frame(setup);toolbar.pack(fill="x")
+    ttk.Label(setup,text="Edit settings below. Apply saves only changed values, with verified readback. Output must be disabled.",wraplength=690).pack(anchor="w",pady=5)
+    container=ttk.Frame(setup);container.pack(fill="both",expand=True)
+    canvas=tk.Canvas(container,background="#20252d",highlightthickness=0)
+    scroll=ttk.Scrollbar(container,orient="vertical",command=canvas.yview)
+    canvas.configure(yscrollcommand=scroll.set);scroll.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True)
+    edit=ttk.Frame(canvas,padding=8);window=canvas.create_window((0,0),window=edit,anchor="nw")
+    edit.bind("<Configure>",lambda _:canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.bind("<Configure>",lambda e:canvas.itemconfigure(window,width=e.width))
+    editors={};readbacks={}
+    current_name="Current index (0–12)"
+    ttk.Label(edit,text="Setting").grid(row=0,column=0,sticky="w")
+    ttk.Label(edit,text="Edit").grid(row=0,column=1)
+    ttk.Label(edit,text="Live readback").grid(row=0,column=2,sticky="w")
+    for i,name in enumerate(tuple(SETTINGS)+tuple(TUNING),1):
+        label="Current command (0–2400, steps of 200)" if name==current_name else name
+        ttk.Label(edit,text=label).grid(row=i,column=0,sticky="w",padx=4,pady=4)
+        var=tk.StringVar(value="");editors[name]=var
+        ttk.Entry(edit,textvariable=var,width=10).grid(row=i,column=1,padx=5)
+        live=tk.StringVar(value="—");readbacks[name]=live
+        ttk.Label(edit,textvariable=live).grid(row=i,column=2,sticky="w",padx=5)
+    ttk.Label(edit,text="Ma is a nominal command, not measured amperes. Factory position PID uses Q9 and ACC uses Q11.",wraplength=480).grid(row=len(editors)+1,column=0,columnspan=3,sticky="w",pady=8)
+    edit.columnconfigure(0,weight=1)
+    def show_config_value(name,value):
+        return "" if value is None else str(value*200 if name==current_name else value)
+    def editor_values():
+        values={name:int(var.get(),10) for name,var in editors.items()}
+        value=values[current_name]
+        if value%200:raise ValueError("Current command must be a multiple of 200")
+        values[current_name]=value//200
+        return validate_configuration(values)
+    def import_config():
+        path=filedialog.askopenfilename(filetypes=[("Factory profile","*.json")])
+        if path:
+            try:
+                with open(path,encoding="utf-8") as f:values=parse_profile(f.read())
+                for name,v in values.items():editors[name].set(show_config_value(name,v))
+                status.set("Profile loaded into editors only; no controller changes.")
+            except (OSError,ValueError) as exc:status.set(str(exc))
+    def export_config():
+        try:body=profile_text(dict(baseline))
+        except ValueError as exc:status.set(str(exc));return
+        path=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Factory profile","*.json")])
+        if path:
+            try:
+                with open(path,"w",encoding="utf-8") as f:f.write(body+"\n")
+            except OSError as exc:status.set(str(exc))
+    ttk.Button(toolbar,text="Import profile",command=import_config).pack(side="left")
+    ttk.Button(toolbar,text="Export verified profile",command=export_config).pack(side="left",padx=4)
     def submit(fn,done,notice,allow_unhealthy=False):
         nonlocal pending
         if pending is not None:
@@ -266,6 +358,9 @@ def gui(c, parent=None, on_close=None):
         nonlocal healthy,motion_ready
         data,inhibited=result
         cache[:]=data
+        baseline.clear();baseline.update(configuration_values(data))
+        for name,v in baseline.items():
+            shown=show_config_value(name,v);editors[name].set(shown);readbacks[name].set(shown or '—')
         for i,v in enumerate(data):tree.item(str(i),values=(FIELDS[i],show(i,v)))
         render_fields(dict(enumerate(data)))
         mode_choice.set(modes[data[0]])
@@ -322,16 +417,20 @@ def gui(c, parent=None, on_close=None):
         submit(work,done,"Requesting explicit enable…")
     def apply():
         if not healthy or pending is not None:return
-        try:name=selected.get();v=int(value.get(),0)
-        except ValueError:status.set("Enter an integer in the selected factory setting's range.");return
-        if not messagebox.askyesno("Persistent write","Confirm output disabled and motor motion independently prevented. One write; no automatic retry. Continue?"):return
+        try:draft=editor_values()
+        except ValueError as exc:status.set(str(exc));return
+        base=dict(baseline)
+        changed=sum(draft[k]!=base.get(k) for k in draft)
+        if not changed:status.set("No settings changed.");return
+        if not messagebox.askyesno("Persistent configuration","Confirm output disabled and motor motion independently prevented. Apply {} changed settings? Each is verified; no automatic retries.".format(changed)):return
         def work():
-            result=c.write_setting(name,v) if name in SETTINGS else c.write_tuning(name,v)
-            return result,read_full()
+            count,data=c.apply_configuration(draft,base)
+            inhibited=c.pc_inhibited() if c.abi in (0x00010002,0x00010003) else None
+            return count,(data,inhibited)
         def done(result):
-            actual,full=result;display_full(full)
-            status.set("Readback matched: {}. Power-cycle persistence not yet verified.".format(actual))
-        submit(work,done,"Applying setting and reading back…")
+            count,full=result;display_full(full)
+            status.set("{} changed settings verified. Power-cycle persistence not yet verified.".format(count))
+        submit(work,done,"Applying changed settings…")
     def move(direction):
         if not healthy or not motion_ready or pending is not None:return
         try:
@@ -356,7 +455,7 @@ def gui(c, parent=None, on_close=None):
     stop_button=button(control,"Disable output",stop,"right")
     reverse_button=button(motion,"Reverse",lambda:move(-1))
     forward_button=button(motion,"Forward",lambda:move(1))
-    button(edit,"Apply & read back",apply)
+    button(toolbar,"Apply & save changed",apply,"right")
     button(header,"Refresh",refresh,"right")
     button(header,"Copy report",copy,"right")
     def close():
