@@ -115,3 +115,12 @@ def begin_sweep(client,current,cancelled=lambda:False):
         raise
     client.write(p.SET_ENABLE_HOLD,1)
     return checks,limit,False,None
+
+def configure_verified(client,opcode,get_opcode,*values):
+    """Read before and after an explicit configuration command."""
+    before=tuple(client.read(get_opcode))
+    monitor=configure(client,opcode,*values)
+    actual=tuple(client.read(get_opcode))
+    if actual!=tuple(values):
+        raise ValueError("Controller configuration readback mismatch; not saved.")
+    return monitor,before,actual

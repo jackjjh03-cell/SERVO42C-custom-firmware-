@@ -16,6 +16,7 @@ from .tuning_trials import PROFILES, rank_trials
 from .gain_search import suggest
 from .trial_capture import begin_trial, finish_trial, inspect_trial, apply_trial_gains
 from .sweep import Sweep
+from .settings_review import SettingsReview
 from .factory_calibration import load_factory_calibration
 from .lut_transfer import LutTransfer
 from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning
@@ -59,6 +60,7 @@ class Studio:
         self.snapshot = None
         self.history = deque(maxlen=1200)
         self.config_vars = []
+        self.settings_review=SettingsReview();self.settings_notes={}
         self.start = time.monotonic()
         root.title("OpenSERVO42C Studio")
         root.geometry("{}x{}".format(min(1160, max(700, root.winfo_screenwidth()-40)), min(800, max(480, root.winfo_screenheight()-100))))
@@ -245,9 +247,12 @@ class Studio:
             else:
                 variables = [self.field(panel, i, label, "") for i, label in enumerate(labels)]
             self.config_vars.append(variables)
-            ttk.Button(panel, text="Read controller", command=lambda g=get,v=variables: self.submit(lambda c: c.read(g), lambda data: self.fill(v,data))).grid(row=len(labels), column=0, sticky="w", pady=10)
+            ttk.Button(panel, text="Read controller", command=lambda n=name:self.read_settings_group(n)).grid(row=len(labels), column=0, sticky="w", pady=10)
             ttk.Button(panel, text="Apply to RAM", command=lambda o=put,v=variables: self.numeric_command(o,*v)).grid(row=len(labels), column=1, sticky="w")
             ttk.Button(panel,text="Apply & save",command=lambda o=put,v=variables:self.apply_save(o,v),style="Primary.TButton").grid(row=len(labels),column=2,sticky="w",padx=4)
+            note=tk.StringVar(value="Controller settings not read yet");self.settings_notes[name]=note
+            ttk.Label(panel,textvariable=note,foreground="#92c6f4",wraplength=650).grid(row=len(labels)+2,column=0,columnspan=3,sticky="w",pady=(2,5))
+            for var in variables:var.trace_add("write",lambda *_,n=name:self.refresh_settings_note(n))
         inner.select(3)
         ttk.Label(settings, text="Read → edit → Apply to RAM → Save. Setup automatically inhibits EN; Arm and Start calibration release it only after confirmation. Current values are raw ADC counts, not amperes.", wraplength=680).pack(anchor="w", pady=4)
         ttk.Button(settings, text="Save current configuration to controller", command=self.save).pack(anchor="w", pady=8)
@@ -255,6 +260,7 @@ class Studio:
         ttk.Button(profile_bar,text="Read all RAM settings",command=self.read_profile).pack(side="left")
         ttk.Button(profile_bar,text="Export controller profile",command=self.export_profile).pack(side="left",padx=4)
         ttk.Button(profile_bar,text="Load profile into editors",command=self.import_profile).pack(side="left")
+        ttk.Button(profile_bar,text="Compare settings",command=self.show_settings_review).pack(side="left",padx=4)
         tuning_page=ttk.Frame(tabs,padding=8);tabs.add(tuning_page,text="Tuning")
         tune_tabs=ttk.Notebook(tuning_page);tune_tabs.pack(fill="both",expand=True)
         advanced=ttk.Frame(tabs,padding=8);tabs.add(advanced,text="Advanced")
@@ -276,9 +282,11 @@ class Studio:
             var.trace_add("write",lambda *_:self.refresh_pid_preview())
         gains.columnconfigure(1,weight=1)
         pidbar=ttk.Frame(pid_panel);pidbar.pack(fill="x",pady=5)
-        ttk.Button(pidbar,text="Read gains",command=lambda:self.submit(lambda c:c.read(p.GET_PID),lambda v:self.fill(self.pid_preview_vars,v))).pack(side="left")
+        ttk.Button(pidbar,text="Read gains",command=lambda:self.read_settings_group("PID")).pack(side="left")
         ttk.Button(pidbar,text="Apply to RAM",command=lambda:self.numeric_command(p.SET_PID,*self.pid_preview_vars),style="Primary.TButton").pack(side="left",padx=4)
         ttk.Button(pidbar,text="Save configuration",command=self.save).pack(side="left")
+        self.pid_compare=tk.BooleanVar(value=True)
+        ttk.Checkbutton(pidbar,text="Compare readback",variable=self.pid_compare,command=self.refresh_pid_preview).pack(side="right")
         self.pid_preview=tk.Canvas(pid_panel,height=180,background="#151a21",highlightthickness=0)
         self.pid_preview.pack(fill="both",expand=True,pady=4)
         self.pid_preview.bind("<Configure>",lambda _:self.refresh_pid_preview())
@@ -588,6 +596,7 @@ class Studio:
     def on_reconnected(self,discovery):
         self.connected=True;self.link_uncertain=False
         self.snapshot=None;self.cal_active=False;self.cal_need_step=False;self.lut_active=False;self.trial_monitor=False
+        self.clear_settings_review()
         self.cancel_calibration.set();self.cancel_trial.set()
         self.cal_sweep=None;self.cal_sweep_drive=None;self.lut_transfer=None
         self.cal_program_button.configure(state='disabled')
@@ -597,6 +606,7 @@ class Studio:
 
     def on_connected(self, discovery):
         self.connected = True; self.link_uncertain=False; self.snapshot = None; self.clear_history()
+        self.clear_settings_review()
         self.last_diagnostic_error="None recorded";self.last_diagnostic_report=""
         self.last_live_report=""
         self.last_good_monitor="No valid monitor snapshot yet."
@@ -671,6 +681,7 @@ class Studio:
 
     def on_disconnected(self, _):
         self.connected = False; self.snapshot = None; self.trial_monitor=False
+        self.clear_settings_review()
         self.link_uncertain=False;self.recovery=None;self.connection_text.set("DISCONNECTED")
         self.device_version=None;self.refresh_mode_controls();self.refresh_workspace()
         self.status_text.set("Disconnected — motor state unknown")
@@ -681,12 +692,65 @@ class Studio:
         self.calibration_text.set("No calibration snapshot")
         self.update_units();self.detail_text.set("Disconnected");self.diagnostic_notice.set("No live diagnostics. Review the testing guide.");self.draw_graph()
 
+    def clear_settings_review(self):
+        self.settings_review.clear()
+        for name in self.settings_notes:self.refresh_settings_note(name)
+        self.refresh_pid_preview()
+
+    def refresh_settings_note(self,name):
+        if name not in self.settings_notes:return
+        index=next(i for i,g in enumerate(GROUPS) if g[0]==name)
+        self.settings_notes[name].set(self.settings_review.summary(name,[v.get() for v in self.config_vars[index]]))
+
+    def observe_settings(self,name,values,fill=False):
+        self.settings_review.observe(name,values)
+        if fill:
+            index=next(i for i,g in enumerate(GROUPS) if g[0]==name)
+            self.fill(self.config_vars[index],values)
+        self.refresh_settings_note(name)
+        if name=="PID":self.refresh_pid_preview()
+
+    def read_settings_group(self,name):
+        get=next(g for n,g,_,_ in GROUPS if n==name)
+        self.submit(lambda c:c.read(get),lambda v:self.observe_settings(name,v,True))
+
+    def show_settings_review(self):
+        w=tk.Toplevel(self.root);w.title("Settings comparison");w.geometry("760x510")
+        frame=ttk.Frame(w,padding=10);frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="Previous and latest verified RAM reads vs editor",style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(frame,text="Controller values are last read back, not necessarily saved to flash. Drafts never write automatically.",wraplength=700).pack(anchor="w",pady=5)
+        group=tk.StringVar(value="Drive")
+        ttk.Combobox(frame,textvariable=group,values=tuple(g[0] for g in GROUPS),state="readonly").pack(anchor="w")
+        tree=ttk.Treeview(frame,columns=("field","previous","controller","draft"),show="headings")
+        for key,label,width in (("field","Setting",260),("previous","Previous",100),("controller","Last readback",120),("draft","Editor",100)):
+            tree.heading(key,text=label);tree.column(key,width=width)
+        tree.tag_configure("changed",foreground="#f2c078")
+        tree.pack(fill="both",expand=True,pady=5)
+        def refresh(*_):
+            index=next(i for i,g in enumerate(GROUPS) if g[0]==group.get())
+            tree.delete(*tree.get_children())
+            for label,prev,live,draft in self.settings_review.changes(group.get(),GROUPS[index][3],[v.get() for v in self.config_vars[index]]):
+                tree.insert("","end",values=tuple("—" if x is None else x for x in (label,prev,live,draft)),tags=("changed",) if live is not None and draft!=live else ())
+        group.trace_add("write",refresh)
+        def restore():
+            values=self.settings_review.previous.get(group.get())
+            if values is None:self.message.set("No previous verified settings for this group.");return
+            index=next(i for i,g in enumerate(GROUPS) if g[0]==group.get())
+            self.fill(self.config_vars[index],values);refresh()
+        bar=ttk.Frame(frame);bar.pack(fill="x")
+        ttk.Button(bar,text="Refresh comparison",command=refresh).pack(side="left")
+        ttk.Button(bar,text="Previous → editor only",command=restore).pack(side="left",padx=6)
+        ttk.Button(bar,text="Close",command=w.destroy).pack(side="right")
+        refresh()
+
     def fill_profile(self, groups):
         for (name, _, _, _), variables in zip(GROUPS,self.config_vars):
             self.fill(variables,groups[name])
 
     def read_profile(self):
-        self.submit(profiles.capture,self.fill_profile)
+        def readback(groups):
+            for name,values in groups.items():self.observe_settings(name,values,True)
+        self.submit(profiles.capture,readback)
 
     def export_profile(self):
         if not self.connected:
@@ -728,6 +792,14 @@ class Studio:
                 self.message.set("Hold requires matching MOTOR firmware 0.1.5 or newer.");return False
             if not messagebox.askyesno("Confirm EN Hold", "Hold ignores the external EN pin, including the Arduino enable/disable signal. Output still requires explicit Arm. Use an independent power cutoff. Apply this setting?"):
                 return False
+        for name,get,put,_ in GROUPS:
+            if opcode==put:
+                def done(result):
+                    monitor,before,actual=result
+                    self.observe_settings(name,before);self.observe_settings(name,actual)
+                    self.update_monitor(monitor)
+                    self.message.set(name+" applied to RAM and verified. Not saved to flash.")
+                return self.submit(lambda c:commissioning.configure_verified(c,opcode,get,*values),done)
         if opcode in commissioning.SETUP_COMMANDS:
             return self.submit(lambda c:commissioning.configure(c,opcode,*values),self.update_monitor)
         return self.submit(lambda c: c.write(opcode,*values))
@@ -825,13 +897,19 @@ class Studio:
             if not messagebox.askyesno("Confirm EN Hold","External EN cannot disable the motor in Hold. Explicit Arm and an independent power cutoff are required. Continue?"):return
         if not messagebox.askyesno("Apply and save "+name,"Apply the displayed settings, verify them and save to controller flash? Motor output must already be off. No motion will start."):return
         def work(c):
-            commissioning.configure(c,opcode,*values)
             get=next(g for _,g,put,_ in GROUPS if put==opcode)
-            if tuple(c.read(get))!=tuple(values):raise ValueError("Settings readback mismatch; flash not written.")
-            return commissioning.save(c)
-        def done(generation):
-            self.reset_readiness("Settings saved — check calibration readiness. Reboot before normal ARM.")
-            self.message.set("Settings applied, read back and saved (generation {}).".format(generation))
+            monitor,before,actual=commissioning.configure_verified(c,opcode,get,*values)
+            try:generation=commissioning.save(c)
+            except (ValueError,DeviceRejected) as exc:return before,actual,None,str(exc)
+            return before,actual,generation,None
+        def done(result):
+            before,actual,generation,error=result
+            self.observe_settings(name,before);self.observe_settings(name,actual)
+            self.reset_readiness("Check calibration readiness.")
+            if error:
+                self.last_diagnostic_error=error
+                self.message.set("RAM verified; flash save failed: "+error)
+            else:self.message.set("Settings applied, read back and saved (generation {}). Reboot before normal ARM.".format(generation))
         self.submit(work,done)
 
     def save(self):
@@ -1188,7 +1266,10 @@ class Studio:
                     slider.set(value);slider.configure(command=cmd)
             w=max(200,c.winfo_width());h=max(100,c.winfo_height())
             left=48;right=w-14;top=22;bottom=h-25;mid=(top+bottom)/2
-            peak=max(values[4],max(abs(v) for row in rows for v in row[1:]),1)
+            live=self.settings_review.current.get('PID') if self.pid_compare.get() else None
+            prev=self.settings_review.previous.get('PID') if self.pid_compare.get() else None
+            overlays=[(visuals.pid_curve(v),color,dash) for v,color,dash in ((live,'#e2e8ef',(5,3)),(prev,'#94a3b8',(2,4))) if v is not None and tuple(v)!=values]
+            peak=max([values[4],max(abs(v) for row in rows for v in row[1:]),1]+[max(abs(row[-1]) for row in series) for series,_,_ in overlays])
             c.create_line(left,mid,right,mid,fill="#536477")
             c.create_text(left-4,top,anchor="e",text=str(round(peak)),fill="#bac6d4")
             c.create_text(left-4,bottom,anchor="e",text=str(-round(peak)),fill="#bac6d4")
@@ -1196,9 +1277,12 @@ class Studio:
                 points=[coord for row in rows for coord in (left+(right-left)*row[0]/200,mid-(bottom-top)*row[n]/(2*peak))]
                 c.create_line(*points,fill=color,width=2)
                 c.create_text(left+(n-1)*65,8,anchor="w",text=name,fill=color)
+            for series,color,dash in overlays:
+                points=[coord for row in series for coord in (left+(right-left)*row[0]/200,mid-(bottom-top)*row[-1]/(2*peak))]
+                c.create_line(*points,fill=color,width=2,dash=dash)
             c.create_text(left,bottom+10,anchor="w",text="0 ms",fill="#bac6d4")
             c.create_text(right,bottom+10,anchor="e",text="200 ms",fill="#bac6d4")
-            self.pid_preview_note.set("Calculated P/I/D contributions and limited output for a fixed example error trace. Not a predicted motor response. Kp {:.3f} | Ki {:.3f} | Kd {:.3f} (Q12 converted).".format(*(v/4096 for v in values[:3])))
+            self.pid_preview_note.set("Calculated P/I/D contributions and limited output for a fixed example error trace. Not a motor response prediction. White dashed: last readback; gray dotted: previous readback (when different). Kp {:.3f} | Ki {:.3f} | Kd {:.3f}.".format(*(v/4096 for v in values[:3])))
         finally:self.pid_drawing=False
 
     def read_phases(self,quiet=False):
