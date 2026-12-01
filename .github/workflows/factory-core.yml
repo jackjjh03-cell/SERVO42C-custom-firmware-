@@ -38,7 +38,7 @@ jobs:
         run: |
           python3 tools/factory_core/apply_studio_interface.py 'factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
           git -C factory-upstream diff --stat
-          test "$(git -C factory-upstream diff --name-only | wc -l)" -eq 2
+          test "$(git -C factory-upstream diff --name-only | wc -l)" -eq 4
       - name: Build factory-derived core with Studio interface and run its tests
         run: |
           cd 'factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
