@@ -48,3 +48,7 @@ ABI 3 adds a volatile Studio ownership flag after explicit inhibit. While owned,
 ## Factory configuration migration
 
 The new Motor setup page automatically reads the full configuration, displays current command in nominal 200-unit steps rather than menu indices, and applies changed fields only after fresh baseline verification. Profile files use a distinct factory schema; imports fill editors without sending commands. Batch updates stop on the first failed verification; prior individually saved settings are not rolled back. Final RAM readback is not proof of physical power-cycle persistence.
+
+## Live encoder monitoring
+
+Factory Studio samples the original calibrated 48-bit encoder accumulator in FOC/UART, estimates RPM from wrap-safe differences and host timestamps, displays relative position and exports sequential snapshots to CSV. It never treats OPEN or invalid calibration as a valid reference. Mode changes, long sample gaps and lost links reset the trace reference. These are host snapshots rather than control-loop measurements or an absolute travel reference.
