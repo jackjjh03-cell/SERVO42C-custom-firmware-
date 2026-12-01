@@ -42,6 +42,16 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     start(&r,&io,0);tick(&r,&io,102,true);closed(&r,&m);assert(r.missed_ticks==2&&r.drive.control.faults&OS_F_TIMING);
     start(&r,&io,UINT32_MAX-99u);tick(&r,&io,0,true);assert(r.gate.enabled&&!r.missed_ticks);
     os_run_enable(&r,&io,false);closed(&r,&m);os_run_enable(&r,&io,true);adc(&r,&io,true);closed(&r,&m);tick(&r,&io,1,true);assert(r.drive.control.state==OS_OFF);
+    /* Replay the exact 0.1.7 reported sample with a missing LUT, outputs
+     * disabled, and the observed offsets. The software fault is a raw
+     * current cutoff, not an encoder or PWM-compare failure. */
+    {os_offsets measured={2072,2050};assert(os_run_init(&r,&io,&cfg,&measured));
+    r.software_hold=true;os_run_adc(&r,&io,false,false,0,true,1351,2758,2046);
+    assert(!r.adc_good&&(r.drive.pending_fault&OS_F_ELECTRICAL));closed(&r,&m);
+    os_run_tick(&r,&io,1,0,false,0,false,false,false);
+    assert(r.drive.control.faults==(OS_F_ELECTRICAL|OS_F_ENCODER));
+    for(unsigned i=2;i<=103;i++){os_run_adc(&r,&io,false,false,0,true,1346,2078,2051);os_run_tick(&r,&io,i,0,false,0,false,false,false);}
+    assert(os_run_ack(&r)&&r.drive.control.faults==OS_F_ENCODER);closed(&r,&m);}
     start(&r,&io,0);os_run_adc(&r,&io,true,true,0,true,2000,1400,2048);closed(&r,&m);tick(&r,&io,100,true);assert(r.drive.control.faults&OS_F_ELECTRICAL);
     start(&r,&io,0);os_run_adc(&r,&io,true,false,0,true,2000,2048,2048);closed(&r,&m);tick(&r,&io,100,true);assert(r.drive.control.faults&OS_F_ENCODER);
     start(&r,&io,0);r.drive.pulse_target=12345;

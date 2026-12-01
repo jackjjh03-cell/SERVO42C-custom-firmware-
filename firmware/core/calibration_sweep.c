@@ -17,11 +17,14 @@ void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool
     if(!r->adc_good)r->drive.pending_fault|=OS_F_ELECTRICAL;
     if(!raw_valid)r->drive.pending_fault|=OS_F_ENCODER;
     if(!enable||(!r->gate.enabled&&s->wait<=1200u)||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
+    /* Priming is feedback-only. Do not run a nonzero command through the
+     * regulator until the power stage is explicitly opened by os_cal_tick. */
+    if(!r->gate.enabled)return;
     /* Factory calibration selects Q11 gain 286. Never increase a lower
      * configured gain, current request, PWM limit or protection threshold. */
     uint16_t gain=r->drive.cfg.current_gain_q11>286u?286u:r->drive.cfg.current_gain_q11;
     if(!os_current_step(fb,(os_pair){s->current,0},os_sine_q14(s->phase),os_sine_q14((uint16_t)(s->phase+256u)),gain,scale,r->drive.cfg.compare_limit,&p)||
-       (r->gate.enabled&&!os_gate_update(&r->gate,io,true,&p))){
+       !os_gate_update(&r->gate,io,true,&p)){
         r->drive.pending_fault|=OS_F_ELECTRICAL;
         os_cal_stop(s,r,io,false);
     }

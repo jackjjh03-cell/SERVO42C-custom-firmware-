@@ -114,7 +114,7 @@ static void capture_failure(uint32_t reason,uint32_t dma_status){
     /* Direct ADC registers at capture, not guaranteed same conversion as DMA. */
     failure_electrical[0]=REG(0x40002490u);failure_electrical[1]=REG(0x40002494u);failure_electrical[2]=REG(0x40002498u);
     os_pwm_compare saved=run.gate.last_before_close;
-    if(!saved.a0&&!saved.a1&&!saved.b0&&!saved.b1)
+    if(reason==13u||reason==14u||(!saved.a0&&!saved.a1&&!saved.b0&&!saved.b1))
         saved=(os_pwm_compare){(uint16_t)REG(0x40000c3cu),(uint16_t)REG(0x40000c40u),(uint16_t)REG(0x40000d3cu),(uint16_t)REG(0x40000d40u)};
     failure_electrical[3]=saved.a0;failure_electrical[4]=saved.a1;
     failure_electrical[5]=saved.b0;failure_electrical[6]=saved.b1;
@@ -166,7 +166,8 @@ void current_irq(void){
     unsigned status=(REG(0x40021014u)>>16)&7u;
     if(!status)return;
 #if OS_MOTOR_RUNTIME
-    bool fast=run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE);
+    bool gate_before=run.gate.enabled;
+    bool fast=gate_before||(sweep.flags&OS_CAL_ACTIVE);
  #else
     bool fast=fast_window();
 #endif
@@ -212,7 +213,7 @@ void current_irq(void){
         /* Preserve the triggering sample; do not mistake a later normal
          * idle reading for the cause of the original electrical fault. */
         uint32_t reason=status!=5u?1u:!adc_valid?2u:sample.scale<745u?3u:
-            (!sample.slot1||!sample.slot2||sample.slot1==4095u||sample.slot2==4095u)?12u:4u;
+            (!sample.slot1||!sample.slot2||sample.slot1==4095u||sample.slot2==4095u)?12u:gate_before?15u:fast?14u:13u;
         capture_failure(reason,status);
     }else if(run.drive.pending_fault&OS_F_ENCODER)capture_failure(5u,status);
     if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE)){
@@ -388,7 +389,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=9;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=10;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -521,7 +522,7 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=9;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=10;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);

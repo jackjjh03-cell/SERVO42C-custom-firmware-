@@ -67,9 +67,14 @@ def collect_snapshot(client,current=0):
                 lines.append("Output inhibited; this is a diagnostic workload, not energized FOC qualification.")
             else:lines.append("Passive full-rate benchmark not complete or unavailable.")
         if opcode==p.GET_FAILURE:
-            reasons={0:'None captured',1:'DMA transfer error',2:'ADC result outside 12-bit range',3:'ADC scale below minimum',4:'Electrical current or PWM protection',5:'Encoder protection',6:'Current ISR exceeded its nominal 20 kHz deadline (0.1.7+; 1 ms on older builds)',7:'Sustained DMA completion backlog',8:'Calibration acquisition/tick freshness failure',9:'Calibration position, timing or output protection',10:'Position ISR exceeded 1 ms',11:'Command handler exceeded 1 ms',12:'Current feedback ADC saturated (rail reading)'}
+            reasons={0:'None captured',1:'DMA transfer error',2:'ADC result outside 12-bit range',3:'ADC scale below minimum',4:'Electrical current or PWM protection',5:'Encoder protection',6:'Current ISR exceeded its nominal 20 kHz deadline (0.1.7+; 1 ms on older builds)',7:'Sustained DMA completion backlog',8:'Calibration acquisition/tick freshness failure',9:'Calibration position, timing or output protection',10:'Position ISR exceeded 1 ms',11:'Command handler exceeded 1 ms',12:'Current feedback ADC saturated (rail reading)',13:'Current/PWM check failed with software gate off, outside calibration',14:'Current/PWM check failed during output-disabled calibration priming',15:'Current/PWM check failed with software gate previously enabled'}
             lines.append('First failure: '+reasons.get(values[0],'Unknown reason {}'.format(values[0])))
             if values[0]:lines.append('Failure sweep knot: {} | Wait ticks: {} | ADC completions since position tick: {}'.format(values[8]>>16,values[8]&65535,values[9]))
+            if values[0] in (4,13,14,15) and p.GET_BENCH in readings and p.GET_DRIVE in readings:
+                b=dict(zip(p.BENCH_FIELDS,readings[p.GET_BENCH]));trip=readings[p.GET_DRIVE][7]
+                a=b['offset2']-values[6];q=values[5]-b['offset1']
+                lines.append('Triggering ADC deviations using current offsets: A(slot2)={:+d}, B(slot1)={:+d}; current trip={}. {}'.format(a,q,trip,'Exceeds current trip; this explains a firmware electrical rejection, not the analog cause.' if max(abs(a),abs(q))>trip else 'Does not exceed current trip; investigate gate/regulator rejection or changed settings.'))
+                lines.append('Gate context is firmware state before the check, not a physical bridge measurement.')
         if opcode==p.GET_BENCH:
             flags=values[-1]
             lines.append("Hardware flags: raw_valid={}, calibrated_valid={}, EN_pin_high={}, ADC_valid={}".format(bool(flags&2),bool(flags&1),bool(flags&4),bool(flags&8)))

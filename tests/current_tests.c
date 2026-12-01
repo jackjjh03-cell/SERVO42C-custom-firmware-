@@ -49,6 +49,10 @@ int main(void){
             assert(p.a0==1200||p.a1==1200);assert(p.b0==1200||p.b1==1200);
         }
     }
+    /* Factory phase-0 calibration uses gain 286. At the reported scale,
+     * a selected request of 100 produces a very small initial duty. */
+    assert(os_current_step(zero,(os_pair){100,0},0,16384,286,1351,300,&p));
+    assert(p.a0==1188&&p.a1==1200&&p.b0==1200&&p.b1==1200);
     uint32_t seed=321765u;
     for(unsigned i=0;i<20000u;i++){
         os_pair fb={(int32_t)(rng(&seed)%8191u)-4095,(int32_t)(rng(&seed)%8191u)-4095};

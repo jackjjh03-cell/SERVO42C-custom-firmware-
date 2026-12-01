@@ -43,9 +43,12 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
             assert(!r.gate.enabled);
             os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);
             assert(!r.gate.enabled);
+            for(unsigned j=2;j<6;j++)assert(m.regs[j]==1200u);
             os_cal_tick(&s,&r,&io,++t,true,true,16380);
         }
         assert(r.gate.enabled);
+        os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);
+        assert(m.regs[2]<1200u&&m.regs[3]==1200u&&m.regs[4]==1200u&&m.regs[5]==1200u);
         assert(cmd(&s,&r,&io,t,OS_CAL_STEP,0)==OS_REJECTED);
         settle(&s,&r,&io,&t,16380);assert(s.index==0&&s.raw==16380);
         for(unsigned i=1;i<=400;i++){
