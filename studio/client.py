@@ -94,6 +94,8 @@ class ControllerClient:
         self.transactions=0
         self.last_request=None
         self.last_reply=None
+        self.traffic=None
+        self.traffic_source='system'
         if timeout <= 0:
             raise ValueError("timeout must be positive")
 
@@ -115,6 +117,10 @@ class ControllerClient:
     def close(self):
         self.port.close()
 
+    def log(self,kind,opcode=0,sequence=-1,data=b"",note="",error=False):
+        if self.traffic is not None:
+            self.traffic.record(self.traffic_source,kind,opcode,sequence,data,note,error)
+
     def request(self, opcode, payload=b"", timeout=None):
         if not 0 < opcode < 128:
             raise ValueError("invalid request opcode")
@@ -130,13 +136,18 @@ class ControllerClient:
         self.last_request=opcode
         # A partial old frame must not consume the next transaction's response.
         self.reader.buffer.clear()
+        self.log("TX",opcode,seq,packet,"write attempt")
         try:
             if self.port.write(packet) != len(packet):
                 raise LinkError("partial serial write; command outcome unknown")
             deadline = self.clock() + duration
             while self.clock() < deadline:
-                for rx_seq, rx_op, data in self.reader.feed(self.port.read(64)):
-                    if rx_seq != seq or rx_op != (opcode | 0x80):
+                chunk=self.port.read(64)
+                if chunk:self.log("BYTES",opcode,seq,chunk,"raw received bytes")
+                for rx_seq, rx_op, data in self.reader.feed(chunk):
+                    matched=rx_seq==seq and rx_op==(opcode|0x80)
+                    self.log("RX",rx_op,rx_seq,p.frame(rx_seq,rx_op,data),"matched" if matched else "ignored: stale or adapter echo",matched and (not data or bool(data[0])))
+                    if not matched:
                         continue  # stale reply or adapter echo
                     if not data:
                         raise LinkError("missing response status")
@@ -144,10 +155,13 @@ class ControllerClient:
                     if data[0]:
                         raise DeviceRejected(opcode, data[0])
                     return data[1:]
-        except (LinkError, DeviceRejected):
+        except (LinkError, DeviceRejected) as exc:
+            self.log("ERROR",opcode,seq,note=str(exc),error=True)
             raise
         except Exception as exc:
+            self.log("ERROR",opcode,seq,note="serial I/O failed: "+str(exc),error=True)
             raise LinkError("serial I/O failed; command outcome unknown") from exc
+        self.log("ERROR",opcode,seq,note="reply timeout",error=True)
         raise ReplyTimeout("reply timeout for command {}".format(opcode))
 
     def read(self, opcode):
@@ -156,6 +170,7 @@ class ControllerClient:
         except ReplyTimeout:
             # Retry only read-only requests, once, with a new sequence.
             self.read_retries+=1
+            self.log("EVENT",opcode,note="read-only timeout retry (once)")
             time.sleep(0.025)
             data = self.request(opcode)
         if len(data) != fmt.size:

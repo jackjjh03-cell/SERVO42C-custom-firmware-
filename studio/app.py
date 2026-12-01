@@ -17,6 +17,9 @@ from .gain_search import suggest
 from .trial_capture import begin_trial, finish_trial, inspect_trial, apply_trial_gains
 from .sweep import Sweep
 from .settings_review import SettingsReview
+from .traffic import TrafficLog, export as export_traffic, NAMES
+from . import console
+from .console_ui import ConsolePanel
 from .factory_calibration import load_factory_calibration
 from .lut_transfer import LutTransfer
 from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning, config_units
@@ -46,6 +49,9 @@ class Studio:
         self.root, self.opener = root, opener
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.client = None  # accessed by serial worker only
+        self.traffic=TrafficLog()
+        self.console_window=None
+        self.traffic_status=None
         self.connected = False
         self.link_uncertain=False; self.recovery=None
         self.last_diagnostic_error='None recorded'; self.last_diagnostic_report=''; self.last_live_report=''
@@ -398,8 +404,17 @@ class Studio:
         self.bench_capture_button=ttk.Button(self.bench_tools,text="Capture 5 s bench CSV",command=self.capture_bench_csv)
         self.bench_capture_button.pack(anchor="w",pady=4)
         ttk.Label(self.bench_tools,text="Time-stamped host snapshots for comparison with scope measurements.",wraplength=700).pack(anchor="w")
-        self.diagnostic_details=ttk.Label(diagnostics,textvariable=self.detail_text,justify="left",wraplength=850)
-        self.diagnostic_details.pack(anchor="w",pady=8)
+        self.diagnostic_details=ttk.Frame(diagnostics)
+        self.diagnostic_details.pack(fill="x",pady=3)
+        detail=tk.Text(self.diagnostic_details,height=4,wrap="word",background="#151a21",foreground="#d8e2f0",state="disabled")
+        detail_scroll=ttk.Scrollbar(self.diagnostic_details,command=detail.yview)
+        detail.configure(yscrollcommand=detail_scroll.set);detail_scroll.pack(side="right",fill="y");detail.pack(side="left",fill="x",expand=True)
+        def refresh_detail(*_):
+            detail.configure(state="normal");detail.delete("1.0","end");detail.insert("1.0",self.detail_text.get());detail.configure(state="disabled")
+        self.detail_text.trace_add("write",refresh_detail);refresh_detail()
+        terminal=ttk.LabelFrame(diagnostics,text="Serial command console / traffic log",padding=3)
+        terminal.pack(fill="both",expand=True,pady=(3,0))
+        self.console_panel=ConsolePanel(terminal,self);self.console_panel.pack(fill="both",expand=True)
         tuning = ttk.Frame(tune_tabs, padding=12); tune_tabs.add(tuning, text="Response trace")
         self.trace_count = self.field(tuning, 0, "Samples (1–160)", "160")
         self.trace_interval = self.field(tuning, 1, "Sample interval (ms)", "5")
@@ -619,7 +634,14 @@ class Studio:
             if not quiet:
                 self.message.set("Serial transaction in progress. Hardware stop remains independent.")
             return False
-        self.future = self.worker.submit(lambda: action(self.client))
+        def run_action():
+            client=self.client
+            if client is None:return action(client)
+            old=getattr(client,"traffic_source","system")
+            client.traffic_source="workflow" if internal and quiet else "poll" if quiet else "studio"
+            try:return action(client)
+            finally:client.traffic_source=old
+        self.future = self.worker.submit(run_action)
         self.done, self.quiet = done, quiet
         return True
 
@@ -682,12 +704,16 @@ class Studio:
             if old is not None:
                 try:old.close()
                 except Exception:pass
+            self.traffic.event("Opening "+device)
             client = self.opener(device)
+            client.traffic=self.traffic
+            client.traffic_source="connection"
             try:
                 discovery=probe(client)
             except Exception:
                 client.close(); raise
             self.client = client
+            self.traffic.event("Connection discovery complete: "+str(discovery[:2]))
             return discovery
         self.connection_text.set("CONNECTING")
         self.future = self.worker.submit(opening)
@@ -783,6 +809,8 @@ class Studio:
 
     def on_disconnected(self, _):
         self.connected = False; self.snapshot = None; self.trial_monitor=False
+        self.traffic.event("Disconnected; retained log available")
+        self.traffic_status=None
         self.clear_settings_review()
         self.link_uncertain=False;self.recovery=None;self.connection_text.set("DISCONNECTED")
         self.device_version=None;self.cal_sweep=None;self.cal_sweep_drive=None
@@ -1123,6 +1151,7 @@ class Studio:
             except Exception as exc:
                 failed = True
                 self.last_diagnostic_error=str(exc)
+                self.traffic.event("Studio transaction failed: "+str(exc),True)
                 if isinstance(exc,LinkError) and self.connected:
                     self.link_uncertain=True;self.connection_text.set("LINK LOST / UNKNOWN")
                     self.reset_readiness("Link lost — readiness unknown.")
@@ -1200,6 +1229,10 @@ class Studio:
     def update_monitor(self, data):
         self.snapshot = data
         s, r = data
+        signature=(s["state"],s["mode"],s["faults"],s["observed"],s["warnings"],r["pending_fault"],r["flags"])
+        if signature!=self.traffic_status:
+            self.traffic_status=signature
+            self.traffic.event("Controller state={} mode={} faults={} observed={} warnings={} pending={} flags=0x{:02X}".format(*signature),bool(s["faults"] or r["pending_fault"]))
         self.refresh_mode_controls();self.refresh_workspace()
         states = ("Off", "Ready", "Active", "Fault")
         state = states[s["state"]] if s["state"] < len(states) else "Unknown"
@@ -1283,6 +1316,40 @@ class Studio:
     def inspect_calibration(self):
         self.submit(lambda c:c.read(p.GET_CALIBRATION),self.show_calibration,internal=self.recovery in ("Diagnostic firmware","Bench diagnostics only") and not self.link_uncertain)
 
+    def open_console(self):
+        if self.console_window is not None and self.console_window.winfo_exists():
+            self.console_window.lift();return
+        window=tk.Toplevel(self.root);window.title("SERVO42C serial console")
+        window.geometry("980x540");window.minsize(580,320);window.configure(background="#20252d")
+        self.console_window=window
+        ConsolePanel(window,self,popup=True).pack(fill="both",expand=True)
+
+    def send_console(self,text,allow_write=False):
+        try:op,values=console.parse(text)
+        except ValueError as exc:
+            self.message.set(str(exc));self.traffic.event("Console input rejected: "+str(exc),True);return False
+        reading=op in console.READ_FORMATS
+        if not self.connected or self.link_uncertain or self.cal_active or self.lut_active or self.trial_monitor or self.reopen_pending or self.disconnect_pending:
+            self.message.set("Console unavailable during an owned operation or uncertain link. Stop or reconnect first.");return False
+        if self.recovery and (not reading or self.recovery not in ("Diagnostic firmware","Bench diagnostics only")):
+            self.message.set("Only diagnostic reads are available in recovery; use the dedicated recovery controls.");return False
+        if not reading:
+            if not allow_write:self.message.set("Enable Allow writes for an explicit write command.");return False
+            if not messagebox.askyesno("Confirm console write","Send {} {}? This is a native controller command. It may change settings or energize/move the motor. Confirm clearance and independent hardware stop. No write will be retried.".format(NAMES().get(op,op),values)):return False
+        def done(result):
+            value,monitor,group,error=result
+            if error:self.last_diagnostic_error=error;self.message.set(error);return
+            if group:
+                name,before,actual=group
+                self.observe_settings(name,before);self.observe_settings(name,actual,True)
+            if monitor is not None:
+                if op==p.SELECT_MODE:
+                    family,submode=mode_selection(monitor[0]["mode"]);self.mode_family.set(family);self.uart_mode.set(submode)
+                self.update_monitor(monitor)
+                self.reset_readiness("Console changed controller state — refresh checks.")
+            self.message.set("Console {}: {}".format(NAMES().get(op,op),value))
+        return self.submit(lambda c:console.execute(c,op,values),done,urgent=op==p.DISABLE,internal=bool(self.recovery and reading))
+
     def open_diagnostic_guide(self):
         window=tk.Toplevel(self.root);window.title("Diagnostics — bench testing and issue reporting")
         window.geometry("720x540");window.configure(background="#20252d")
@@ -1312,6 +1379,8 @@ class Studio:
             "Calibration inspection: "+self.calibration_text.get(),
             "Displayed hardware snapshot: "+self.detail_text.get()))
         def copy(report):
+            report+="\n\nRecent serial transactions (important; full log available separately):\n"+export_traffic(self.traffic,"Important",limit=100)
+            report+="\n\nRecent background snapshots:\n"+export_traffic(self.traffic,"Background polling",limit=20)
             self.last_diagnostic_report=report
             if save:
                 path=filedialog.asksaveasfilename(defaultextension=".txt",initialfile="SERVO42C-diagnostics.txt",filetypes=[("Text report","*.txt")])
