@@ -20,6 +20,13 @@ jobs:
         run: xvfb-run -a /usr/bin/python3 tests/studio_smoke.py build/open/wire_fixture
       - name: Factory Studio graphical integration test
         run: xvfb-run -a /usr/bin/python3 tools/factory_core/test_factory_gui.py
+      - name: Test native factory trajectory scheduler
+        run: |
+          clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined,address tools/factory_core/factory_profile.c tools/factory_core/test_factory_profile.c -o /tmp/factory-profile-test
+          /tmp/factory-profile-test
+          clang --target=arm-none-eabi -mcpu=cortex-m0plus -mthumb -Oz -ffreestanding -fno-builtin -Wall -Wextra -Werror -c tools/factory_core/factory_profile.c -o /tmp/factory-profile.o
+          size /tmp/factory-profile.o
+
       - name: Check Cortex-M0+ memory budgets
         run: python3 tests/test_link_budget.py
 
