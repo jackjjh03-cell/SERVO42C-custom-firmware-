@@ -126,3 +126,6 @@ BENCH_EVENT_DATA = struct.Struct('<7I')
 
 GET_FAST_BENCH = 57
 FAST_BENCH_DATA = struct.Struct('<9I') # passive full-rate startup timing, no PWM writes
+
+GET_FLASH_FAILURE = 58
+FLASH_FAILURE_DATA = struct.Struct('<7I')

@@ -26,6 +26,7 @@ READS = (
     ("First BRINGUP acquisition anomaly",p.GET_BENCH_EVENT,("reason_mask","controller_tick_ms","dma_status","scale_raw","slot1_raw","slot2_raw","prior_samples")),
     ("PWM inhibit registers",p.GET_INHIBIT_REGS,("gate_a","gate_b","compare_a0","compare_a1","compare_b0","compare_b1","adc_sequence","dma_source")),
     ("Passive full-rate benchmark",p.GET_FAST_BENCH,("window_ms","budget_cycles","irq_count","encoder_ok","math_ok","peak_cycles","deadline_misses","dma_backlogs","shadow_checksum")),
+    ("Flash save result",p.GET_FLASH_FAILURE,("stage","address","expected","actual","interrupt_flags","sector_lock","control")),
     ("Timing",p.GET_TIMING,("current_peak","current_overruns","position_peak","position_overruns","command_peak","command_overruns")),
 )
 

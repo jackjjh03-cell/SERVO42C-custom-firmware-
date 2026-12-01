@@ -11,6 +11,7 @@ typedef struct {
     void (*erase_trigger)(void *,uint32_t);
     void (*program_halfword)(void *,uint32_t,uint16_t);
     bool write_permitted;
+    uint32_t stage,address,expected,actual,ifr,slock; /* last failed operation */
 } os_flash;
 /* Original 48 MHz flash timing table, verified by register readback. */
 bool os_flash_prepare_timing(os_flash *f,uint32_t core_hz);

@@ -1,7 +1,9 @@
 #include "settings_flash.h"
 #define CTRL 0x40020020u
 #define KEY 0x4002002cu
-#define FLAGS 0x40020030u
+#define SLOCK 0x40020030u
+#define IFR 0x40020024u
+#define ICLR 0x40020028u
 #define R(a) f->read_reg(f->ctx,(a))
 #define W(a,v) f->write_reg(f->ctx,(a),(v))
 static uint32_t base(unsigned slot){return OS_SETTINGS_SLOT0+slot*OS_SETTINGS_PAGE;}
@@ -20,30 +22,44 @@ static bool read_page(void *ctx,unsigned slot,uint8_t *out,unsigned n){
     for(unsigned i=0;i<n;i++)out[i]=f->read_byte(f->ctx,base(slot)+i);
     return true;
 }
-static bool begin(os_flash *f,uint32_t m){
-    if(!permitted(f)||!idle(f))return false;
-    key(f);W(FLAGS,UINT32_MAX);
-    return mode(f,m)&&permitted(f);
+static bool fail(os_flash *f,uint32_t stage,uint32_t address,uint32_t expected,uint32_t actual){
+    f->stage=stage;f->address=address;f->expected=expected;f->actual=actual;
+    f->ifr=R(IFR);f->slock=R(SLOCK);return false;
 }
-static bool finish(os_flash *f){
-    if(!idle(f))return false;
-    key(f);W(FLAGS,0);
-    return mode(f,0);
+/* 0x30 is SLOCK, not interrupt flags. Match the factory mode/unlock
+ * order and explicitly clear the real interrupt flags. Retain the
+ * factory full SLOCK mask during the bounded, address-checked operation. */
+static bool begin(os_flash *f,uint32_t m,uint32_t a){
+    if(!permitted(f)||!idle(f))return fail(f,2,a,0,R(CTRL));
+    if(m==1&&!mode(f,m))return fail(f,3,a,m,R(CTRL));
+    key(f);W(SLOCK,UINT32_MAX);
+    if(m==2&&!mode(f,m))return fail(f,3,a,m,R(CTRL));
+    key(f);W(ICLR,3u);
+    return permitted(f)||fail(f,2,a,0,R(CTRL));
+}
+static bool finish(os_flash *f,uint32_t a){
+    if(!idle(f))return fail(f,4,a,0,R(CTRL));
+    /* Snapshot flags before the next transaction can clear them. */
+    f->ifr=R(IFR);f->slock=R(SLOCK);
+    key(f);W(SLOCK,0);
+    return mode(f,0)||fail(f,5,a,0,R(CTRL));
 }
 static bool erase_addr(os_flash *f,uint32_t a){
-    if(!begin(f,2))return false;
-    f->erase_trigger(f->ctx,a);if(!finish(f))return false;
-    for(unsigned i=0;i<OS_SETTINGS_PAGE;i++)if(f->read_byte(f->ctx,a+i)!=255u)return false;
+    if(!begin(f,2,a))return false;
+    f->erase_trigger(f->ctx,a);if(!finish(f,a))return false;
+    for(unsigned i=0;i<OS_SETTINGS_PAGE;i++)if(f->read_byte(f->ctx,a+i)!=255u){f->stage=6;f->address=a+i;f->expected=255u;f->actual=f->read_byte(f->ctx,a+i);return false;}
     return true;
 }
 static bool program_addr(os_flash *f,uint32_t a,uint16_t v){
     if(!permitted(f)||!idle(f))return false;
     uint16_t old=(uint16_t)(f->read_byte(f->ctx,a)|((uint16_t)f->read_byte(f->ctx,a+1u)<<8));
-    if((old&v)!=v)return false;
+    if((old&v)!=v)return fail(f,7,a,v,old);
     if(old==v)return true;
-    if(!begin(f,1))return false;
-    f->program_halfword(f->ctx,a,v);if(!finish(f))return false;
-    return f->read_byte(f->ctx,a)==(uint8_t)v&&f->read_byte(f->ctx,a+1u)==(uint8_t)(v>>8);
+    if(!begin(f,1,a))return false;
+    f->program_halfword(f->ctx,a,v);if(!finish(f,a))return false;
+    uint16_t actual=(uint16_t)(f->read_byte(f->ctx,a)|((uint16_t)f->read_byte(f->ctx,a+1u)<<8));
+    if(actual!=v){f->stage=8;f->address=a;f->expected=v;f->actual=actual;return false;}
+    return true;
 }
 static bool erase(void *ctx,unsigned slot){return slot<2u&&erase_addr(ctx,base(slot));}
 static bool program(void *ctx,unsigned slot,unsigned off,uint16_t v){
@@ -66,13 +82,13 @@ bool os_flash_idle(os_flash *f){return idle(f)&&(R(CTRL)&3u)==0u;}
 bool os_flash_prepare_timing(os_flash *f,uint32_t core_hz){
     /* Recovered factory scale 12 at 48 MHz; do not extrapolate other clocks. */
     static const uint32_t coefficients[]={32,23,27,18000,140000,24,240,1000};
-    if(core_hz!=48000000u||!permitted(f)||!idle(f)||!mode(f,0))return false;
+    if(core_hz!=48000000u||!permitted(f)||!idle(f)||!mode(f,0))return fail(f,1,CTRL,48000000u,core_hz);
     key(f);W(CTRL,R(CTRL)&~0x200u);
-    if(R(CTRL)&0x200u)return false;
+    if(R(CTRL)&0x200u)return fail(f,1,CTRL,0,R(CTRL));
     for(unsigned i=0;i<8;i++){
         uint32_t a=0x40020000u+4u*i,v=i==1u?255u:12u*coefficients[i];
         unsigned tries=255;
-        while(R(a)!=v){if(!tries--)return false;key(f);W(a,v);}
+        while(R(a)!=v){if(!tries--)return fail(f,1,a,v,R(a));key(f);W(a,v);}
     }
     return true;
 }
