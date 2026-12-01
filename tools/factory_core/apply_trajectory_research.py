@@ -332,7 +332,11 @@ void factory_refresh_mode(void) {
         if(!studio_owned || read_enable_state())return;
         }
     }
-    {""")
+    {
+        if(studio_owned && studio_inhibit){
+            RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=0;
+            RAM8(WORK_RAM(WS_MODE_REFRESH_PENDING))=0;
+        }""")
         replace(root,src+"control_flow.c","        fault_indicator_write(0);\n        RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=0;",
             """        if(!studio_owned || !RAM8(WORK_RAM(WS_STALL_FLAG)))fault_indicator_write(0);
         RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=0;""")
@@ -392,6 +396,36 @@ void factory_refresh_mode(void) {
  w.ram[0x735]=2;w.ram[latch]=1;w.ram[0x607]=0
  assert command(0xf3,1)==0 and w.ram[0x607]==0
  print('PASS: native OPEN/FOC/UART EN low/high/Hold truth table, inhibit, fault/calibration guards and legacy-enable refusal during PC ownership.')
+ # Exercise real refresh with mocked only peripheral scheduling and encoder
+ # reference reset; power gate and neutral compare writes are compiled code.
+ vm2=VM(flash,ins,bytearray(8192),{},callbacks={})
+ vm2.ram[owner]=1;vm2.ram[0x735]=1;vm2.ram[0x734]=2
+ vm2.ram[0x737]=1;vm2.ram[0xb]=1
+ put(vm2.ram,0x8dc,1,2);put(vm2.ram,0x8de,1,2)
+ for name in ('clock_adc_set_bit19','factory_aux_start','timer2_resume_irq','factory_aux_stop','timer2_pause_irq','clock_adc_stop'):
+  vm2.callbacks[addr(name)]=(name,lambda v:None)
+ vm2.callbacks[addr('reset_position_state')]=('reset',lambda v:None)
+ gates=(0x40000c30,0x40000d30)
+ compares=(0x40000c3c,0x40000c40,0x40000d3c,0x40000d40)
+ def refresh_real():
+  vm2.execute(addr('factory_refresh_mode'),limit=100000)
+ def verify_off():
+  assert vm2.ram[0x5e2]==0 and vm2.ram[0x607]==0
+  assert all(not(vm2.mmio.get(a,0)&0x1000) for a in gates)
+  assert all((vm2.mmio.get(a,0)&65535)==1200 for a in compares)
+ refresh_real()
+ assert vm2.ram[0x5e2]==1 and all(vm2.mmio[a]&0x1000 for a in gates)
+ vm2.ram[latch]=1;refresh_real();verify_off()
+ vm2.ram[latch]=0;refresh_real()
+ assert vm2.ram[0x5e2]==1 and all(vm2.mmio[a]&0x1000 for a in gates)
+ vm2.ram[0x649]=1;refresh_real();verify_off()
+ vm2.ram[0x649]=0;vm2.ram[0x735]=2;vm2.ram[0x607]=1
+ def interrupted_reset(v):
+  v.ram[latch]=1
+ vm2.callbacks[addr('reset_position_state')]=('reset',interrupted_reset)
+ refresh_real();verify_off()
+ print('PASS: actual native EN Hold refresh enables, inhibits, re-enables, blocks a pending stall and reconciles interrupted UART enable.')
+
 """)
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
