@@ -5,7 +5,7 @@ import time
 
 FIELDS=("Control mode","UART baud","UART address","Microsteps","Current raw","Direction",
 "Enable mode","Protection","Interpolation","Auto display sleep","Alternate microsteps","Motor geometry",
-"Factory ACC raw (0xA4)","PWM limit raw","Position error limit","Origin mode","Origin speed",
+"Current-loop gain raw (factory Q11 / ACC)","PWM limit raw","Position error limit","Origin mode","Origin speed",
 "Origin direction","Origin position","Saved motion","Acceleration index","Kp raw","Ki raw","Kd raw",
 "Drive enabled","UART motion state","Stall","Position error","Pulse position","Target","UART speed",
 "UART enable request","Control output","Encoder angle","Encoder status","LUT ready","Knot valid",
@@ -24,7 +24,7 @@ SETTINGS={
     "Interpolation (0=off, 1=on)":(0x89,0,1,8,lambda x:x),
 }
 TUNING={"Kp raw":(0xa1,21),"Ki raw":(0xa2,22),"Kd raw":(0xa3,23),
-        "Factory ACC raw (0xA4)":(0xa4,12),"PWM limit raw":(0xa5,13)}
+        "Current-loop gain raw (factory Q11 / ACC)":(0xa4,12),"PWM limit raw":(0xa5,13)}
 
 def packet(address,op,*args):
     b=bytes((address,op,*args))
@@ -49,11 +49,15 @@ class FactoryClient:
         if not 0<=index<len(FIELDS):raise ValueError("Unknown field")
         return self.exchange(0x8d,[index],4)
     def identify(self):
-        # Legacy R02 returns 0xffffffff for every unsupported selector.
-        # This distinguishes it from ordinary short/unsupported replies, but
-        # is not a cryptographic firmware identity or a physical safety check.
-        if self.exchange(0x8d,[0xff],4)!=0xffffffff:
-            raise IOError("Factory-core diagnostic signature not recognized")
+        # Versioned factory-core interface; old R02 is supported explicitly.
+        signature=self.exchange(0x8d,[0xfe],4)
+        if signature==0x4f533432:
+            if self.exchange(0x8d,[0xfd],4)!=0x00010001:
+                raise IOError("Unsupported factory-core Studio ABI")
+            self.interface="factory-core ABI 1"
+        elif signature==0xffffffff and self.exchange(0x8d,[0xff],4)==0xffffffff:
+            self.interface="legacy R02 (unversioned)"
+        else:raise IOError("Factory-core diagnostic signature not recognized")
         mode=self.query(0);address=self.query(2)
         if mode not in (0,1,2) or address!=self.address:
             raise IOError("Factory-core mode/address readback invalid")
@@ -116,10 +120,11 @@ def gui(c, parent=None, on_close=None):
     root=tk.Toplevel(parent) if parent is not None else tk.Tk()
     root.title("OpenSERVO42C Studio — Factory core");root.geometry("750x660")
     root.configure(bg="#202124")
-    style=ttk.Style(root);style.theme_use("clam")
-    style.configure(".",background="#202124",foreground="#e6e6e6",fieldbackground="#303238")
-    style.configure("Treeview",background="#282a2e",fieldbackground="#282a2e",foreground="#e6e6e6")
-    style.configure("TButton",background="#383b42");style.map("TButton",background=[("active","#50545d")])
+    if parent is None:
+        style=ttk.Style(root);style.theme_use("clam")
+        style.configure(".",background="#202124",foreground="#e6e6e6",fieldbackground="#303238")
+        style.configure("Treeview",background="#282a2e",fieldbackground="#282a2e",foreground="#e6e6e6")
+        style.configure("TButton",background="#383b42");style.map("TButton",background=[("active","#50545d")])
     main=ttk.Frame(root,padding=12);main.pack(fill="both",expand=True)
     ttk.Label(main,text="Factory-core R02 | original control and storage",font=("TkDefaultFont",12,"bold")).pack(anchor="w")
     ttk.Label(main,text="Use the controller's original menu for calibration and mode selection. This app cannot arm or move the motor.",wraplength=700).pack(anchor="w",pady=6)
@@ -136,7 +141,7 @@ def gui(c, parent=None, on_close=None):
         try:
             data=c.report();cache[:]=data
             for i,name in enumerate(FIELDS):tree.item(str(i),values=(name,show(i,data[i])))
-            status.set("Live read complete. Values sampled sequentially.")
+            status.set(c.interface+" — live read complete; fields sampled sequentially.")
         except Exception as e:status.set(str(e))
     def copy():
         if not cache:return
@@ -168,6 +173,7 @@ def gui(c, parent=None, on_close=None):
                 root.destroy()
                 if on_close:on_close()
         root.protocol("WM_DELETE_WINDOW",close)
+        root.factory_close=close
         return root
     root.mainloop()
 
