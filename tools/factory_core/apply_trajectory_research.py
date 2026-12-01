@@ -152,6 +152,106 @@ uint32_t factory_calibrate(uint32_t unused) {
  w.r[0]=0;w.execute(addr('factory_menu_goto_origin'));assert w.r[0]==0
  print('PASS: local calibration and return-to-origin blocked while PC output inhibit is active.')
 """)
+    # Temporary tuning is only part of the primary no-limit candidate.
+    # Keep native PID math unchanged; live gain updates occur while inhibited.
+    if not include_limits:
+        replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
+            """    if(index==0xfdu)return 0x00010004u;
+    if(index==0xfau)return 0x54554e45u;
+    if(index==0xf4u){extern volatile uint8_t studio_trial_active;return studio_trial_active;}""")
+        replace(root,src+"commands.c","extern volatile uint16_t studio_profile_config;",
+            """extern volatile uint16_t studio_profile_config;
+extern volatile uint8_t studio_trial_active;
+extern uint32_t studio_trial_stage(uint32_t index,uint16_t value);
+extern uint32_t studio_trial_restore(void);""")
+        replace(root,src+"commands.c","            factory_refresh_mode();\n            result=1;\n        }else if(v<=3",
+            """            factory_refresh_mode();
+            studio_trial_restore();
+            result=1;
+        }else if(v<=3""")
+        replace(root,src+"commands.c","    case 0xA1: GAINS->kp=be16();",
+            """    case 0xA7:case 0xA8:case 0xA9:
+        if(studio_owned && studio_inhibit && LIVE->control_mode==2 && !MOTION_MODE &&
+           !RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)))
+            result=studio_trial_stage(op-0xa7u,be16());
+        break;
+    case 0xA1: if(studio_trial_active)break; GAINS->kp=be16();""")
+        for op,field in (("A2","ki"),("A3","kd")):
+            replace(root,src+"commands.c","    case 0x"+op+": GAINS->"+field+"=be16();",
+                "    case 0x"+op+": if(studio_trial_active)break; GAINS->"+field+"=be16();")
+        replace(root,src+"settings.c","__attribute__((noinline)) void copy_runtime_settings(void) {",
+            """extern volatile uint8_t studio_trial_active;
+extern uint16_t studio_trial_saved[3];
+extern uint32_t studio_trial_restore(void);
+__attribute__((noinline)) void copy_runtime_settings(void) {""")
+        for i,field in enumerate(("kp","ki","kd")):
+            replace(root,src+"settings.c","    RECORD->gains."+field+"=GAINS->"+field+";",
+                "    RECORD->gains."+field+"=studio_trial_active?studio_trial_saved["+str(i)+"]:GAINS->"+field+";")
+        replace(root,src+"settings.c","    factory_pause_control();\n    if (ACTIVE_RECORD==SETTINGS_PAGE)",
+            """    factory_pause_control();
+    if(studio_trial_restore()){
+        RECORD->gains.kp=GAINS->kp;
+        RECORD->gains.ki=GAINS->ki;
+        RECORD->gains.kd=GAINS->kd;
+    }
+    if (ACTIVE_RECORD==SETTINGS_PAGE)""")
+        replace(root,src+"calibration_work.c","extern volatile uint8_t magnet_lock,studio_inhibit;\nuint32_t factory_calibrate(uint32_t unused) {\n    if(magnet_lock||studio_inhibit)return 0;",
+            """extern volatile uint8_t magnet_lock,studio_inhibit,studio_trial_active;
+uint32_t factory_calibrate(uint32_t unused) {
+    if(magnet_lock||studio_inhibit||studio_trial_active)return 0;""")
+        replace(root,src+"control_flow.c","extern volatile uint8_t magnet_lock,studio_inhibit;",
+            "extern volatile uint8_t magnet_lock,studio_inhibit,studio_trial_active;")
+        replace(root,src+"control_flow.c","uint32_t factory_menu_goto_origin(uint32_t unused) {\n    if(magnet_lock||studio_inhibit)return 0;",
+            """uint32_t factory_menu_goto_origin(uint32_t unused) {
+    if(magnet_lock||studio_inhibit||studio_trial_active)return 0;""")
+        # Save original gains exactly once; revert on PC disable or any native
+        # persistent commit. A power cycle also reloads the original record.
+        (root/"factory/src/studio_trial.c").write_text("""
+#include "factory_layout.h"
+volatile uint8_t studio_trial_active;
+uint16_t studio_trial_saved[3];
+uint32_t studio_trial_stage(uint32_t index,uint16_t value){
+    if(index>2)return 0;
+    volatile uint16_t *g=PTR(uint16_t,WORK_RAM(WS_PID_GAINS));
+    if(!studio_trial_active){
+        for(unsigned i=0;i<3;i++)studio_trial_saved[i]=g[i];
+        studio_trial_active=1;
+    }
+    g[index]=value;
+    return 1;
+}
+uint32_t studio_trial_restore(void){
+    if(!studio_trial_active)return 0;
+    volatile uint16_t *g=PTR(uint16_t,WORK_RAM(WS_PID_GAINS));
+    for(unsigned i=0;i<3;i++)g[i]=studio_trial_saved[i];
+    studio_trial_active=0;
+    return 1;
+}
+""",encoding="utf-8")
+        replace(root,"tools/test_sysinfo.py","  if idx==0xfd:want=0x00010004",
+            """  if idx==0xfd:want=0x00010004
+  if idx==0xfa:want=0x54554e45
+  if idx==0xf4:want=w.ram[syms['studio_trial_active']-BASE]""")
+        anchor=" print('PASS: local calibration and return-to-origin blocked while PC output inhibit is active.')"
+        replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ trial=syms['studio_trial_active']-BASE
+ def stage(op,value):
+  w.ram[0x6a8:0x6bc]=bytes(20)
+  frame=bytes((0xe0,op,value>>8,value&255))
+  w.ram[0x6ab:0x6b0]=frame+bytes((sum(frame)&255,))
+  w.execute(addr('uart_dispatch'))
+  return w.ram[0x6b5]
+ w.ram[0x735]=2;w.ram[0x5e2]=0;w.ram[0x13]=0
+ for i,value in enumerate((1638,1,1638)):put(w.ram,0x5ea+2*i,value,2)
+ assert stage(0xa7,1800)==1 and word(0x5ea,2)==1800 and w.ram[trial]==1
+ assert stage(0xa8,2)==1 and stage(0xa9,1400)==1
+ assert stage(0xa1,123)==0 and word(0x5ea,2)==1800
+ w.ram[latch]=0;w.ram[0x5e2]=1
+ assert stage(0xa7,123)==0
+ assert command(0x8e,0)==1 and w.ram[trial]==0
+ assert [word(0x5ea+2*i,2) for i in range(3)]==[1638,1,1638]
+ print('PASS: native RAM-only tuning, enabled write refusal, persistent-write refusal and disable rollback.')
+""")
     if not include_limits:
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
