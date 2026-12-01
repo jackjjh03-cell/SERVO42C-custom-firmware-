@@ -125,18 +125,18 @@ def configure_verified(client,opcode,get_opcode,*values):
         raise ValueError("Controller configuration readback mismatch; not saved.")
     return monitor,before,actual
 
-def motor_current_settings(drive,nominal_ma):
+def motor_current_settings(drive,nominal_ma,legacy=False):
     """Factory Ma stores index*200; nominal command, not measured winding mA."""
     from .profiles import validate_group
     drive=validate_group("Drive",drive)
-    ceiling=min(2047,drive[7]-1)
+    ceiling=min(2047,drive[7]-1) if legacy else 3000
     if type(nominal_ma) is not int or not 1<=nominal_ma<=ceiling:
-        raise ValueError("Motor current must be 1–{} nominal mA with existing trip limit ({} raw). No settings changed.".format(ceiling,drive[7]))
+        raise ValueError("Current command must be 1–{} (independent raw ADC trip {}). No settings changed.".format(ceiling,drive[7]))
     return drive[:2]+(nominal_ma,)+drive[3:]
 
-def set_motor_current(client,nominal_ma):
+def set_motor_current(client,nominal_ma,legacy=False):
     before=tuple(client.read(p.GET_DRIVE))
-    desired=motor_current_settings(before,nominal_ma)
+    desired=motor_current_settings(before,nominal_ma,legacy)
     monitor=configure(client,p.SET_DRIVE,*desired)
     actual=tuple(client.read(p.GET_DRIVE))
     if actual!=desired:raise ValueError("Motor current readback mismatch; not saved.")

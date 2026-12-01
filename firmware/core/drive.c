@@ -3,8 +3,8 @@
 static uint32_t mag(int32_t n){return n<0?0u-(uint32_t)n:(uint32_t)n;}
 bool os_drive_config_valid(const os_drive_config *v){
     return (v->geometry==25u||v->geometry==50u) && v->microsteps>0u && v->microsteps<=256u &&
-        v->max_encoder_delta>0u && v->max_encoder_delta<32768u && v->phase_limit>0u && v->phase_limit<=2047u &&
-        v->trip_limit>v->phase_limit && v->trip_limit<=4095u && v->current_gain_q11>0u && v->compare_limit>0u && v->compare_limit<=1080u;
+        v->max_encoder_delta>0u && v->max_encoder_delta<32768u && v->phase_limit>0u && v->phase_limit<=3000u &&
+        v->trip_limit>0u && v->trip_limit<=4095u && v->current_gain_q11>0u && v->compare_limit>0u && v->compare_limit<=1080u;
 }
 bool os_drive_init(os_drive *d,const os_drive_config *cfg,const os_offsets *offsets){
     *d=(os_drive){0};os_init(&d->control);

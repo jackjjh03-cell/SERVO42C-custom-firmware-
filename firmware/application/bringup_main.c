@@ -390,7 +390,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=12;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=13;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -465,12 +465,13 @@ void os_target_main(void){
         bench.offset1=offsets.slot1;bench.offset2=offsets.slot2;
         flash=os_hc32_settings_flash();store=os_flash_settings_io(&flash);
         const os_controller *c=&run.drive.control;
-        const os_settings fallback={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,{16,1000,500,286,300,25,false,600},0,0,0,OS_STEP_DIR};
+        const os_settings fallback={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,{16,1000,1200,286,300,25,false,600},0,0,0,OS_STEP_DIR};
         if(!os_settings_boot(&session,&run,&io,&store,&fallback,&offsets,OS_MOTOR_RUNTIME!=0))os_target_panic();
         calibration=os_hc32_check_calibration(session.calibration_state,session.calibration_crc);
 #if OS_MOTOR_RUNTIME
-        /* Rework bench builds deliberately start with output inhibited. */
-        run.boot_hold_pending=false;
+        /* One guarded boot hold, only for saved STEP/DIR with physical EN.
+         * Hold mode still requires explicit ARM. Missing LUT/any fault blocks. */
+        run.boot_hold_pending=session.loaded&&session.enable_high!=OS_EN_HOLD;
 #endif
         os_board_step_init(&io,false);REG(0x40003050u)|=1u; /* counter only */
         if(OS_MOTOR_RUNTIME){os_board_enable_irq_init(&io);irq_enable(1,0);}
@@ -523,7 +524,7 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=12;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=13;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);

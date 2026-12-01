@@ -68,7 +68,13 @@ class CommissioningTests(unittest.TestCase):
         self.assertEqual(old,before)
         self.assertEqual(actual,before[:2]+(400,)+before[3:])
         self.assertEqual(d.writes,[(p.SET_ENABLE_HOLD,(1,)),(p.SET_DRIVE,actual)])
-        for value in (0,600,2000,2048):
+        for value in (600,1200,2000,3000):
+            d.writes.clear()
+            _,_,actual=c.set_motor_current(d,value)
+            self.assertEqual(actual[2],value)
+            self.assertEqual(actual[7],600)
+        with self.assertRaises(ValueError):c.set_motor_current(d,1200,legacy=True)
+        for value in (0,3001,65536):
             d.writes.clear()
             with self.assertRaises(ValueError):c.set_motor_current(d,value)
             self.assertEqual(d.writes,[])

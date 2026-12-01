@@ -259,7 +259,7 @@ class Studio:
         self.motor_current_apply=ttk.Button(self.motor_current_row,text="Apply",command=lambda:self.apply_motor_current(False),style="Primary.TButton")
         self.motor_current_save=ttk.Button(self.motor_current_row,text="Apply & save",command=lambda:self.apply_motor_current(True))
         ttk.Label(current_panel,textvariable=self.motor_current_status,wraplength=690).pack(anchor="w",pady=(4,0))
-        ttk.Label(current_panel,text="Nominal factory command, not measured amps. Ma Apply leaves trip/PWM unchanged; review motor rating and trip below. Save and reboot after Drive changes before normal enable.",wraplength=690).pack(anchor="w")
+        ttk.Label(current_panel,text="Ma uses nominal command numbers, not calibrated winding amperage. ADC trip is independent. Save and reboot after Drive changes; saved FOC with physical EN may hold automatically. Keep independent stop available.",wraplength=690).pack(anchor="w")
         mode_setup=ttk.LabelFrame(content,text="Operating mode",padding=(8,5));mode_setup.pack(fill="x",pady=(0,5))
         for family in MODE_FAMILIES:
             ttk.Radiobutton(mode_setup,text=family,variable=self.mode_family,value=family,command=self.refresh_mode_controls).pack(side="left",padx=3)
@@ -876,7 +876,8 @@ class Studio:
             self.motor_current_picker.configure(values=())
             self.motor_current_status.set("Read controller to see current and permitted range.")
             return
-        maximum=min(2047,live[7]-1)
+        legacy=not self.device_version or self.device_version[:3]<(0,1,13)
+        maximum=min(2047,live[7]-1) if legacy else 3000
         options=sorted(set([live[2]]+list(range(200,maximum+1,200))))
         self.motor_current_picker.configure(values=tuple(str(v) for v in options))
         self.motor_current_status.set("Last read: {} nominal mA | permitted 1–{} | trip {} raw{}".format(live[2],maximum,live[7]," | unapplied edit" if self.motor_current.get()!=str(live[2]) else ""))
@@ -894,12 +895,13 @@ class Studio:
             value=int(self.motor_current.get())
             live=self.settings_review.current.get("Drive")
             if live is None:raise ValueError("Read the motor current first.")
-            commissioning.motor_current_settings(live,value)
+            legacy=not self.device_version or self.device_version[:3]<(0,1,13)
+            commissioning.motor_current_settings(live,value,legacy)
         except (ValueError,TypeError) as exc:
             self.message.set(str(exc));return
         if not messagebox.askyesno("Set motor current","Set nominal current command to {} mA? Output must already be off. Actual winding amperage is not calibrated. Existing trip, PWM and gain limits will not change.{}".format(value," Save all currently applied RAM settings to flash afterward; reference will be invalidated." if save else "")):return
         def work(c):
-            monitor,before,actual=commissioning.set_motor_current(c,value)
+            monitor,before,actual=commissioning.set_motor_current(c,value,legacy)
             generation=None;error=None
             if save:
                 try:generation=commissioning.save(c)
@@ -1649,7 +1651,7 @@ class Studio:
             self.message.set("Connect and wait for the current operation.");return
         try:
             current=int(self.cal_current.get()); sweep=Sweep(int(self.cal_hysteresis.get()))
-            if not 1<=current<=2047: raise ValueError("Enter a positive calibration current within the configured limit.")
+            if not 1<=current<=(3000 if self.device_version and self.device_version[:3]>=(0,1,13) else 2047): raise ValueError("Enter a positive calibration current within the configured limit.")
         except ValueError as exc:
             self.message.set(str(exc));return
         if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available. With EN Hold selected, external EN is ignored."):

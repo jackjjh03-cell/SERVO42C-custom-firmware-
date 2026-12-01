@@ -57,5 +57,5 @@ int main(void){fake f;memset(&f,255,sizeof f);f.budget=100;f.erases=0;f.read_fai
     for(int cut=0;cut<51;cut++){f=mode_saved;f.budget=cut;assert(!os_settings_save(&io,&s));assert(os_settings_load(&io,&out,&gen,&slot)&&out.mode==OS_OPEN_LOOP);}
     f=mode_saved;f.budget=100;assert(os_settings_save(&io,&s));assert(os_settings_load(&io,&out,&gen,&slot)&&out.mode==OS_POSITION);
     s.mode=6;assert(!os_settings_save(&io,&s));s.mode=OS_STEP_DIR;
-    s.drive.trip_limit=s.drive.phase_limit;assert(!os_settings_save(&io,&s));puts("settings tests passed");return 0;
+    s.drive.phase_limit=3000;s.drive.trip_limit=600;assert(os_settings_save(&io,&s));s.drive.trip_limit=0;assert(!os_settings_save(&io,&s));puts("settings tests passed");return 0;
 }

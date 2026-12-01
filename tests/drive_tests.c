@@ -101,5 +101,15 @@ int main(void){
             assert(tangent*direction<0);
         }
     }
+    /* The command ceiling is not the measured ADC cutoff. Factory
+     * calibration commands 3000; preserve the independent 600-count trip. */
+    os_drive_config range=cfg;range.phase_limit=3000;range.current_gain_q11=286;
+    assert(os_drive_config_valid(&range));
+    assert(os_drive_init(&d,&range,&offsets));
+    os_pair measured;
+    assert(os_drive_feedback(&d,true,1351,1448,2048,&measured));
+    assert(!os_drive_feedback(&d,true,1351,1447,2048,&measured));
+    range.phase_limit=3001;assert(!os_drive_config_valid(&range));
+    range.phase_limit=1200;range.trip_limit=0;assert(!os_drive_config_valid(&range));
     puts("drive integration passed");return 0;
 }

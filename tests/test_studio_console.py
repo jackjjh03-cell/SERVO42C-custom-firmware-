@@ -7,7 +7,7 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(console.parse("0x1c"),(p.GET_DRIVE,()))
         self.assertEqual(console.parse("31 -200, 0"),(p.SET_RATE,(-200,0)))
         self.assertEqual(console.parse("SET_DRIVE 16 1000 400 286 300 25 0 600 0")[1][2],400)
-        for text in ("","GET_DRIVE 1","99","ARM 2","CAL_START 100","LUT_WRITE 0 1","SET_RATE 1 -1","SET_ENABLE_HOLD 2","SELECT_MODE 6","SET_DRIVE 16 1000 601 286 300 25 0 600 0"):
+        for text in ("","GET_DRIVE 1","99","ARM 2","CAL_START 100","LUT_WRITE 0 1","SET_RATE 1 -1","SET_ENABLE_HOLD 2","SELECT_MODE 6","SET_DRIVE 16 1000 3001 286 300 25 0 600 0"):
             with self.subTest(text=text):
                 with self.assertRaises(ValueError):console.parse(text)
     def test_logging_retention_and_filters(self):

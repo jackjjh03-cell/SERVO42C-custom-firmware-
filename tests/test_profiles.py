@@ -30,7 +30,7 @@ class ProfileTests(unittest.TestCase):
     def test_single_group_editor(self):
         for name, values in BASE.items():
             self.assertEqual(validate_group(name, values), values)
-        for name, values in [('Travel',(5,1,1)), ('Drive',(16,1000,500,2048,300,25,0,400,0)), ('PID',(1,2,3,4,0)), ('PID',(1,2)), ('Protection',(1,1,0,2000,1,1,2))]:
+        for name, values in [('Travel',(5,1,1)), ('Drive',(16,1000,500,2048,300,25,0,0,0)), ('PID',(1,2,3,4,0)), ('PID',(1,2)), ('Protection',(1,1,0,2000,1,1,2))]:
             with self.assertRaisesRegex(ValueError,name):
                 validate_group(name,values)
     def test_wrong_version_missing_group(self):
