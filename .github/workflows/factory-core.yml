@@ -34,6 +34,9 @@ jobs:
           ld.lld --version | grep -F 'LLD 17.0.0'
           clang --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
           ld.lld --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
+      - name: Check reconstructed original against exact application reference
+        working-directory: factory-upstream/assembly
+        run: python3 build.py
       - name: Build unoptimized reference and qualify primary candidate
         run: |
           set -eu
@@ -49,13 +52,11 @@ jobs:
           cmake -S "$src" -B "$src/build/custom" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
           cmake --build "$src/build/custom"
           cmake --build "$src/build/custom" --target verify
-          python3 tools/factory_core/compare_factory_control.py "$src" "$PWD/factory-reference/build/compare/servo42c.elf" "$src/build/custom/servo42c.elf" > control-parity.log
+          python3 tools/factory_core/compare_factory_control.py "$src" "$PWD/factory-reference/build/compare/servo42c.elf" "$src/build/custom/servo42c.elf" --stock-prefix factory-upstream/assembly/build/reference.bin > control-parity.log
           cat control-parity.log
           grep -F 'PASS: 96 motion_timer_irq comparisons' control-parity.log
           grep -F 'PASS: 96 current_adc_irq comparisons' control-parity.log
-      - name: Check reconstructed original against exact application reference
-        working-directory: factory-upstream/assembly
-        run: python3 build.py
+          grep -F 'PASS: 192 exact stock-machine-code comparisons' control-parity.log
       - name: Export application only and package legacy PC client
         run: |
           set -eu

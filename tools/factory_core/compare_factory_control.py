@@ -5,6 +5,8 @@ LUT and identical scripted encoder/MMIO state. The interpreter instruction
 counts are NOT hardware cycle counts or proof of interrupt deadlines.
 """
 import argparse
+import hashlib
+import tempfile
 import pathlib
 import random
 import sys
@@ -14,9 +16,10 @@ def main():
     p.add_argument("factory_source",type=pathlib.Path)
     p.add_argument("reference",type=pathlib.Path)
     p.add_argument("candidate",type=pathlib.Path)
+    p.add_argument("--stock-prefix",type=pathlib.Path,help="Exact reassembled stock prefix; only application bytes are used")
     a=p.parse_args()
     sys.path.insert(0,str(a.factory_source/"tools"))
-    from audit_factory import nm
+    from audit_factory import nm,wrap_original
     from inspect_elf import read_application
     from integration import VM,put
     from thumb_model import load_ins
@@ -26,21 +29,34 @@ def main():
     for i in range(16384):put(reserved,0x600+2*i,(i*4+1234)&65535,2)
     for path in (a.reference,a.candidate):
         syms=nm(path);app,_=read_application(path)
-        images.append((syms,load_ins(path,0xc0,syms["__flash_code_end"]),app+bytes(reserved)))
+        images.append((syms,load_ins(path,0xc0,syms["__flash_code_end"]),app+bytes(reserved),False))
+    temp=None
+    if a.stock_prefix:
+        prefix=a.stock_prefix.read_bytes()
+        if len(prefix)!=0x7a44 or hashlib.sha256(prefix).hexdigest()!="6538f476ee297aac4bc265b53e21392f6fd56ccb4f52339f2f112aaebfb22e56":
+            raise ValueError("Stock prefix does not match the exact reference")
+        stock=prefix[:0x7a00]+bytes(reserved)
+        temp=tempfile.TemporaryDirectory()
+        oldelf=wrap_original(stock,pathlib.Path(temp.name))
+        oldsyms={"motion_timer_irq":0x6d14,"current_adc_irq":0x464,"factory_read_encoder":0x51dc,"factory_irq_config":0xfec}
+        images.insert(0,(oldsyms,load_ins(oldelf,0xc0,0x7a00),stock,True))
     rng=random.Random(0x42c2026)
     peaks={}
     def compare(name,ram,mmio,encoder,k):
         results=[]
-        for syms,ins,flash in images:
+        for syms,ins,flash,legacy in images:
             callbacks={}
             for n,fn in (("factory_read_encoder",lambda v:v.r.__setitem__(0,encoder)),
                          ("factory_irq_config",lambda v:None)):
                 if n not in syms:raise RuntimeError("Missing model boundary: "+n)
                 callbacks[syms[n]&~1]=(n,fn)
-            vm=VM(flash,ins,ram,mmio,callbacks=callbacks)
+            vm=VM(flash,ins,ram,mmio,callbacks=callbacks,legacy=legacy)
             vm.execute(syms[name]&~1,limit=200000)
             results.append((bytes(vm.ram[:0xa54]),vm.mmio,vm.calls,vm.steps))
-        a,b=results
+        if len(results)==3:
+            stock,reference,candidate=results
+            assert stock[:3]==reference[:3],('stock vs reference',name,k,[(hex(i),x,y) for i,(x,y) in enumerate(zip(stock[0],reference[0])) if x!=y][:12],stock[2],reference[2])
+        a,b=results[-2:]
         assert a[:3]==b[:3],(name,k,[(hex(i),x,y) for i,(x,y) in enumerate(zip(a[0],b[0])) if x!=y][:12],a[2],b[2])
         old,new,delta=peaks.get(name,(0,0,0))
         peaks[name]=(max(old,a[3]),max(new,b[3]),max(delta,b[3]-a[3]))
@@ -82,5 +98,8 @@ def main():
         compare("current_adc_irq",ram,mmio,rng.randrange(16384),k)
     for name,(ref,new,delta) in peaks.items():
         print("PASS: 96 "+name+" comparisons; legacy workspace, MMIO and modeled calls identical. Peak modeled instructions: reference={}, candidate={}, max paired increase={}.".format(ref,new,delta))
+    if temp is not None:
+        print("PASS: 192 exact stock-machine-code comparisons against both factory-derived images using synthetic calibrated LUT; legacy RAM, MMIO and modeled calls identical.")
+        temp.cleanup()
     print("Physical ADC timing, hardware divider latency, IRQ preemption and motor response are not modeled.")
 if __name__=="__main__":main()
