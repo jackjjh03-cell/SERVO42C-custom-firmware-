@@ -51,6 +51,7 @@ def main():
             assert app.dashboard_forward.winfo_ismapped() and app.dashboard_reverse.winfo_ismapped()
             assert str(app.dashboard_forward.cget("state"))=="disabled"
             assert str(app.dashboard_enable.cget("state"))=="disabled"
+            assert app.arm_button.winfo_ismapped() and app.mode_picker.winfo_ismapped()
             app.navigate_workspace("Motor setup");root.update()
             assert app.motor_current_picker.winfo_ismapped()
             assert len(app.settings_review.current)==5
@@ -71,15 +72,15 @@ def main():
             app.motor_current.set("400")
             import studio.app as module
             module.messagebox.askyesno=lambda *args:True
-            app.apply_motor_current(False);until(lambda:"Motor current verified in RAM" in app.message.get())
+            app.apply_configuration(False);until(lambda:"Configuration applied and verified in RAM" in app.message.get())
             assert app.settings_review.current["Drive"][2]==400
             assert "3000" in app.motor_current_picker.cget("values")
             before=app.settings_review.current["Drive"]
-            app.motor_current.set("3000");app.apply_motor_current(False)
-            until(lambda:"Motor current verified in RAM" in app.message.get() and app.settings_review.current["Drive"][2]==3000)
+            app.motor_current.set("3000");app.apply_configuration(False)
+            until(lambda:"Configuration applied and verified in RAM" in app.message.get() and app.settings_review.current["Drive"][2]==3000)
             assert app.settings_review.current["Drive"]==before[:2]+(3000,)+before[3:]
-            app.motor_current.set("1200");app.apply_motor_current(True)
-            until(lambda:"Motor current verified and saved" in app.message.get())
+            app.motor_current.set("1200");app.apply_configuration(True)
+            until(lambda:"Configuration verified and saved" in app.message.get())
             assert app.settings_review.current["Drive"][2]==1200
             app.read_profile();until(lambda:"All settings read" in app.message.get())
             app.config_display[("Motion",0)].set("60")
@@ -108,15 +109,15 @@ def main():
             # Exercise diagnostic-only navigation without issuing any writes.
             saved=app.recovery
             app.recovery="Diagnostic firmware";app.refresh_workspace()
-            assert str(app.workspace_buttons["Advanced motion"].cget("state"))=="disabled"
+            assert str(app.workspace_buttons["Dashboard"].cget("state"))=="disabled"
             assert app.workspace_book.select()==str(app.diagnostics_page[1])
             assert app.diagnostics_page[2].select()==str(app.diagnostics_page[3])
-            app.navigate_workspace("Advanced motion")
+            app.navigate_workspace("Dashboard")
             assert app.workspace_book.select()==str(app.diagnostics_page[1])
             app.recovery=saved;app.refresh_workspace()
-            assert str(app.workspace_buttons["Advanced motion"].cget("state"))=="normal"
+            assert str(app.workspace_buttons["Dashboard"].cget("state"))=="normal"
             app.navigate_workspace("Dashboard")
-            app.navigate_workspace("Advanced motion");root.update()
+            app.navigate_workspace("Dashboard");root.update()
             assert app.mode_picker.winfo_ismapped()
             assert not hasattr(app,"setup_uart_picker")
             for mode in (5,1,2,3,4,0):
@@ -152,7 +153,7 @@ def main():
             until(lambda:app.config_vars[1][0].get()=='2048')
             # Display every tab, and all four graph modes with live history.
             notebook=next(w for w in root.winfo_children() if w.winfo_class()=='TNotebook')
-            assert [notebook.tab(t,"text") for t in notebook.tabs()]==["Dashboard","Motor setup","Advanced motion","Tuning","Advanced"]
+            assert [notebook.tab(t,"text") for t in notebook.tabs()]==["Dashboard","Motor setup","Tuning","Advanced"]
             def visit(book):
                 for tab in book.tabs():
                     book.select(tab);root.update()

@@ -16,7 +16,7 @@ void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool
     r->adc_good=os_drive_feedback(&r->drive,valid,scale,slot2,slot1,&fb);
     if(!r->adc_good)r->drive.pending_fault|=OS_F_ELECTRICAL;
     if(!raw_valid)r->drive.pending_fault|=OS_F_ENCODER;
-    if(!enable||(!r->gate.enabled&&s->wait<=1200u)||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
+    if(!enable||(!r->gate.enabled&&s->wait<=OS_CAL_ALIGN_MS)||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
     /* Priming is feedback-only. Do not run a nonzero command through the
      * regulator until the power stage is explicitly opened by os_cal_tick. */
     if(!r->gate.enabled)return;
@@ -35,13 +35,13 @@ void os_cal_tick(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bo
     int32_t d=raw_delta(s->previous,raw);
     if(!raw_valid||d*4>(int32_t)r->drive.cfg.max_encoder_delta||d*4<-(int32_t)r->drive.cfg.max_encoder_delta)r->drive.pending_fault|=OS_F_ENCODER;
     s->last_tick=now;s->previous=raw;
-    if(!r->enable||(!r->gate.enabled&&s->wait<=1200u)||!r->adc_good||r->drive.pending_fault||r->drive.inhibit_requested||
+    if(!r->enable||(!r->gate.enabled&&s->wait<=OS_CAL_ALIGN_MS)||!r->adc_good||r->drive.pending_fault||r->drive.inhibit_requested||
        (uint32_t)(now-s->deadline)<0x80000000u||now-s->contact>=500u){os_cal_stop(s,r,io,false);return;}
     if(s->flags&OS_CAL_READY)return;
     if(s->wait){
         /* 500 healthy full-rate milliseconds with inactive compares and ongoing host contact before
          * opening the power stage. No PWM update is permitted during priming. */
-        if(--s->wait==1200u&&!os_gate_open(&r->gate,io,true)){
+        if(--s->wait==OS_CAL_ALIGN_MS&&!os_gate_open(&r->gate,io,true)){
             r->drive.pending_fault|=OS_F_ELECTRICAL;os_cal_stop(s,r,io,false);
         }
         return;
@@ -92,7 +92,7 @@ size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t 
         if(os_cal_blockers(s,r,raw_valid)||!current||current>r->drive.cfg.phase_limit){out[6]=OS_REJECTED;break;}
         r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;r->drive.phase_valid=false;
         os_run_disable(r,io);
-        *s=(os_cal_sweep){.last_tick=now,.deadline=now+5000u,.contact=now,.previous=raw,.current=current,.wait=1700,.flags=OS_CAL_ACTIVE};}
+        *s=(os_cal_sweep){.last_tick=now,.deadline=now+5000u,.contact=now,.previous=raw,.current=current,.wait=OS_CAL_START_WAIT,.flags=OS_CAL_ACTIVE};}
         break;
     case OS_CAL_STEP:
         if(in[5]){out[6]=OS_BAD_LENGTH;break;}

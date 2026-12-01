@@ -11,6 +11,13 @@ typedef struct {
     uint16_t index,raw,base,previous,phase,current,wait;
     uint8_t flags,remaining,samples;
 } os_cal_sweep;
+/* Single definition shared by sweep and target acquisition admission. */
+enum {OS_CAL_ALIGN_MS=1200,OS_CAL_PRIME_MS=500,OS_CAL_START_WAIT=OS_CAL_ALIGN_MS+OS_CAL_PRIME_MS};
+static inline bool os_cal_window_fresh(const os_cal_sweep *s,uint32_t completed){
+    /* START can arrive immediately before the first position tick. Only
+     * that partial window is exempt; subsequent priming must see DMA. */
+    return s->wait==OS_CAL_START_WAIT || completed>=(s->wait>OS_CAL_ALIGN_MS?2u:1u);
+}
 uint16_t os_cal_blockers(const os_cal_sweep *s,const os_run *r,bool raw_valid);
 void os_cal_stop(os_cal_sweep *s,os_run *r,const os_board_io *io,bool completed);
 void os_cal_tick(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bool fresh,bool raw_valid,uint16_t raw);
