@@ -195,3 +195,28 @@ class CommissioningTests(unittest.TestCase):
         self.assertNotIn(p.CAL_START,[op for op,_ in d.writes])
     def test_start_only_manages_inhibit(self):
         self.assertEqual(c.sweep_checks([("External enable",False,""),("Current feedback",False,"")],{"flags":64}),[("External enable",True,""),("Current feedback",False,"")])
+
+class DashboardMotionTests(unittest.TestCase):
+    def test_full_step_geometry_and_direction(self):
+        d=ConfigurationController()
+        with patch("studio.commissioning.directional_motion") as move:
+            c.step_increment(d,10,1)
+            move.assert_called_once_with(d,1,3277)
+            move.reset_mock()
+            drive=d.groups[p.GET_DRIVE]
+            d.groups[p.GET_DRIVE]=drive[:5]+(50,)+drive[6:]
+            c.step_increment(d,10,-1)
+            move.assert_called_once_with(d,1,-1638)
+            with self.assertRaises(ValueError):c.step_increment(d,0,1)
+    def test_cancelled_jog_does_not_send(self):
+        d=ConfigurationController()
+        c.hold_jog(d,1000,lambda:True)
+        self.assertEqual(d.writes,[])
+    def test_renewable_jog_and_fault_interlock(self):
+        d=ConfigurationController(flags=47,faults=0)
+        d.status=lambda:dict(state=2,mode=1,faults=0,position_lost=False)
+        c.hold_jog(d,-1000,lambda:False)
+        self.assertEqual(d.writes,[(p.SET_RATE,(-1000,500))])
+        d.status=lambda:dict(state=3,mode=1,faults=16,position_lost=True)
+        with self.assertRaises(ValueError):c.hold_jog(d,-1000,lambda:False)
+        self.assertEqual(len(d.writes),1)
