@@ -24,7 +24,7 @@ static void init(os_cal_sweep *s,os_run *r,const os_board_io *io,uint8_t geometr
 static void settle(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t *tick,uint16_t raw){
     for(unsigned i=0;i<1500u&&(s->flags&OS_CAL_ACTIVE)&&!(s->flags&OS_CAL_READY);i++){
         os_cal_adc(s,r,io,true,true,true,2000,2048,2048);
-        ++*tick;os_cal_tick(s,r,io,*tick,true,true,raw);
+        ++*tick;if(*tick%100u==0)assert(cmd(s,r,io,*tick,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(s,r,io,*tick,true,true,raw);
     }
     assert(s->flags&OS_CAL_READY);
 }
@@ -64,8 +64,8 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     }
     /* Circular trimmed mean removes one high and one low outlier. */
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
-    {uint32_t t0=0;for(unsigned i=0;i<1210u;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,16380);}
-    for(unsigned i=0;i<102u;i++){uint16_t v=i==1u?4u:i==2u?16372u:16380u;os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,v);}
+    {uint32_t t0=0;for(unsigned i=0;i<1210u;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,16380);if(t0%100u==0)assert(cmd(&s,&r,&io,t0,OS_CAL_STATUS,0)==OS_OK);}
+    for(unsigned i=0;i<102u;i++){uint16_t v=i==1u?4u:i==2u?16372u:16380u;os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,v);if(t0%100u==0)assert(cmd(&s,&r,&io,t0,OS_CAL_STATUS,0)==OS_OK);}
     assert(s.flags==(OS_CAL_ACTIVE|OS_CAL_READY)&&s.raw==16380u);os_cal_stop(&s,&r,&io,false);}
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     assert(!r.gate.enabled);os_cal_adc(&s,&r,&io,true,true,true,2000,1400,2048);assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&(r.drive.pending_fault&OS_F_ELECTRICAL));
@@ -77,9 +77,21 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     os_cal_tick(&s,&r,&io,1,true,false,16380);assert(s.flags==OS_CAL_ABORTED&&(r.drive.pending_fault&OS_F_ENCODER));
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
-    uint32_t t=0;settle(&s,&r,&io,&t,16380);while(t<5000){++t;os_cal_tick(&s,&r,&io,t,true,true,16380);}
+    uint32_t t=0;settle(&s,&r,&io,&t,16380);while(t<5000){++t;if(t%100u==0)assert(cmd(&s,&r,&io,t,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(&s,&r,&io,t,true,true,16380);}
     assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled);
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     assert(cmd(&s,&r,&io,1,OS_CAL_STOP,0)==OS_OK&&!r.gate.enabled&&s.flags==OS_CAL_ABORTED);
+    /* Incident replay: accepted START, then host stops communicating.
+     * Stop at 500ms even though the initial alignment is not finished.
+     * Rail samples are still faults, never ignored after gate closure. */
+    init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
+    for(unsigned i=1;i<=500u;i++){
+        os_cal_adc(&s,&r,&io,true,true,true,1321,2048,2048);
+        os_cal_tick(&s,&r,&io,i,true,true,16380);
+    }
+    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.software_hold);
+    os_run_adc(&r,&io,false,false,0,true,1321,4095,4095);
+    os_run_tick(&r,&io,501,0,false,0,false,false,false);
+    assert(r.drive.control.faults==(OS_F_ENCODER|OS_F_ELECTRICAL)&&!r.gate.enabled);
     puts("calibration sweep tests passed");return 0;
 }

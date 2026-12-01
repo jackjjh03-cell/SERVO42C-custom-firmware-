@@ -86,8 +86,9 @@ bool os_flash_prepare_timing(os_flash *f,uint32_t core_hz){
     /* Recovered factory scale 12 at 48 MHz; do not extrapolate other clocks. */
     static const uint32_t coefficients[]={32,23,27,18000,140000,24,240,1000};
     if(core_hz!=48000000u||!permitted(f)||!idle(f)||!mode(f,0))return fail(f,1,CTRL,48000000u,core_hz);
-    key(f);W(CTRL,R(CTRL)&~0x200u);
-    if(R(CTRL)&0x200u)return fail(f,1,CTRL,0,R(CTRL));
+    /* CR bit 9 is DPSTB_EN (deep standby), not erase/write admission.
+     * Factory timing setup does not require its readback to be zero.
+     * Preserve the live standby setting; verify timing, OP and actual writes. */
     for(unsigned i=0;i<8;i++){
         uint32_t a=0x40020000u+4u*i,v=i==1u?255u:12u*coefficients[i];
         unsigned tries=255;

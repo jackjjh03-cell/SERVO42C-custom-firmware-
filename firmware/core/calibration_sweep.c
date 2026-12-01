@@ -36,7 +36,7 @@ void os_cal_tick(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bo
     if(!raw_valid||d*4>(int32_t)r->drive.cfg.max_encoder_delta||d*4<-(int32_t)r->drive.cfg.max_encoder_delta)r->drive.pending_fault|=OS_F_ENCODER;
     s->last_tick=now;s->previous=raw;
     if(!r->enable||(!r->gate.enabled&&s->wait<=1200u)||!r->adc_good||r->drive.pending_fault||r->drive.inhibit_requested||
-       (uint32_t)(now-s->deadline)<0x80000000u){os_cal_stop(s,r,io,false);return;}
+       (uint32_t)(now-s->deadline)<0x80000000u||now-s->contact>=500u){os_cal_stop(s,r,io,false);return;}
     if(s->flags&OS_CAL_READY)return;
     if(s->wait){
         /* Ten healthy full-rate milliseconds with inactive compares before
@@ -92,18 +92,19 @@ size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t 
         if(os_cal_blockers(s,r,raw_valid)||!current||current>r->drive.cfg.phase_limit){out[6]=OS_REJECTED;break;}
         r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;r->drive.phase_valid=false;
         os_run_disable(r,io);
-        *s=(os_cal_sweep){.last_tick=now,.deadline=now+5000u,.previous=raw,.current=current,.wait=1210,.flags=OS_CAL_ACTIVE};}
+        *s=(os_cal_sweep){.last_tick=now,.deadline=now+5000u,.contact=now,.previous=raw,.current=current,.wait=1210,.flags=OS_CAL_ACTIVE};}
         break;
     case OS_CAL_STEP:
         if(in[5]){out[6]=OS_BAD_LENGTH;break;}
         if(s->flags!=(OS_CAL_ACTIVE|OS_CAL_READY)||s->index>=400u||!r->gate.enabled||!r->enable||r->drive.pending_fault){out[6]=OS_REJECTED;break;}
         s->index++;s->flags=OS_CAL_ACTIVE;s->remaining=(uint8_t)(r->drive.cfg.geometry==25u?2u:4u);
-        s->samples=0;s->sum=0;s->deadline=now+5000u;break;
+        s->samples=0;s->sum=0;s->deadline=now+5000u;s->contact=now;break;
     case OS_CAL_READINESS:
         if(in[5]){out[6]=OS_BAD_LENGTH;break;}
         os_wire_put16(out+7,os_cal_blockers(s,r,raw_valid));os_wire_put16(out+9,r->drive.cfg.phase_limit);len=5;break;
     case OS_CAL_STATUS:
         if(in[5]){out[6]=OS_BAD_LENGTH;break;}
+        s->contact=now;
         os_wire_put16(out+7,s->index);os_wire_put16(out+9,s->raw);out[11]=s->flags;len=6;break;
     case OS_CAL_STOP:
         if(in[5])out[6]=OS_BAD_LENGTH;else os_cal_stop(s,r,io,false);break;
