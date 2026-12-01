@@ -18,7 +18,7 @@ control={"motion_timer_irq","factory_multiply64","factory_scaled_position",
     "factory_read_encoder","encoder_lut_read","pause_control_chain","clear_timer_output_field","reset_compare_values",
     "current_adc_irq","factory_irq_config","factory_calibrate","factory_menu_goto_origin"}
 if (root/"factory/src/studio_trial.c").exists():
-    control.update({"clock_adc_set_bit19","factory_aux_start","timer2_resume_irq","factory_aux_stop","timer2_pause_irq","clock_adc_stop"})
+    control.update({"select_settings_record","clock_adc_set_bit19","factory_aux_start","timer2_resume_irq","factory_aux_stop","timer2_pause_irq","clock_adc_stop"})
 # Only ABI 5 needs these extra hooks; do not perturb the verified ABI 3 size comparison.
 if (root/"factory/src/factory_limits.c").exists():boundaries.update(optional|control)
 if (root/"factory/src/factory_profile.c").exists():boundaries.update(control)
@@ -38,6 +38,8 @@ if found!=boundaries:
 # The aggressive research variant leaves only the memory helper native.
 if variant=="boundary-lto":native={"runtime_memory.c"}
 if variant=="control-native-lto":native={"runtime_memory.c","arithmetic_runtime.c","current_feedback.c","motion_controller.c","motor_math.c","encoder_io.c"}
+if variant=="control-irq-native-lto":native={"runtime_memory.c","current_feedback.c","motion_controller.c","encoder_io.c"}
+if variant=="control-irq-math-lto":native={"runtime_memory.c","current_feedback.c","motion_controller.c"}
 with (root/"CMakeLists.txt").open("a") as out:
     for name in sorted(native):
         out.write('\nset_source_files_properties("${VARIANT_DIR}/src/'+name+'" PROPERTIES COMPILE_OPTIONS "-fno-lto")\n')

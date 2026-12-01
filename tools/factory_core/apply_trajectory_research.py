@@ -555,7 +555,7 @@ void factory_pause_control(void) {
             """    calibration_record_bounds();
     extern volatile uint8_t studio_storage_fault;
     if(studio_storage_fault){
-        display_three_lines(TEXT_ADDR("Flash"),TEXT_ADDR("Error"),TEXT_ADDR("Reboot"));
+        display_three_lines(TEXT_ADDR("Cal"),TEXT_ADDR("Failed"),TEXT_ADDR("Retry"));
         fault_indicator_write(1);
         return 0;
     }
@@ -572,6 +572,7 @@ void factory_pause_control(void) {
             "extern volatile uint8_t magnet_lock,studio_cal_fault,studio_storage_fault;")
         replace(root,src+"commands.c","!magnet_lock && !studio_cal_fault &&",
             "!magnet_lock && !studio_cal_fault && !studio_storage_fault &&")
+        replace(root,src+"commands.c","            result=LIVE->control_mode==v-1;","            result=!studio_storage_fault && LIVE->control_mode==v-1;")
         replace(root,src+"commands.c","    if (n)reply(result, n);",
             """    {extern volatile uint8_t studio_storage_fault;
     if(studio_storage_fault && n==1 && op!=0x3a && op!=0x3e && op!=0x8e)result=0;}
