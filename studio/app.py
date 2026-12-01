@@ -19,7 +19,7 @@ from .sweep import Sweep
 from .settings_review import SettingsReview
 from .factory_calibration import load_factory_calibration
 from .lut_transfer import LutTransfer
-from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning
+from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning, config_units
 from .presentation import (MODE_LABELS, MODE_FAMILIES, UART_MODES, MODE_DESCRIPTIONS,
                            mode_id, mode_selection, visible_motion_rows,
                            drive_summary, metric_values, relative_target)
@@ -221,8 +221,30 @@ class Studio:
         ttk.Label(motion,text="Apply the mode with output off. L/H require physical EN. Hold ignores EN; explicit Arm and independent hardware stop are required.",wraplength=680).grid(row=10,column=0,columnspan=3,sticky="w",pady=8)
         self.motion_rows={i:tuple(motion.grid_slaves(row=i)) for i in range(2,9)}
         self.refresh_mode_controls()
-        settings = ttk.Frame(tabs, padding=12); tabs.insert(1,settings,text="Motor setup")
-        current_panel=ttk.LabelFrame(settings,text="Motor current (Ma)",padding=(8,5))
+        settings = ttk.Frame(tabs, padding=8); tabs.insert(1,settings,text="Motor setup")
+        # Single scrollable configuration view; common motor controls first.
+        bar=ttk.Frame(settings);bar.pack(fill="x",pady=(0,5))
+        ttk.Button(bar,text="Read all settings",command=self.read_profile).pack(side="left")
+        ttk.Button(bar,text="Apply changed settings",command=lambda:self.apply_configuration(False),style="Primary.TButton").pack(side="left",padx=4)
+        ttk.Button(bar,text="Apply & save all",command=lambda:self.apply_configuration(True)).pack(side="left")
+        ttk.Button(bar,text="Calibrate",command=self.open_calibration).pack(side="right")
+        self.config_overview=tk.StringVar(value="Read controller before editing. No automatic writes.")
+        ttk.Label(settings,textvariable=self.config_overview,wraplength=720).pack(anchor="w",pady=(0,4))
+        scroll=ttk.Frame(settings);scroll.pack(fill="both",expand=True)
+        canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0)
+        sb=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
+        sb.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True)
+        canvas.configure(yscrollcommand=sb.set)
+        content=ttk.Frame(canvas);window=canvas.create_window((0,0),window=content,anchor="nw")
+        content.bind("<Configure>",lambda _:canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",lambda e:canvas.itemconfigure(window,width=e.width))
+        self.config_canvas=canvas;self.config_content=content
+        def wheel(event):
+            if tabs.select()==str(settings):
+                delta=-1 if getattr(event,"num",0)==4 else 1 if getattr(event,"num",0)==5 else -int(event.delta/120)
+                if delta:canvas.yview_scroll(delta,"units")
+        root.bind("<MouseWheel>",wheel,add="+");root.bind("<Button-4>",wheel,add="+");root.bind("<Button-5>",wheel,add="+")
+        current_panel=ttk.LabelFrame(content,text="Motor current (Ma)",padding=(8,5))
         current_panel.pack(fill="x",pady=(0,7))
         self.motor_current_status=tk.StringVar(value="Read controller to see current and permitted range.")
         self.motor_current_row=ttk.Frame(current_panel);self.motor_current_row.pack(fill="x")
@@ -232,34 +254,48 @@ class Studio:
         self.motor_current_save=ttk.Button(self.motor_current_row,text="Apply & save",command=lambda:self.apply_motor_current(True))
         ttk.Label(current_panel,textvariable=self.motor_current_status,wraplength=690).pack(anchor="w",pady=(4,0))
         ttk.Label(current_panel,text="Factory-style nominal current command; actual winding mA not calibrated. Trip and PWM limits stay unchanged.",wraplength=690).pack(anchor="w")
-        inner = ttk.Notebook(settings); inner.pack(fill="both", expand=True)
-        self.setup_tabs=inner
+        mode_setup=ttk.LabelFrame(content,text="Operating mode",padding=(8,5));mode_setup.pack(fill="x",pady=(0,5))
+        for family in MODE_FAMILIES:
+            ttk.Radiobutton(mode_setup,text=family,variable=self.mode_family,value=family,command=self.refresh_mode_controls).pack(side="left",padx=3)
+        self.setup_uart_picker=ttk.Combobox(mode_setup,textvariable=self.uart_mode,values=UART_MODES,state="disabled",width=12)
+        self.setup_uart_picker.pack(side="left",padx=4)
+        self.setup_uart_picker.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode_controls())
+        ttk.Button(mode_setup,text="Apply mode",command=self.apply_operating_mode).pack(side="left")
+        ttk.Label(mode_setup,textvariable=self.active_mode).pack(side="left",padx=5)
+        self.config_sections={};self.config_display={}
+        group_titles={"Drive":"Motor and driver","Motion":"Motion limits (UART profiles)","Protection":"Protection and fault detection","PID":"Position-loop gains","Travel":"Travel limits"}
         for name, get, put, labels in GROUPS:
-            panel = ttk.Frame(inner, padding=10); inner.add(panel, text=name)
+            panel=ttk.LabelFrame(content,text=group_titles[name],padding=8)
+            self.config_sections[name]=panel
             if name=="Drive":
                 # Keep the wire-format variables, but present meaningful motor labels.
                 variables=[]
                 for i,label in enumerate(labels):
+                    row=(0,8,4,7,5,1,2,6,3)[i]
                     if i in (5,6,8):
                         var=tk.StringVar(value="");variables.append(var)
                         choices={5:("1.8° (200 steps/rev)","0.9° (400 steps/rev)"),6:("Normal","Reversed"),8:("L - Active low","H - Active high","Hold - ignore EN")}[i]
                         codes={5:("25","50"),6:("0","1"),8:("0","1","2")}[i]
-                        ttk.Label(panel,text={5:"Motor step angle",6:"Direction",8:"Enable input mode"}[i]).grid(row=i,column=0,sticky="w",padx=4,pady=3)
+                        ttk.Label(panel,text={5:"Motor step angle",6:"Direction",8:"Enable input mode"}[i]).grid(row=row,column=0,sticky="w",padx=4,pady=3)
                         display=tk.StringVar()
                         menu=ttk.Combobox(panel,textvariable=display,values=choices,state="readonly",width=22)
-                        menu.grid(row=i,column=1,sticky="w",padx=5)
+                        menu.grid(row=row,column=1,sticky="w",padx=5)
                         def reflect(*_, v=var, d=display, c=codes, labels=choices):
                             d.set(labels[c.index(v.get())] if v.get() in c else "")
                         var.trace_add("write",reflect)
                         menu.bind("<<ComboboxSelected>>",lambda _,v=var,d=display,c=codes,labels=choices:v.set(c[labels.index(d.get())]))
+                    elif i==0:
+                        var=tk.StringVar(value="");variables.append(var)
+                        ttk.Label(panel,text="Microsteps / full step").grid(row=row,column=0,sticky="w",padx=4,pady=3)
+                        ttk.Combobox(panel,textvariable=var,values=("1","2","4","8","16","32","64","128","256"),width=18).grid(row=row,column=1,sticky="w",padx=5)
                     else:
-                        variables.append(self.field(panel,i,label,""))
+                        variables.append(self.config_field(panel,name,i,row,"Phase current command (raw)" if i==2 else "Overcurrent trip (raw ADC)" if i==7 else label))
                 self.drive_summary_text=tk.StringVar(value="Read Drive settings to calculate pulses/rev.")
                 ttk.Label(panel,textvariable=self.drive_summary_text,wraplength=620).grid(row=len(labels)+1,column=0,columnspan=3,sticky="w",pady=5)
                 for var in (variables[0],variables[5],self.travel_per_rev):
                     var.trace_add("write",lambda *_:self.update_drive_summary())
             else:
-                variables = [self.field(panel, i, label, "") for i, label in enumerate(labels)]
+                variables = [self.config_field(panel,name,i,i,label) for i,label in enumerate(labels)]
             self.config_vars.append(variables)
             ttk.Button(panel, text="Read controller", command=lambda n=name:self.read_settings_group(n)).grid(row=len(labels), column=0, sticky="w", pady=10)
             ttk.Button(panel, text="Apply to RAM", command=lambda o=put,v=variables: self.numeric_command(o,*v)).grid(row=len(labels), column=1, sticky="w")
@@ -271,7 +307,7 @@ class Studio:
             inline=[]
             for i in range(len(labels)):
                 value=tk.StringVar(value="—");inline.append(value)
-                ttk.Label(panel,textvariable=value,foreground="#aeb9c8").grid(row=i,column=2,sticky="w",padx=5)
+                ttk.Label(panel,textvariable=value,foreground="#aeb9c8").grid(row=(0,8,4,7,5,1,2,6,3)[i] if name=="Drive" else i,column=2,sticky="w",padx=5)
             self.settings_inline[name]=inline
             for var in variables:var.trace_add("write",lambda *_,n=name:self.refresh_settings_note(n))
         self.motor_current=self.config_vars[3][2]
@@ -279,11 +315,12 @@ class Studio:
         self.motor_current_picker.pack(side="left",padx=5)
         for button in (self.motor_current_read,self.motor_current_apply,self.motor_current_save):button.pack(side="left",padx=(0,4))
         self.refresh_motor_current()
-        inner.select(3)
-        ttk.Label(settings, text="Read → edit → Apply to RAM → Save. Setup automatically inhibits EN; Arm and Start calibration release it only after confirmation. Advanced feedback values are raw units; nominal Ma is a command, not measured amperage.", wraplength=680).pack(anchor="w", pady=4)
-        ttk.Button(settings, text="Save current configuration to controller", command=self.save).pack(anchor="w", pady=8)
-        profile_bar=ttk.Frame(settings);profile_bar.pack(fill="x",pady=4)
-        ttk.Button(profile_bar,text="Read all RAM settings",command=self.read_profile).pack(side="left")
+        for name in ("Drive","Motion","Protection","PID","Travel"):
+            self.config_sections[name].pack(fill="x",pady=(0,6))
+        ttk.Label(content,text="Settings affect real hardware. Readbacks show applied RAM; flash save is separate. Setup inhibits output; explicit Arm releases inhibit. PID and motion previews are available in the existing Tuning and Motion views.",wraplength=700).pack(anchor="w",pady=4)
+        ttk.Label(content,text="Factory settings not yet implemented: UART baud/address, STEP/DIR interpolation, automatic origin return, display sleep, separate hold current. Actual current in amperes not calibrated.",wraplength=700).pack(anchor="w",pady=4)
+        ttk.Button(content,text="Save already-applied RAM settings",command=self.save).pack(anchor="w",pady=4)
+        profile_bar=ttk.Frame(content);profile_bar.pack(fill="x",pady=4)
         ttk.Button(profile_bar,text="Export controller profile",command=self.export_profile).pack(side="left",padx=4)
         ttk.Button(profile_bar,text="Load profile into editors",command=self.import_profile).pack(side="left")
 
@@ -419,7 +456,7 @@ class Studio:
         ttk.Label(controls,text="1. Prepare",style="Heading.TLabel").pack(side="left")
         ttk.Button(controls,text="Refresh checks",command=self.check_calibration).pack(side="right")
         ttk.Button(controls,text="Save settings (optional)",command=self.save).pack(side="right",padx=4)
-        ttk.Button(controls,text="Drive settings",command=lambda:(tabs.select(settings),inner.select(3))).pack(side="right",padx=4)
+        ttk.Button(controls,text="Drive settings",command=lambda:(tabs.select(settings),self.config_canvas.yview_moveto(0))).pack(side="right",padx=4)
         ttk.Label(calibrate,text="Click Start to check live readiness and calibrate. No saved settings or valid LUT required. Save & program stores both afterward.",wraplength=740).pack(anchor="w",pady=3)
         ttk.Label(calibrate,textvariable=self.cal_ready_summary,wraplength=780).pack(anchor="w")
         readiness=ttk.Frame(calibrate);readiness.pack(fill="both",expand=True,pady=3)
@@ -520,6 +557,37 @@ class Studio:
         else:self.workspace_status.set("Waiting for data" if self.connected else "Not connected")
         self.refresh_cal_start()
         self.refresh_motor_current()
+
+    def config_field(self,parent,name,index,row,label):
+        key=(name,index)
+        choices={("Protection",6):("Monitor","Warn","Protect"),("Motion",4):("Trapezoid","S-curve"),("Travel",2):("Disabled","Enabled")}
+        if key not in config_units.FIELDS and key not in choices:return self.field(parent,row,label,"")
+        raw=tk.StringVar(value="");shown=tk.StringVar(value="");busy=[False]
+        title=config_units.FIELDS[key][0] if key in config_units.FIELDS else {"Protection":"Protection policy","Motion":"Motion profile","Travel":"Travel limits"}[name]
+        ttk.Label(parent,text=title).grid(row=row,column=0,sticky="w",padx=4,pady=3)
+        if key in choices:
+            widget=ttk.Combobox(parent,textvariable=shown,values=choices[key],state="readonly",width=18)
+        else:widget=ttk.Entry(parent,textvariable=shown,width=18)
+        widget.grid(row=row,column=1,sticky="w",padx=5)
+        self.config_display[key]=shown
+        def reflect(*_):
+            if busy[0]:return
+            busy[0]=True
+            try:
+                value=raw.get()
+                shown.set(config_units.display(key,value) if key in config_units.FIELDS else choices[key][int(value)] if value else "")
+            except (ValueError,IndexError):shown.set("")
+            finally:busy[0]=False
+        def edit(*_):
+            if busy[0]:return
+            busy[0]=True
+            try:
+                value=shown.get()
+                raw.set(str(config_units.native(key,value) if key in config_units.FIELDS else choices[key].index(value)) if value else "")
+            except ValueError:raw.set("")
+            finally:busy[0]=False
+        raw.trace_add("write",reflect);shown.trace_add("write",edit)
+        return raw
 
     @staticmethod
     def field(parent, row, label, initial):
@@ -738,9 +806,26 @@ class Studio:
         index=next(i for i,g in enumerate(GROUPS) if g[0]==name)
         draft=[v.get() for v in self.config_vars[index]]
         self.settings_notes[name].set(self.settings_review.summary(name,draft))
-        for var,(_,prev,live,edited) in zip(self.settings_inline.get(name,()),self.settings_review.changes(name,GROUPS[index][3],draft)):
-            var.set("Read: —" if live is None else "Read: "+("{}".format(live) if prev is None or prev==live else "{} → {}".format(prev,live))+("  *" if edited!=live else ""))
+        for i,(var,(_,prev,live,edited)) in enumerate(zip(self.settings_inline.get(name,()),self.settings_review.changes(name,GROUPS[index][3],draft))):
+            key=(name,i)
+            def fmt(value):
+                if key in config_units.FIELDS:return config_units.display(key,value)
+                choices={("Protection",6):("Monitor","Warn","Protect"),("Motion",4):("Trapezoid","S-curve"),("Travel",2):("Disabled","Enabled"),("Drive",5):("1.8°","0.9°"),("Drive",6):("Normal","Reversed"),("Drive",8):("L","H","Hold")}
+                if key==("Drive",5):return "1.8°" if value==25 else "0.9°"
+                return choices[key][value] if key in choices else str(value)
+            var.set("Read: —" if live is None else "Read: "+(fmt(live) if prev is None or prev==live else fmt(prev)+" → "+fmt(live))+("  *" if edited!=live else ""))
         if name=="Drive":self.refresh_motor_current()
+        self.refresh_config_overview()
+
+    def refresh_config_overview(self):
+        if not hasattr(self,"config_overview") or len(self.config_vars)<len(GROUPS):return
+        changed=[]
+        missing=[]
+        for (name,_,_,_),vs in zip(GROUPS,self.config_vars):
+            live=self.settings_review.current.get(name)
+            if live is None:missing.append(name);continue
+            if tuple(v.get() for v in vs)!=tuple(map(str,live)):changed.append(name)
+        self.config_overview.set(("Unread: "+", ".join(missing)+". " if missing else "")+("Unapplied: "+", ".join(changed)+"." if changed else "No pending changes in read groups.")+" Applied RAM is not necessarily saved.")
 
     def observe_settings(self,name,values,fill=False):
         self.settings_review.observe(name,values)
@@ -817,7 +902,38 @@ class Studio:
     def read_profile(self):
         def readback(groups):
             for name,values in groups.items():self.observe_settings(name,values,True)
-        self.submit(profiles.capture,readback)
+            self.message.set("All settings read into editors. No writes made.")
+        self.submit(profiles.read_groups,readback)
+
+    def apply_configuration(self,save=False):
+        try:
+            desired=profiles.validate({name:tuple(int(v.get()) for v in vs) for (name,_,_,_),vs in zip(GROUPS,self.config_vars)})
+            if len(self.settings_review.current)!=len(GROUPS):raise ValueError("Read all settings first.")
+            changed={name:values for name,values in desired.items() if values!=self.settings_review.current[name]}
+            selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+            live_mode=self.snapshot[0]["mode"] if self.snapshot else None
+            mode=selected if selected!=live_mode else None
+            if not changed and mode is None and not save:raise ValueError("No unapplied settings.")
+        except (ValueError,TypeError) as exc:self.message.set("Check configuration: "+str(exc));return
+        if desired["Drive"][-1]==2 and "Drive" in changed:
+            if not self.device_version or self.device_version[:3]<(0,1,5):self.message.set("EN Hold requires matching firmware.");return
+        note="Apply "+(", ".join(changed) or "no changed settings")+(" and selected operating mode" if mode is not None else "")+"? Motor output must be off; no motion starts."
+        if desired["Drive"][-1]==2:note+=" Hold ignores external EN; independent power cutoff required."
+        if save:note+=" Save all applied RAM settings to flash afterward; position reference will be invalidated."
+        if not messagebox.askyesno("Confirm configuration",note):return
+        baseline=dict(self.settings_review.current)
+        def work(c):return commissioning.apply_configuration(c,changed,baseline,mode,save,live_mode)
+        def done(result):
+            applied,generation,error,monitor=result
+            for name,values in applied.items():self.observe_settings(name,values)
+            if monitor is not None:self.update_monitor(monitor)
+            self.reset_readiness("Configuration changed — check readiness.")
+            if error:
+                self.last_diagnostic_error=error
+                self.message.set("Verified groups: "+(", ".join(applied) or "none")+". "+error)
+            elif save:self.message.set("Configuration verified and saved (generation {}). Reboot before normal ARM.".format(generation))
+            else:self.message.set("Configuration applied and verified in RAM. Not saved.")
+        self.submit(work,done)
 
     def export_profile(self):
         if not self.connected:
@@ -908,6 +1024,7 @@ class Studio:
         if selected==4:description+=" Torque control remains unqualified."
         self.mode_detail.set(description)
         self.uart_picker.configure(state="readonly" if self.mode_family.get()=="UART" else "disabled")
+        if hasattr(self,"setup_uart_picker"):self.setup_uart_picker.configure(state="readonly" if self.mode_family.get()=="UART" else "disabled")
         self.save_mode_button.configure(state="normal" if self.connected and not self.recovery and not self.link_uncertain and self.snapshot is not None and self.device_version and self.device_version[:3]>=(0,1,4) else "disabled")
         enabled=self.snapshot is not None and self.connected and not self.recovery and not self.link_uncertain and active==selected
         self.arm_button.configure(state="normal" if enabled and not self.snapshot[1]["flags"]&1 else "disabled")

@@ -52,10 +52,21 @@ def main():
             assert app.motor_current.get()==str(app.settings_review.current["Drive"][2])
             assert str(app.motor_current_picker.cget("state"))=="normal"
             assert app.motor_current is app.config_vars[3][2]
-            assert app.motor_current_picker.master.master.master==app.workspace_book.nametowidget(app.workspace_book.select())
+            assert app.motor_current_picker.master.master.master==app.config_content
             app.motor_current.set("400")
             assert "unapplied edit" in app.motor_current_status.get()
             assert app.config_vars[3][2].get()=="400"
+            app.read_profile();until(lambda:len(app.settings_review.current)==5)
+            assert app.config_display[("Motion",0)].get()
+            app.config_display[("Motion",0)].set("60")
+            assert app.config_vars[2][0].get()=="65536"
+            app.config_vars[2][0].set("32768")
+            assert app.config_display[("Motion",0)].get()=="30"
+            app.motor_current.set("400")
+            import studio.app as module
+            module.messagebox.askyesno=lambda *args:True
+            app.apply_motor_current(False);until(lambda:"Motor current verified in RAM" in app.message.get())
+            assert app.settings_review.current["Drive"][2]==400
             app.navigate_workspace("Travel limits")
             assert app.workspace_book.select()==str(app.diagnostics_page[1])
             app.navigate_workspace("Dashboard")

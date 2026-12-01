@@ -66,3 +66,8 @@ def capture(client):
     groups={name:client.read(op) for name,op,_ in GROUPS}
     idle()
     return validate(groups)
+
+
+def read_groups(client):
+    """Read-only configuration snapshot; does not inhibit or command motion."""
+    return validate({name:client.read(op) for name,op,_ in GROUPS})

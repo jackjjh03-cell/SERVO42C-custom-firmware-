@@ -141,3 +141,39 @@ def set_motor_current(client,nominal_ma):
     actual=tuple(client.read(p.GET_DRIVE))
     if actual!=desired:raise ValueError("Motor current readback mismatch; not saved.")
     return monitor,before,actual
+
+
+def apply_configuration(client,changed,baseline,mode=None,persist=False,expected_mode=None):
+    """Only write explicitly changed groups, after verifying current baseline.
+    Report verified partial application. Never save after a rejected group.
+    """
+    from . import profiles
+    baseline=profiles.validate(baseline)
+    changed={name:profiles.validate_group(name,values) for name,values in changed.items()}
+    if mode is not None and mode not in range(6):raise ValueError("Invalid mode.")
+    # Check *all* groups before writes, so save cannot persist unexpected edits.
+    if profiles.read_groups(client)!=baseline or (expected_mode is not None and client.status()["mode"]!=expected_mode):
+        raise ValueError("Controller settings changed since readback. Read all settings again; nothing written.")
+    status,run=prepare(client)
+    if status["faults"]&~72:raise ValueError("Hardware fault remains; no settings written.")
+    applied={};generation=None;error=None
+    put={ "Protection":p.SET_CONFIG,"PID":p.SET_PID,"Motion":p.SET_MOTION,"Drive":p.SET_DRIVE,"Travel":p.SET_LIMITS }
+    for name,get,_ in profiles.GROUPS:
+        if name not in changed:continue
+        try:
+            client.write(put[name],*changed[name])
+            actual=tuple(client.read(get))
+            if actual!=changed[name]:raise ValueError("readback mismatch")
+            applied[name]=actual
+        except (ValueError,DeviceRejected) as exc:
+            error=name+" failed: "+str(exc)+". Flash not saved; read all settings before continuing."
+            break
+    if error is None and mode is not None:
+        try:
+            client.write(p.SELECT_MODE,mode)
+            if client.status()["mode"]!=mode:raise ValueError("mode readback mismatch")
+        except (ValueError,DeviceRejected) as exc:error="Mode failed: "+str(exc)+". Flash not saved."
+    if error is None and persist:
+        try:generation=save(client)
+        except (ValueError,DeviceRejected) as exc:error="RAM applied; flash save failed: "+str(exc)
+    return applied,generation,error,(client.status(),client.run_status())
