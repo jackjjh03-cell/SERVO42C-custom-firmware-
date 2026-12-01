@@ -222,6 +222,16 @@ class Studio:
         self.motion_rows={i:tuple(motion.grid_slaves(row=i)) for i in range(2,9)}
         self.refresh_mode_controls()
         settings = ttk.Frame(tabs, padding=12); tabs.insert(1,settings,text="Motor setup")
+        current_panel=ttk.LabelFrame(settings,text="Motor current (Ma)",padding=(8,5))
+        current_panel.pack(fill="x",pady=(0,7))
+        self.motor_current_status=tk.StringVar(value="Read controller to see current and permitted range.")
+        self.motor_current_row=ttk.Frame(current_panel);self.motor_current_row.pack(fill="x")
+        ttk.Label(self.motor_current_row,text="Nominal mA").pack(side="left")
+        self.motor_current_read=ttk.Button(self.motor_current_row,text="Read",command=self.read_motor_current)
+        self.motor_current_apply=ttk.Button(self.motor_current_row,text="Apply",command=lambda:self.apply_motor_current(False),style="Primary.TButton")
+        self.motor_current_save=ttk.Button(self.motor_current_row,text="Apply & save",command=lambda:self.apply_motor_current(True))
+        ttk.Label(current_panel,textvariable=self.motor_current_status,wraplength=690).pack(anchor="w",pady=(4,0))
+        ttk.Label(current_panel,text="Factory-style nominal current command; actual winding mA not calibrated. Trip and PWM limits stay unchanged.",wraplength=690).pack(anchor="w")
         inner = ttk.Notebook(settings); inner.pack(fill="both", expand=True)
         self.setup_tabs=inner
         for name, get, put, labels in GROUPS:
@@ -264,8 +274,13 @@ class Studio:
                 ttk.Label(panel,textvariable=value,foreground="#aeb9c8").grid(row=i,column=2,sticky="w",padx=5)
             self.settings_inline[name]=inline
             for var in variables:var.trace_add("write",lambda *_,n=name:self.refresh_settings_note(n))
+        self.motor_current=self.config_vars[3][2]
+        self.motor_current_picker=ttk.Combobox(self.motor_current_row,textvariable=self.motor_current,width=10,values=(),state="disabled")
+        self.motor_current_picker.pack(side="left",padx=5)
+        for button in (self.motor_current_read,self.motor_current_apply,self.motor_current_save):button.pack(side="left",padx=(0,4))
+        self.refresh_motor_current()
         inner.select(3)
-        ttk.Label(settings, text="Read → edit → Apply to RAM → Save. Setup automatically inhibits EN; Arm and Start calibration release it only after confirmation. Current values are raw ADC counts, not amperes.", wraplength=680).pack(anchor="w", pady=4)
+        ttk.Label(settings, text="Read → edit → Apply to RAM → Save. Setup automatically inhibits EN; Arm and Start calibration release it only after confirmation. Advanced feedback values are raw units; nominal Ma is a command, not measured amperage.", wraplength=680).pack(anchor="w", pady=4)
         ttk.Button(settings, text="Save current configuration to controller", command=self.save).pack(anchor="w", pady=8)
         profile_bar=ttk.Frame(settings);profile_bar.pack(fill="x",pady=4)
         ttk.Button(profile_bar,text="Read all RAM settings",command=self.read_profile).pack(side="left")
@@ -504,6 +519,7 @@ class Studio:
             self.workspace_status.set("FAULT / CHECK OUTPUT" if status["faults"] or run["pending_fault"] else "Motor energized" if run["flags"]&1 else "Output disabled")
         else:self.workspace_status.set("Waiting for data" if self.connected else "Not connected")
         self.refresh_cal_start()
+        self.refresh_motor_current()
 
     @staticmethod
     def field(parent, row, label, initial):
@@ -724,6 +740,7 @@ class Studio:
         self.settings_notes[name].set(self.settings_review.summary(name,draft))
         for var,(_,prev,live,edited) in zip(self.settings_inline.get(name,()),self.settings_review.changes(name,GROUPS[index][3],draft)):
             var.set("Read: —" if live is None else "Read: "+("{}".format(live) if prev is None or prev==live else "{} → {}".format(prev,live))+("  *" if edited!=live else ""))
+        if name=="Drive":self.refresh_motor_current()
 
     def observe_settings(self,name,values,fill=False):
         self.settings_review.observe(name,values)
@@ -732,6 +749,62 @@ class Studio:
             self.fill(self.config_vars[index],values)
         self.refresh_settings_note(name)
         if name=="PID":self.refresh_pid_preview()
+        if name=="Drive":self.refresh_motor_current()
+
+    def refresh_motor_current(self):
+        if not hasattr(self,"motor_current_picker"):return
+        live=self.settings_review.current.get("Drive")
+        allowed=self.connected and not self.link_uncertain and not self.recovery and not getattr(self,"cal_active",False) and not getattr(self,"lut_active",False)
+        self.motor_current_read.configure(state="normal" if allowed else "disabled")
+        self.motor_current_picker.configure(state="normal" if allowed and live else "disabled")
+        for b in (self.motor_current_apply,self.motor_current_save):
+            b.configure(state="normal" if allowed and live else "disabled")
+        if not live:
+            self.motor_current_picker.configure(values=())
+            self.motor_current_status.set("Read controller to see current and permitted range.")
+            return
+        maximum=min(2047,live[7]-1)
+        options=sorted(set([live[2]]+list(range(200,maximum+1,200))))
+        self.motor_current_picker.configure(values=tuple(str(v) for v in options))
+        self.motor_current_status.set("Last read: {} nominal mA | permitted 1–{} | trip {} raw{}".format(live[2],maximum,live[7]," | unapplied edit" if self.motor_current.get()!=str(live[2]) else ""))
+
+    def read_motor_current(self):
+        def done(values):
+            self.observe_settings("Drive",values)
+            self.motor_current.set(str(values[2]))
+            self.refresh_motor_current()
+            self.message.set("Motor current read from controller. Other editor drafts unchanged.")
+        self.submit(lambda c:c.read(p.GET_DRIVE),done)
+
+    def apply_motor_current(self,save=False):
+        try:
+            value=int(self.motor_current.get())
+            live=self.settings_review.current.get("Drive")
+            if live is None:raise ValueError("Read the motor current first.")
+            commissioning.motor_current_settings(live,value)
+        except (ValueError,TypeError) as exc:
+            self.message.set(str(exc));return
+        if not messagebox.askyesno("Set motor current","Set nominal current command to {} mA? Output must already be off. Actual winding amperage is not calibrated. Existing trip, PWM and gain limits will not change.{}".format(value," Save all currently applied RAM settings to flash afterward; reference will be invalidated." if save else "")):return
+        def work(c):
+            monitor,before,actual=commissioning.set_motor_current(c,value)
+            generation=None;error=None
+            if save:
+                try:generation=commissioning.save(c)
+                except (ValueError,DeviceRejected) as exc:error=str(exc)
+            return monitor,before,actual,generation,error
+        def done(result):
+            monitor,before,actual,generation,error=result
+            self.observe_settings("Drive",before);self.observe_settings("Drive",actual)
+            self.motor_current.set(str(actual[2]))
+            self.refresh_motor_current()
+            self.reset_readiness("Current changed — check readiness.")
+            if error:
+                self.last_diagnostic_error=error
+                self.message.set("Motor current verified in RAM; flash save failed: "+error)
+            elif save:self.message.set("Motor current verified and saved (generation {}). Reboot before normal ARM.".format(generation))
+            else:self.message.set("Motor current verified in RAM. Not saved to flash.")
+            if not save:self.update_monitor(monitor)
+        self.submit(work,done)
 
     def read_settings_group(self,name):
         get=next(g for n,g,_,_ in GROUPS if n==name)

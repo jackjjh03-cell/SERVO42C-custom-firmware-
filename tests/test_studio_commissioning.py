@@ -37,6 +37,26 @@ class CommissioningTests(unittest.TestCase):
         self.assertEqual(monitor[1]['flags']&64,64)
         with self.assertRaises(ValueError):c.configure_verified(d,p.SET_DRIVE,p.GET_DRIVE,*((32,)+actual[1:]))
         self.assertNotIn(p.SAVE_SETTINGS,[op for op,_ in d.writes])
+    def test_motor_current_preserves_other_settings(self):
+        class Writable(Controller):
+            drive=(16,1000,500,286,300,25,0,600,0)
+            def read(self,op):
+                return self.drive if op==p.GET_DRIVE else super().read(op)
+            def write(self,op,*args):
+                super().write(op,*args)
+                if op==p.SET_DRIVE:self.drive=tuple(args)
+        d=Writable();before=d.drive
+        monitor,old,actual=c.set_motor_current(d,400)
+        self.assertEqual(old,before)
+        self.assertEqual(actual,before[:2]+(400,)+before[3:])
+        self.assertEqual(d.writes,[(p.SET_ENABLE_HOLD,(1,)),(p.SET_DRIVE,actual)])
+        for value in (0,600,2000,2048):
+            d.writes.clear()
+            with self.assertRaises(ValueError):c.set_motor_current(d,value)
+            self.assertEqual(d.writes,[])
+        d=Writable(flags=131)
+        with self.assertRaises(ValueError):c.set_motor_current(d,400)
+        self.assertEqual(d.writes,[])
     def test_setup_then_release(self):
         d=Controller(faults=0)
         c.configure(d,p.SET_PID,4096,0,0,0,500)

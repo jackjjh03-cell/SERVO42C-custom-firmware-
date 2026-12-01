@@ -114,3 +114,6 @@ See [factory settings coverage and commissioning audit](../docs/factory-parity-a
 
 ### Inline comparison (0.1.12)
 Last verified RAM values and previous distinct readbacks appear beside existing fields; an asterisk indicates a draft differs from readback. Calibration plots the forward/reverse measured sweep within the existing commissioning page. There is no comparison or sweep pop-up. RAM readback does not prove persistence; save result and generation remain separate.
+
+## Motor current (Ma)
+Motor setup displays the nominal mA command above all settings subtabs. Read retrieves current; select a 200 mA factory-style step or type a permitted integer. Apply changes only the live phase current request/cap; Apply & save also persists all applied RAM settings. Factory Ma stores index × 200; MOTOR uses nominal command numbers, not a calibrated physical amperage conversion. Custom regulation and OPEN/FOC behavior differ from stock. Existing trip must exceed the request, which is capped at 2047. Trip, PWM and gain are not increased automatically. No motion starts. The advanced Drive editor shares the same value.
