@@ -18,7 +18,7 @@ def prepare(client, recover=True):
         if not run["flags"]&3 and not run["pending_fault"]:break
     if run["flags"]&3:raise ValueError("Controller did not confirm inhibited output/EN. No settings written.")
     if run["pending_fault"]:raise ValueError("Pending hardware fault. Copy full report.")
-    if recover and status["faults"]&16 and run["flags"]&4:
+    if recover and status["faults"]&48 and run["flags"]&4:
         # Only acknowledge a recovered electrical fault, never an active fault.
         # Firmware enforces independent healthy dwell; rejected ACK is harmless.
         # The firmware requires continuous healthy dwell after inhibiting EN.
@@ -177,3 +177,29 @@ def apply_configuration(client,changed,baseline,mode=None,persist=False,expected
         try:generation=save(client)
         except (ValueError,DeviceRejected) as exc:error="RAM applied; flash save failed: "+str(exc)
     return applied,generation,error,(client.status(),client.run_status())
+
+def arm_motor(client):
+    """Explain known interlocks before releasing setup inhibit. No blind retry."""
+    status,run=client.status(),client.run_status()
+    if run["flags"]&1 or status["state"]==2:
+        return status,run
+    if status["faults"] or run["pending_fault"]:
+        raise ValueError("Motor not enabled: fault {} / pending {}. Copy full report; resolve or acknowledge the fault before enabling.".format(status["faults"],run["pending_fault"]))
+    if not run["flags"]&4:raise ValueError("Motor not enabled: current feedback unavailable. Open Diagnostics.")
+    if not run["flags"]&8:raise ValueError("Motor not enabled: calibrated encoder feedback unavailable. Open Calibration.")
+    if not client.read(p.GET_STORAGE)[0]:raise ValueError("Motor not enabled: save configuration, program calibration if needed, then reboot.")
+    if status["position_lost"]:raise ValueError("Motor not enabled: position lost. After a settings save, reboot; otherwise confirm a known reference after acknowledging the fault.")
+    if status["mode"]!=0 and not run["flags"]&p.RUN_REFERENCE_VALID:
+        raise ValueError("Motor not enabled: selected mode needs a confirmed position reference.")
+    release(client)
+    try:client.write(p.ARM)
+    except DeviceRejected as exc:
+        # Known rejection, not uncertain delivery. Restore inhibit when supported.
+        after=client.run_status()
+        if after["flags"]&p.RUN_HOLD_SUPPORTED and not after["flags"]&1:
+            client.write(p.SET_ENABLE_HOLD,1)
+        raise ValueError("Motor not enabled: ARM rejected. Setup inhibit restored when supported. Check saved settings/reboot, feedback and faults in Diagnostics.") from exc
+    status,run=client.status(),client.run_status()
+    if status["state"]!=2 or not run["flags"]&1:
+        raise ValueError("ARM acknowledged but output is not active (fault {} / pending {}). Copy full report.".format(status["faults"],run["pending_fault"]))
+    return status,run

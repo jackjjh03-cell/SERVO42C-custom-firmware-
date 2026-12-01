@@ -487,8 +487,9 @@ class Studio:
         ttk.Label(current,text="2. Sweep",style="Heading.TLabel").grid(row=0,column=0,sticky="w")
         self.cal_current=tk.StringVar(value="100")
         self.cal_hysteresis=tk.StringVar(value="16")
-        ttk.Label(current,text="Test current (counts)").grid(row=1,column=0,sticky="w")
+        ttk.Label(current,text="Calibration current command").grid(row=1,column=0,sticky="w")
         ttk.Entry(current,textvariable=self.cal_current,width=9).grid(row=1,column=1,padx=4,sticky="w")
+        ttk.Button(current,text="Use motor current",command=self.use_motor_current_for_calibration).grid(row=0,column=2,columnspan=2,sticky="e")
         ttk.Label(current,text="Agreement tolerance").grid(row=1,column=2,sticky="w")
         ttk.Entry(current,textvariable=self.cal_hysteresis,width=7).grid(row=1,column=3,padx=4,sticky="w")
         self.cal_current_note=tk.StringVar(value="Counts are not amps. Current limit unknown until connected.")
@@ -904,8 +905,11 @@ class Studio:
             monitor,before,actual=commissioning.set_motor_current(c,value,legacy)
             generation=None;error=None
             if save:
-                try:generation=commissioning.save(c)
+                try:
+                    generation=commissioning.save(c)
+                    if tuple(c.read(p.GET_DRIVE))!=actual:raise ValueError("Drive readback changed after save.")
                 except (ValueError,DeviceRejected) as exc:error=str(exc)
+                monitor=c.status(),c.run_status()
             return monitor,before,actual,generation,error
         def done(result):
             monitor,before,actual,generation,error=result
@@ -918,7 +922,7 @@ class Studio:
                 self.message.set("Motor current verified in RAM; flash save failed: "+error)
             elif save:self.message.set("Motor current verified and saved (generation {}). Reboot before normal ARM.".format(generation))
             else:self.message.set("Motor current verified in RAM. Not saved to flash.")
-            if not save:self.update_monitor(monitor)
+            self.update_monitor(monitor)
         self.submit(work,done)
 
     def read_settings_group(self,name):
@@ -1092,11 +1096,7 @@ class Studio:
         if not self.snapshot or mode_id(self.mode_family.get(),self.uart_mode.get())!=self.snapshot[0]["mode"]:
             self.message.set("Apply the selected mode and verify readback before enabling.");return
         if messagebox.askyesno("Arm motor", "Confirm safe clearance, current settings and independent stop. In EN Hold mode the external EN pin cannot stop the motor. Enable motor output?"):
-            def start(c):
-                commissioning.release(c)
-                c.write(p.ARM)
-                return c.status(),c.run_status()
-            self.submit(start,self.update_monitor)
+            self.submit(commissioning.arm_motor,self.update_monitor)
 
     def apply_save(self,opcode,variables):
         try:
@@ -1604,6 +1604,13 @@ class Studio:
         self.cal_tree.delete(*self.cal_tree.get_children())
         self.cal_current_note.set("Counts are not amps. Current limit unknown until connected.")
 
+    def use_motor_current_for_calibration(self):
+        def done(drive):
+            self.observe_settings("Drive",drive)
+            self.cal_current.set(str(drive[2]))
+            self.message.set("Calibration current set to configured command {}. No motion or write sent; confirm motor rating before Start.".format(drive[2]))
+        self.submit(lambda c:c.read(p.GET_DRIVE),done)
+
     def update_cal_current(self):
         if not hasattr(self,"cal_start_button"):return
         try:current=int(self.cal_current.get())
@@ -1652,9 +1659,10 @@ class Studio:
         try:
             current=int(self.cal_current.get()); sweep=Sweep(int(self.cal_hysteresis.get()))
             if not 1<=current<=(3000 if self.device_version and self.device_version[:3]>=(0,1,13) else 2047): raise ValueError("Enter a positive calibration current within the configured limit.")
+            if self.cal_ready_limit is not None and current>self.cal_ready_limit:raise ValueError("Calibration current exceeds last configured motor current. Read settings or choose Use motor current.")
         except ValueError as exc:
             self.message.set(str(exc));return
-        if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available. With EN Hold selected, external EN is ignored."):
+        if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back at current command {} (not calibrated mA). Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available. With EN Hold selected, external EN is ignored.".format(current)):
             return
         self.cal_sweep=sweep;self.cal_sweep_drive=None
         self.draw_sweep_graph()

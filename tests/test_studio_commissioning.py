@@ -109,6 +109,24 @@ class CommissioningTests(unittest.TestCase):
         d.mode=0;d.groups[p.GET_PID]=(8192,0,0,2,500)
         with self.assertRaises(ValueError):c.apply_configuration(d,{},baseline,0,True,0)
         self.assertEqual(d.writes,[])
+    def test_arm_preflight_rejects_missing_feedback(self):
+        d=Controller(flags=192,faults=0)
+        with self.assertRaisesRegex(ValueError,"current feedback"):c.arm_motor(d)
+        self.assertEqual(d.writes,[])
+        d.flags=196
+        with self.assertRaisesRegex(ValueError,"calibrated encoder"):c.arm_motor(d)
+        self.assertEqual(d.writes,[])
+    def test_arm_rejection_restores_hold(self):
+        class ArmedFixture(ConfigurationController):
+            def status(self):
+                return dict(super().status(),position_lost=False)
+            def write(self,op,*args):
+                if op==p.ARM:raise DeviceRejected(op,2)
+                super().write(op,*args)
+        d=ArmedFixture(flags=204,faults=0);d.generation=1
+        with self.assertRaisesRegex(ValueError,"ARM rejected"):c.arm_motor(d)
+        self.assertTrue(d.flags&64)
+        self.assertEqual(d.writes,[(p.SET_ENABLE_HOLD,(0,)),(p.SET_ENABLE_HOLD,(1,))])
     def test_setup_then_release(self):
         d=Controller(faults=0)
         c.configure(d,p.SET_PID,4096,0,0,0,500)

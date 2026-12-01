@@ -15,7 +15,7 @@ from studio.client import ControllerClient
 
 class Pipe:
     def __init__(self, executable):
-        self.proc=subprocess.Popen([executable,'--run'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        self.proc=subprocess.Popen([executable,'--studio'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
         self.fail=False
     def write(self, packet):
         if self.fail:raise OSError('Simulated cable removal')
@@ -40,7 +40,7 @@ def main():
                 if time.monotonic()>deadline:raise AssertionError('GUI transaction did not complete: '+app.message.get())
         try:
             root.update();app.connect();until(lambda:app.connected and app.snapshot is not None)
-            assert app.connection_text.get()=='CONNECTED 0.1.1'
+            assert app.connection_text.get()=='CONNECTED 0.1.13'
             assert not app.bench_tools.winfo_manager()
             app.open_diagnostic_guide();root.update()
             guide=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
@@ -67,6 +67,21 @@ def main():
             module.messagebox.askyesno=lambda *args:True
             app.apply_motor_current(False);until(lambda:"Motor current verified in RAM" in app.message.get())
             assert app.settings_review.current["Drive"][2]==400
+            assert "3000" in app.motor_current_picker.cget("values")
+            before=app.settings_review.current["Drive"]
+            app.motor_current.set("3000");app.apply_motor_current(False)
+            until(lambda:"Motor current verified in RAM" in app.message.get() and app.settings_review.current["Drive"][2]==3000)
+            assert app.settings_review.current["Drive"]==before[:2]+(3000,)+before[3:]
+            app.motor_current.set("1200");app.apply_motor_current(True)
+            until(lambda:"Motor current verified and saved" in app.message.get())
+            assert app.settings_review.current["Drive"][2]==1200
+            app.read_profile();until(lambda:"All settings read" in app.message.get())
+            app.config_display[("Motion",0)].set("60")
+            app.apply_configuration(True);until(lambda:"Configuration verified and saved" in app.message.get())
+            assert app.settings_review.current["Motion"][0]==65536
+            app.use_motor_current_for_calibration();until(lambda:app.cal_current.get()=="1200")
+            app.check_calibration();until(lambda:app.cal_ready_limit==1200)
+            assert app.cal_ready_limit==1200
             app.navigate_workspace("Travel limits")
             assert app.workspace_book.select()==str(app.diagnostics_page[1])
             app.navigate_workspace("Diagnostics");root.update()
@@ -74,7 +89,7 @@ def main():
             app.console_panel.command.set("GET_DRIVE")
             app.console_panel.send()
             until(lambda:"Console GET_DRIVE:" in app.console_panel.command_result.get())
-            assert "400" in app.console_panel.command_result.get()
+            assert "1200" in app.console_panel.command_result.get()
             app.console_panel.view.set("Console");app.console_panel.hex.set(True)
             app.console_panel.refresh()
             assert "GET_DRIVE" in app.console_panel.text.get("1.0","end")
