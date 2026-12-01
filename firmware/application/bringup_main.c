@@ -99,8 +99,9 @@ static void service_enable_edge(void){
     }
 }
 void enable_irq(void){service_enable_edge();}
-/* IRQs 4 and SysTick run at the same priority: neither can preempt the other.
- * Foreground dispatch takes PRIMASK only while it accesses the shared owner. */
+/* Enable, ADC and SysTick share priority 1 (one motor-state owner).
+ * UART at priority 0 only touches UART state and can preempt them.
+ * Foreground dispatch masks interrupts around shared owner/transport state. */
 static void capture_failure(uint32_t reason,uint32_t dma_status){
     if(failure[0])return;
     failure[0]=reason;failure[1]=ticks;failure[2]=run.drive.pending_fault;
@@ -368,7 +369,7 @@ static size_t storage_request(const uint8_t *in,size_t n,uint8_t *out){
     flash.write_permitted=false;
     if(!os_flash_idle(&flash))os_target_panic();
     adc_valid=false;run.adc_good=false;run.tick_seen=false;REG(0xe000e280u)=1u<<4;
-    os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);irq_enable(4,0);
+    os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);irq_enable(4,1);
     REG(0xe000ed04u)=1u<<25;REG(0xe000e018u)=0;REG(0xe000e010u)=7u;
     unlock(m);return len;
 }
@@ -384,7 +385,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=17;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=18;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -463,10 +464,10 @@ void os_target_main(void){
         if(!os_settings_boot(&session,&run,&io,&store,&fallback,&offsets,OS_MOTOR_RUNTIME!=0))os_target_panic();
         calibration=os_hc32_check_calibration(session.calibration_state,session.calibration_crc);
         os_board_step_init(&io,false);REG(0x40003050u)|=1u; /* counter only */
-        if(OS_MOTOR_RUNTIME){os_board_enable_irq_init(&io);irq_enable(1,0);}
-        irq_enable(4,0);os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);
+        if(OS_MOTOR_RUNTIME){os_board_enable_irq_init(&io);irq_enable(1,1);}
+        irq_enable(4,1);os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);
     }
-    irq_enable(6,1);REG(0xe000ed20u)&=0x00ffffffu;
+    irq_enable(6,0);REG(0xe000ed20u)=(REG(0xe000ed20u)&0x00ffffffu)|0x40000000u;
     REG(0xe000e014u)=hz/1000u-1u;REG(0xe000e018u)=0;REG(0xe000e010u)=7u;
     __asm volatile("cpsie i":::"memory");
     uint8_t in[OS_FRAME_MAX],out[OS_FRAME_MAX];
@@ -506,14 +507,15 @@ void os_target_main(void){
             else if(in[4]==52u&&status==OS_BOARD_OK)len=failure_reply(in,n,out);
             else if(in[4]==53u&&status==OS_BOARD_OK)len=electrical_reply(in,n,out);
             else if(in[4]==58u&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;const uint32_t v[]={flash.stage,flash.address,flash.expected,flash.actual,flash.ifr,flash.slock,REG(0x40020020u)};
-                for(unsigned i=0;i<7u;i++)os_wire_put32(out+7+4u*i,v[i]);len=os_frame_reply(in,out,29);
+                _Static_assert(offsetof(os_flash,slock)-offsetof(os_flash,stage)==20,"flash diagnostic wire layout");
+                out[6]=OS_OK;os_wire_copy(out+7,&flash.stage,24u);
+                os_wire_put32(out+31,REG(0x40020020u));len=os_frame_reply(in,out,29);
             }
             else
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=17;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=18;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);

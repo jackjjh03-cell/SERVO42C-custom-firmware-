@@ -51,9 +51,11 @@ def main():
             assert app.dashboard_forward.winfo_ismapped() and app.dashboard_reverse.winfo_ismapped()
             assert str(app.dashboard_forward.cget("state"))=="disabled"
             assert str(app.dashboard_enable.cget("state"))=="disabled"
-            assert app.arm_button.winfo_ismapped() and app.mode_picker.winfo_ismapped()
+            assert str(app.arm_button).startswith(str(app.config_content)+".") and app.mode_picker.winfo_ismapped()
+            assert "Hold" in app.increment_picker.cget("values")
+            assert app.step_increment.get()=="10"
             app.navigate_workspace("Motor setup");root.update()
-            assert app.motor_current_picker.winfo_ismapped()
+            assert app.motor_current_picker.winfo_ismapped() and app.arm_button.winfo_ismapped()
             assert len(app.settings_review.current)==5
             assert not hasattr(app,"motor_current_read")
             assert app.motor_current.get()==str(app.settings_review.current["Drive"][2])

@@ -145,7 +145,7 @@ class Studio:
         self.torque=tk.StringVar(value="0")
         self.dashboard_rpm=self.rate;self.dashboard_duration=self.lease
         self.step_increment=tk.StringVar(value="10")
-        self.jog_press=None;self.jog_held=False;self.jog_timer=None
+        self.jog_press=None;self.jog_timer=None
         self.dashboard_motion=ttk.LabelFrame(monitor,text="Motor control",padding=8)
         self.dashboard_motion.pack(fill="x",pady=(0,6))
         modebar=ttk.Frame(self.dashboard_motion);modebar.pack(fill="x")
@@ -159,21 +159,21 @@ class Studio:
         self.dashboard_enable=ttk.Button(modebar,text="Enable PC control",command=self.enable_pc_control)
         self.dashboard_enable.pack(side="right")
         buttons=ttk.Frame(self.dashboard_motion);buttons.pack(fill="x",pady=(6,4))
-        self.arm_button=ttk.Button(buttons,text="Enable / hold",command=self.arm,style="Primary.TButton")
-        self.arm_button.grid(row=0,column=0,sticky="ew",padx=(0,3))
         self.dashboard_reverse=ttk.Button(buttons,text="← Reverse",command=lambda:self.dashboard_jog(-1),style="Primary.TButton")
-        self.dashboard_reverse.grid(row=0,column=1,sticky="ew",padx=3)
+        self.dashboard_reverse.grid(row=0,column=0,sticky="ew",padx=(0,3))
         self.dashboard_forward=ttk.Button(buttons,text="Forward →",command=lambda:self.dashboard_jog(1),style="Primary.TButton")
-        self.dashboard_forward.grid(row=0,column=2,sticky="ew",padx=3)
+        self.dashboard_forward.grid(row=0,column=1,sticky="ew",padx=3)
         self.dashboard_stop=ttk.Button(buttons,text="STOP / Disable",command=self.disable,style="Stop.TButton")
-        self.dashboard_stop.grid(row=0,column=3,sticky="ew",padx=(3,0))
-        for i in range(4):buttons.columnconfigure(i,weight=1)
+        self.dashboard_stop.grid(row=0,column=2,sticky="ew",padx=(3,0))
+        for i in range(3):buttons.columnconfigure(i,weight=1)
         jogrow=ttk.Frame(self.dashboard_motion);jogrow.pack(fill="x",pady=(0,5))
         ttk.Label(jogrow,text="Increment (full steps)").pack(side="left")
-        ttk.Combobox(jogrow,textvariable=self.step_increment,values=("1","5","10","25","50","100","200"),state="readonly",width=6).pack(side="left",padx=4)
+        self.increment_picker=ttk.Combobox(jogrow,textvariable=self.step_increment,values=("Hold","1","5","10","25","50","100","200"),state="readonly",width=7)
+        self.increment_picker.pack(side="left",padx=4)
+        self.increment_picker.bind("<<ComboboxSelected>>",self.cancel_dashboard_press)
         ttk.Label(jogrow,text="Hold speed (RPM)").pack(side="left",padx=(8,2))
         ttk.Entry(jogrow,textvariable=self.rate,width=7).pack(side="left")
-        ttk.Label(jogrow,text="Tap: step   Hold: jog").pack(side="left",padx=8)
+        ttk.Label(jogrow,text="Hold: press and release   Steps: click once").pack(side="left",padx=8)
         for button,direction in ((self.dashboard_reverse,-1),(self.dashboard_forward,1)):
             button.bind("<ButtonPress-1>",lambda event,d=direction:self.start_dashboard_press(event,d))
             button.bind("<ButtonRelease-1>",self.end_dashboard_press)
@@ -305,6 +305,8 @@ class Studio:
         ttk.Label(current_panel,text="Ma uses nominal command numbers, not calibrated winding amperage. ADC trip is independent. Save and reboot after Drive changes; saved FOC with physical EN may hold automatically. Keep independent stop available.",wraplength=690).pack(anchor="w")
         mode_setup=ttk.Frame(content);mode_setup.pack(fill="x",pady=(0,5))
         ttk.Label(mode_setup,textvariable=self.active_mode).pack(side="left")
+        self.arm_button=ttk.Button(mode_setup,text="Enable selected mode",command=self.arm,style="Primary.TButton")
+        self.arm_button.pack(side="left",padx=8)
         ttk.Button(mode_setup,text="Dashboard",command=lambda:self.navigate_workspace("Dashboard")).pack(side="right")
         self.config_sections={};self.config_display={}
         group_titles={"Drive":"Motor and driver","Motion":"Motion limits (UART profiles)","Protection":"Protection and fault detection","PID":"Position-loop gains","Travel":"Travel limits"}
@@ -1152,9 +1154,9 @@ class Studio:
             hint="Fault {} / pending {} — ".format(s["faults"],r["pending_fault"])
             hint+=("calibration required." if s["faults"]==8 and not r["flags"]&8 else "open Diagnostics.")
         elif not ready:hint="Calibration or current feedback unavailable."
-        elif active:hint="Output ON — "+("tap direction buttons for steps; hold for jog." if serial_motion else "use the selected mode controls below.")
-        elif selected!=s.get("mode"):hint="Apply mode, then Enable / hold; or Enable PC control."
-        else:hint="Output OFF — EN permission is not holding torque. Enable / hold, or Enable PC control for serial rotation."
+        elif active:hint="Output ON — "+("Hold: release to stop; numeric increment: one move per click." if serial_motion else "use the selected mode controls below.")
+        elif selected!=s.get("mode"):hint="Enable PC control for dashboard motion, or use Motor setup for external control."
+        else:hint="Output OFF — Enable PC control for dashboard motion."
         self.dashboard_hint.set(hint)
 
     def enable_pc_control(self):
@@ -1168,45 +1170,43 @@ class Studio:
 
     def dashboard_jog(self,direction):
         if not self.snapshot or self.snapshot[0]["mode"]!=1:return
+        if self.step_increment.get()=="Hold":return # keyboard invoke cannot latch continuous motion
         steps=int(self.step_increment.get())
         self.submit(lambda c:commissioning.step_increment(c,steps,direction),lambda result:self.message.set(result))
 
     def start_dashboard_press(self,event,direction):
+        if self.step_increment.get()!="Hold":return None # normal ttk click, exactly one finite move
         if str(event.widget.cget("state"))=="disabled" or self.jog_press is not None:return "break"
-        self.jog_press=(Event(),direction);self.jog_held=False
-        self.jog_timer=self.root.after(300,self.renew_dashboard_jog)
+        if not self.device_version or self.device_version[:3]<(0,1,17):
+            self.message.set("Hold requires MOTOR firmware 0.1.17 or newer.");return "break"
+        event.widget.focus_set()
+        self.jog_press=(Event(),direction)
+        self.renew_dashboard_jog()
         return "break"
 
     def renew_dashboard_jog(self):
         self.jog_timer=None
         if self.jog_press is None:return
         token,direction=self.jog_press
-        self.jog_held=True
-        if not self.device_version or self.device_version[:3]<(0,1,17):
-            self.message.set("Hold-to-jog requires matching 0.1.17 MOTOR firmware.");return
         if self.link_uncertain or not self.connected or not self.snapshot or self.snapshot[0]["faults"] or not self.snapshot[1]["flags"]&1:
             self.cancel_dashboard_press();return
         try:rate=commissioning.rpm_counts(self.rate.get())*direction
         except ValueError as exc:self.message.set(str(exc));self.cancel_dashboard_press();return
-        # Never queue a renewal behind another serial action; a missed renewal
-        # stops motion at the firmware lease deadline instead.
-        if self.future is None:self.submit(lambda c:commissioning.hold_jog(c,rate,token.is_set),quiet=True)
+        # Do not queue renewal behind any transaction. The firmware lease expires if the link stalls.
+        if self.future is None and self.pending is None:self.submit(lambda c:commissioning.hold_jog(c,rate,token.is_set),quiet=True)
         self.jog_timer=self.root.after(150,self.renew_dashboard_jog)
 
     def end_dashboard_press(self,event=None):
         if self.jog_press is not None:
-            _,direction=self.jog_press
-            tap=not self.jog_held
-            self.cancel_dashboard_press()
-            if tap:self.dashboard_jog(direction)
-        return "break"
+            self.cancel_dashboard_press();return "break"
+        if self.step_increment.get()=="Hold":return "break"
+        return None
 
     def cancel_dashboard_press(self,event=None):
         if self.jog_timer is not None:self.root.after_cancel(self.jog_timer);self.jog_timer=None
         if self.jog_press is None:return
         token,_=self.jog_press;token.set();self.jog_press=None
-        held=self.jog_held;self.jog_held=False
-        if held and self.connected and not self.link_uncertain and self.device_version and self.device_version[:3]>=(0,1,17):
+        if self.connected and not self.link_uncertain:
             if self.pending is None or not self.pending[2]:
                 self.submit(lambda c:c.write(p.SET_RATE,0,0),urgent=True)
 
@@ -1310,7 +1310,7 @@ class Studio:
                 self.last_diagnostic_error=str(exc)
                 self.traffic.event("Studio transaction failed: "+str(exc),True)
                 if isinstance(exc,LinkError) and self.connected:
-                    self.link_uncertain=True;self.connection_text.set("LINK LOST / UNKNOWN")
+                    self.link_uncertain=True;self.cancel_dashboard_press();self.connection_text.set("LINK LOST / UNKNOWN")
                     self.reset_readiness("Link lost — readiness unknown.")
                     self.phase_sample=None;self.draw_phases()
                 elif not self.connected:
