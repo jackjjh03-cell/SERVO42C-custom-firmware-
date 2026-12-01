@@ -6,6 +6,8 @@ void os_cal_stop(os_cal_sweep *s,os_run *r,const os_board_io *io,bool completed)
     os_run_disable(r,io);s->flags=completed?(OS_CAL_DONE|OS_CAL_READY):OS_CAL_ABORTED;
     r->drive.inhibit_requested=false;r->adc_good=false;r->tick_seen=false;
     r->drive.control.healthy_ms=0;r->drive.phase_valid=false;
+    /* Return to an inhibited state after completion or abort. */
+    r->software_hold=true;r->enable=false;
     os_encoder_reset(&r->drive.encoder);
 }
 void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool raw_valid,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1){

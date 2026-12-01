@@ -83,6 +83,8 @@ def release(client):
         run=client.run_status()
         if run["flags"]&3==2 and not run["flags"]&p.RUN_SOFTWARE_HOLD:
             return run
+    if run["flags"]&p.RUN_HOLD_SUPPORTED and not run["flags"]&1:
+        client.write(p.SET_ENABLE_HOLD,1)
     raise ValueError("Selected EN mode does not permit motion. Check L/H/Hold and the input state; output remains off.")
 
 def sweep_checks(checks,run):
@@ -90,3 +92,26 @@ def sweep_checks(checks,run):
     # actionable readiness exception; start always rechecks after release.
     return [(name,ok or (name=="External enable" and bool(run["flags"]&p.RUN_SOFTWARE_HOLD)),
              why) for name,ok,why in checks]
+
+
+def begin_sweep(client,current,cancelled=lambda:False):
+    """Fresh, inhibited preflight; no persistence or normal ARM required."""
+    if cancelled():return [],0,False,None
+    status,run=prepare(client)
+    checks,limit=visuals.calibration_checks(client,current)
+    if cancelled() or not all(ok for _,ok,_ in sweep_checks(checks,run)):
+        return checks,limit,False,None
+    try:
+        release(client)
+        checks,limit=visuals.calibration_checks(client,current)
+        if all(ok for _,ok,_ in checks) and not cancelled():
+            drive=tuple(client.read(p.GET_DRIVE))
+            if not cancelled():
+                client.write(p.CAL_START,current)
+                return checks,limit,True,drive
+    except DeviceRejected:
+        # Rejected controller command is distinct from uncertain link outcome.
+        client.write(p.SET_ENABLE_HOLD,1)
+        raise
+    client.write(p.SET_ENABLE_HOLD,1)
+    return checks,limit,False,None

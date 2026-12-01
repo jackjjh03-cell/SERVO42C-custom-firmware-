@@ -827,7 +827,7 @@ class Studio:
             if tuple(c.read(get))!=tuple(values):raise ValueError("Settings readback mismatch; flash not written.")
             return commissioning.save(c)
         def done(generation):
-            self.reset_readiness("Settings saved — reboot and reconnect before calibration.")
+            self.reset_readiness("Settings saved — check calibration readiness. Reboot before normal ARM.")
             self.message.set("Settings applied, read back and saved (generation {}).".format(generation))
         self.submit(work,done)
 
@@ -842,8 +842,8 @@ class Studio:
             reasons,generation=result
             if reasons:
                 self.message.set("Settings not saved: "+" ".join(reasons));return
-            self.reset_readiness("Settings saved. Reboot and reconnect before calibration.")
-            self.message.set("Settings saved (generation {}). Power cycle and reconnect before calibration. Studio manages EN automatically.".format(generation))
+            self.reset_readiness("Settings saved. Calibration can start without reboot; reboot before normal ARM.")
+            self.message.set("Settings saved (generation {}). Calibration does not require reboot. Reboot before normal ARM.".format(generation))
         self.submit(write,done)
 
     def pump(self):
@@ -1312,14 +1312,7 @@ class Studio:
         self.cal_start_button.configure(state="disabled");self.cal_program_button.configure(state="disabled");self.sweep_progress["value"]=0
         self.cal_text.set("Rechecking readiness before movement.")
         def begin(c):
-            if not self.cancel_calibration.is_set():commissioning.release(c)
-            checks,limit=visuals.calibration_checks(c,current)
-            if all(ok for _,ok,_ in checks) and not self.cancel_calibration.is_set():
-                drive=tuple(c.read(p.GET_DRIVE))
-                if not self.cancel_calibration.is_set():
-                    c.write(p.CAL_START,current)
-                    return checks,limit,True,drive
-            return checks,limit,False,None
+            return commissioning.begin_sweep(c,current,self.cancel_calibration.is_set)
         def started(result):
             checks,limit,active,drive=result
             # A concurrent urgent stop always wins over a delayed acknowledgement.

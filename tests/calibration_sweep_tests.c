@@ -55,7 +55,7 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
             settle(&s,&r,&io,&t,raw);assert(s.index==i&&s.raw==raw);
             assert((s.phase&1023u)==(knot*(geom==25?256u:512u)&1023u));
         }
-        assert(s.flags==(OS_CAL_DONE|OS_CAL_READY)&&!r.gate.enabled&&r.drive.control.position_lost);
+        assert(s.flags==(OS_CAL_DONE|OS_CAL_READY)&&!r.gate.enabled&&r.drive.control.position_lost&&r.software_hold&&!r.enable);
         assert(!r.drive.control.hal_validated&&!os_run_arm(&r,&io));
         assert(cmd(&s,&r,&io,t,OS_CAL_STATUS,0)==OS_OK);
     }

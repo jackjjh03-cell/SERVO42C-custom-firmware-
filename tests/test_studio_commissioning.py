@@ -20,6 +20,7 @@ class Controller:
         if op==p.GET_STORAGE:return (bool(self.generation),0,self.generation)
         if op==p.GET_DRIVE:return (16,1000,500,2048,300,25,0,600,0)
         if op==p.LUT_STATUS:return (0,0,p.LUT_LEGACY)
+        if op==p.CAL_READINESS:return (8 if self.flags&64 else 0,500)
         raise AssertionError(op)
 
 @patch('studio.commissioning.time.sleep',lambda _:None)
@@ -71,5 +72,16 @@ class CommissioningTests(unittest.TestCase):
         d=Controller()
         with self.assertRaises(ValueError):c.prepare_lut(d,d.read(p.GET_DRIVE),lambda:True)
         self.assertEqual(d.writes,[])
+    def test_initial_sweep_without_persistence(self):
+        d=Controller(flags=196)
+        result=c.begin_sweep(d,100)
+        self.assertTrue(result[2])
+        self.assertEqual(d.writes,[(p.SET_ENABLE_HOLD,(0,)),(p.CAL_START,(100,))])
+        self.assertEqual(d.generation,0)
+    def test_failed_release_restores_hold(self):
+        d=Controller(flags=196);d.physical=False
+        with self.assertRaises(ValueError):c.begin_sweep(d,100)
+        self.assertTrue(d.flags&64)
+        self.assertNotIn(p.CAL_START,[op for op,_ in d.writes])
     def test_start_only_manages_inhibit(self):
         self.assertEqual(c.sweep_checks([("External enable",False,""),("Current feedback",False,"")],{"flags":64}),[("External enable",True,""),("Current feedback",False,"")])
