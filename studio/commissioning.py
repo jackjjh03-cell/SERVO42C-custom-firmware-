@@ -52,7 +52,7 @@ def save(client):
     except DeviceRejected as exc:
         try:stage,address,expected,actual,ifr,slock,ctrl=client.read(p.GET_FLASH_FAILURE)
         except DeviceRejected:raise exc
-        names={0:"No detail",1:"Flash timing setup",2:"Flash permission or busy",3:"Operation mode",4:"Busy timeout",5:"Return to read mode",6:"Erase verification",7:"Not erased",8:"Program verification",9:"Safety preflight (bitmask)",10:"Settings record validation/readback"}
+        names={0:"No detail",1:"Flash timing setup",2:"Flash permission or busy",3:"Operation mode",4:"Busy timeout",5:"Return to read mode",6:"Erase verification",7:"Not erased",8:"Program verification",9:"Safety preflight (bitmask)",10:"Settings record validation/readback",11:"Sector unlock readback"}
         raise ValueError("Save failed: {} (stage {}), address 0x{:08X}, expected 0x{:X}, actual 0x{:X}, IFR 0x{:X}, SLOCK 0x{:X}, CTRL 0x{:X}".format(names.get(stage,"Unknown"),stage,address,expected,actual,ifr,slock,ctrl)) from exc
     loaded,_,generation=client.read(p.GET_STORAGE)
     if not loaded:raise ValueError("Save not verified; inspect controller.")
@@ -183,6 +183,8 @@ def arm_motor(client):
     status,run=client.status(),client.run_status()
     if run["flags"]&1 or status["state"]==2:
         return status,run
+    if status["faults"]==8 and not run["pending_fault"] and not run["flags"]&8:
+        raise ValueError("Fault 8: calibrated angle unavailable. Open Calibration and inspect raw encoder and LUT. Do not clear or bypass the fault.")
     if status["faults"] or run["pending_fault"]:
         raise ValueError("Motor not enabled: fault {} / pending {}. Copy full report; resolve or acknowledge the fault before enabling.".format(status["faults"],run["pending_fault"]))
     if not run["flags"]&4:raise ValueError("Motor not enabled: current feedback unavailable. Open Diagnostics.")
@@ -249,3 +251,21 @@ def zero_reference(client):
     if dwell>5000:raise ValueError("Reference clear dwell exceeds supported wait.")
     time.sleep(dwell/1000+.025)
     return configure(client,p.CONFIRM_REFERENCE,0)
+
+def enable_pc_control(client):
+    """Explicit handover to bounded UART Jog; no write on failed preflight."""
+    status,run=client.status(),client.run_status()
+    if status["faults"] or run["pending_fault"] or not run["flags"]&12==12:
+        raise ValueError("Cannot enable PC control: fault {} / pending {}. Calibration and current feedback must be valid. Use Calibration or Diagnostics.".format(status["faults"],run["pending_fault"]))
+    if not client.read(p.GET_STORAGE)[0]:
+        raise ValueError("Cannot enable PC control: settings are not stored. Save settings and reboot.")
+    if run["flags"]&1 or status["state"]==2:
+        if status["mode"]!=3:raise ValueError("Disable the active motor before switching to PC control.")
+        return status,run
+    # Do not silently replace a machine reference, especially with limits.
+    if status["position_lost"] or not run["flags"]&p.RUN_REFERENCE_VALID:
+        raise ValueError("Set current position to zero with the output disabled, only when mechanically safe.")
+    if status["mode"]!=3:
+        status,run=configure(client,p.SELECT_MODE,3)
+        if status["mode"]!=3:raise ValueError("PC control mode did not verify.")
+    return arm_motor(client)

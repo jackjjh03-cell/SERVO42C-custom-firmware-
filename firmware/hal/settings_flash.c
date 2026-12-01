@@ -1,18 +1,16 @@
 #include "settings_flash.h"
 #define CTRL 0x40020020u
-#define KEY 0x4002002cu
 #define SLOCK 0x40020030u
 #define IFR 0x40020024u
 #define ICLR 0x40020028u
 #define R(a) f->read_reg(f->ctx,(a))
 #define W(a,v) f->write_reg(f->ctx,(a),(v))
 static uint32_t base(unsigned slot){return OS_SETTINGS_SLOT0+slot*OS_SETTINGS_PAGE;}
-static void key(os_flash *f){W(KEY,0x5a5au);W(KEY,0xa5a5u);}
 static bool idle(os_flash *f){for(unsigned i=0;i<100000u;i++)if(!(R(CTRL)&16u))return true;return false;}
 static bool mode(os_flash *f,uint32_t m){
     for(unsigned i=0;i<255u;i++){
         if((R(CTRL)&3u)==m)return true;
-        key(f);W(CTRL,(R(CTRL)&~3u)|m);
+        W(CTRL,(R(CTRL)&~3u)|m);
     }
     return (R(CTRL)&3u)==m;
 }
@@ -26,26 +24,30 @@ static bool fail(os_flash *f,uint32_t stage,uint32_t address,uint32_t expected,u
     f->stage=stage;f->address=address;f->expected=expected;f->actual=actual;
     f->ifr=R(IFR);f->slock=R(SLOCK);return false;
 }
-/* 0x30 is SLOCK, not interrupt flags. Match the factory mode/unlock
- * order and explicitly clear the real interrupt flags. Retain the
- * factory full SLOCK mask during the bounded, address-checked operation. */
+/* HC32L13x DDL: one SLOCK bit covers four 512-byte sectors.
+ * Verify the actual unlock before any erase/program trigger. ICLR is W0C.
+ * The target write callback owns the indivisible BYPASS/write sequence. */
 static bool begin(os_flash *f,uint32_t m,uint32_t a){
     if(!permitted(f)||!idle(f))return fail(f,2,a,0,R(CTRL));
     if(m==1&&!mode(f,m))return fail(f,3,a,m,R(CTRL));
-    key(f);W(SLOCK,UINT32_MAX);
-    if(m==2&&!mode(f,m)){
-        (void)fail(f,3,a,m,R(CTRL));key(f);W(SLOCK,0);(void)mode(f,0);return false;
+    uint32_t mask=1u<<(a>>11);
+    W(SLOCK,mask);
+    if(R(SLOCK)!=mask){
+        (void)fail(f,11,a,mask,R(SLOCK));W(SLOCK,0);(void)mode(f,0);return false;
     }
-    key(f);W(ICLR,3u);
+    if(m==2&&!mode(f,m)){
+        (void)fail(f,3,a,m,R(CTRL));W(SLOCK,0);(void)mode(f,0);return false;
+    }
+    W(ICLR,~3u);
     if(permitted(f))return true;
-    (void)fail(f,2,a,0,R(CTRL));key(f);W(SLOCK,0);(void)mode(f,0);return false;
+    (void)fail(f,2,a,0,R(CTRL));W(SLOCK,0);(void)mode(f,0);return false;
 }
 static bool finish(os_flash *f,uint32_t a){
     if(!idle(f))return fail(f,4,a,0,R(CTRL));
     /* Snapshot flags before the next transaction can clear them. */
     f->ifr=R(IFR);f->slock=R(SLOCK);
-    key(f);W(SLOCK,0);
-    return mode(f,0)||fail(f,5,a,0,R(CTRL));
+    W(SLOCK,0);
+    return (mode(f,0)&&R(SLOCK)==0u)||fail(f,5,a,0,R(CTRL));
 }
 static bool erase_addr(os_flash *f,uint32_t a){
     if(!begin(f,2,a))return false;
@@ -81,7 +83,7 @@ bool os_flash_lut_write(os_flash *f,uint16_t offset,const uint8_t *data){
 }
 os_settings_io os_flash_settings_io(os_flash *f){return (os_settings_io){f,read_page,erase,program};}
 
-bool os_flash_idle(os_flash *f){return idle(f)&&(R(CTRL)&3u)==0u;}
+bool os_flash_idle(os_flash *f){return idle(f)&&(R(CTRL)&3u)==0u&&R(SLOCK)==0u;}
 bool os_flash_prepare_timing(os_flash *f,uint32_t core_hz){
     /* Recovered factory scale 12 at 48 MHz; do not extrapolate other clocks. */
     static const uint32_t coefficients[]={32,23,27,18000,140000,24,240,1000};
@@ -92,7 +94,7 @@ bool os_flash_prepare_timing(os_flash *f,uint32_t core_hz){
     for(unsigned i=0;i<8;i++){
         uint32_t a=0x40020000u+4u*i,v=i==1u?255u:12u*coefficients[i];
         unsigned tries=255;
-        while(R(a)!=v){if(!tries--)return fail(f,1,a,v,R(a));key(f);W(a,v);}
+        while(R(a)!=v){if(!tries--)return fail(f,1,a,v,R(a));W(a,v);}
     }
     return true;
 }

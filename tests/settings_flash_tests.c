@@ -2,13 +2,13 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-typedef struct {uint8_t bytes[1024];uint32_t ctrl,gates,timing[8],slock,ifr;unsigned writes,erases,programs;bool fail,standby_sticky;} mock;
+typedef struct {uint8_t bytes[1024];uint32_t ctrl,gates,timing[8],slock,ifr;unsigned writes,erases,programs;bool fail,standby_sticky,deny_unlock;} mock;
 static unsigned offset(uint32_t a){assert(a>=OS_SETTINGS_SLOT0&&a<OS_SETTINGS_SLOT1+OS_SETTINGS_PAGE);return a-OS_SETTINGS_SLOT0;}
 static uint32_t read_reg(void *ctx,uint32_t a){mock *m=ctx;if(a>=0x40020000u&&a<0x40020020u)return m->timing[(a-0x40020000u)/4u];if(a==0x40020020u)return m->ctrl;if(a==0x40020024u)return m->ifr;if(a==0x40020030u)return m->slock;if(a==0x40000c30u||a==0x40000d30u)return m->gates;assert(0);return 0;}
-static void write_reg(void *ctx,uint32_t a,uint32_t v){mock *m=ctx;m->writes++;if(a>=0x40020000u&&a<0x40020020u){if(!m->fail)m->timing[(a-0x40020000u)/4u]=v;}else if(a==0x40020020u)m->ctrl=v|(m->standby_sticky?0x200u:0u);else if(a==0x40020030u)m->slock=v;else if(a==0x40020028u)m->ifr&=~v;else assert(a==0x4002002cu);}
+static void write_reg(void *ctx,uint32_t a,uint32_t v){mock *m=ctx;m->writes++;if(a>=0x40020000u&&a<0x40020020u){if(!m->fail)m->timing[(a-0x40020000u)/4u]=v;}else if(a==0x40020020u)m->ctrl=v|(m->standby_sticky?0x200u:0u);else if(a==0x40020030u){if(!m->deny_unlock||!v)m->slock=v;}else if(a==0x40020028u)m->ifr&=v;else assert(0);}
 static uint8_t read_byte(void *ctx,uint32_t a){return ((mock *)ctx)->bytes[offset(a)];}
-static void erase_trigger(void *ctx,uint32_t a){mock *m=ctx;assert((m->ctrl&3)==2&&m->slock==UINT32_MAX&&offset(a)%512==0);m->erases++;if(!m->fail)memset(m->bytes+offset(a),255,512);}
-static void program_halfword(void *ctx,uint32_t a,uint16_t v){mock *m=ctx;assert((m->ctrl&3)==1&&m->slock==UINT32_MAX&&!(a&1));m->programs++;if(!m->fail){m->bytes[offset(a)]&=(uint8_t)v;m->bytes[offset(a+1)]&=(uint8_t)(v>>8);}}
+static void erase_trigger(void *ctx,uint32_t a){mock *m=ctx;assert((m->ctrl&3)==2&&m->slock==(1u<<(a>>11))&&offset(a)%512==0);m->erases++;if(!m->fail)memset(m->bytes+offset(a),255,512);}
+static void program_halfword(void *ctx,uint32_t a,uint16_t v){mock *m=ctx;assert((m->ctrl&3)==1&&m->slock==(1u<<(a>>11))&&!(a&1));m->programs++;if(!m->fail){m->bytes[offset(a)]&=(uint8_t)v;m->bytes[offset(a+1)]&=(uint8_t)(v>>8);}}
 int main(void){mock m={0};os_flash f={&m,read_reg,write_reg,read_byte,erase_trigger,program_halfword,false,0,0,0,0,0,0};os_settings_io io=os_flash_settings_io(&f);uint8_t buf[512];
     assert(!io.erase(io.ctx,0)&&!io.program(io.ctx,0,0,123)&&m.writes==0);
     f.write_permitted=true;m.gates=0x1000;assert(!io.erase(io.ctx,0)&&!io.program(io.ctx,0,0,123)&&m.writes==0);m.gates=0;
@@ -28,5 +28,9 @@ int main(void){mock m={0};os_flash f={&m,read_reg,write_reg,read_byte,erase_trig
     assert(io.erase(io.ctx,1)&&m.ctrl==0x204u);
     assert(io.program(io.ctx,1,0,0x1234)&&m.ctrl==0x204u);
     assert(io.read(io.ctx,1,buf,2)&&buf[0]==0x34&&buf[1]==0x12);
+    unsigned before=m.erases;m.deny_unlock=true;
+    assert(!io.erase(io.ctx,0)&&m.erases==before&&f.stage==11&&f.expected==(1u<<14)&&f.actual==0&&m.ctrl==0x204u);
+    m.deny_unlock=false;m.ifr=3;
+    assert(io.erase(io.ctx,0)&&m.ifr==0&&m.slock==0&&m.ctrl==0x204u);
     m.ctrl=16;assert(!io.erase(io.ctx,0)&&!io.read(io.ctx,0,buf,2));puts("flash adapter tests passed");return 0;
 }

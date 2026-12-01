@@ -46,9 +46,14 @@ def main():
             guide=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
             guide.destroy()
             assert app.mode_family.get()=='FOC'
+            app.navigate_workspace("Dashboard");root.update()
+            assert app.dashboard_forward.winfo_ismapped() and app.dashboard_reverse.winfo_ismapped()
+            assert str(app.dashboard_forward.cget("state"))=="disabled"
+            assert str(app.dashboard_enable.cget("state"))=="disabled"
             app.navigate_workspace("Motor setup");root.update()
             assert app.motor_current_picker.winfo_ismapped()
-            app.read_motor_current();until(lambda:"Motor current read" in app.message.get())
+            assert len(app.settings_review.current)==5
+            assert not hasattr(app,"motor_current_read")
             assert app.motor_current.get()==str(app.settings_review.current["Drive"][2])
             assert str(app.motor_current_picker.cget("state"))=="normal"
             assert app.motor_current is app.config_vars[3][2]
@@ -102,15 +107,15 @@ def main():
             # Exercise diagnostic-only navigation without issuing any writes.
             saved=app.recovery
             app.recovery="Diagnostic firmware";app.refresh_workspace()
-            assert str(app.workspace_buttons["Motor control"].cget("state"))=="disabled"
+            assert str(app.workspace_buttons["Advanced motion"].cget("state"))=="disabled"
             assert app.workspace_book.select()==str(app.diagnostics_page[1])
             assert app.diagnostics_page[2].select()==str(app.diagnostics_page[3])
-            app.navigate_workspace("Motor control")
+            app.navigate_workspace("Advanced motion")
             assert app.workspace_book.select()==str(app.diagnostics_page[1])
             app.recovery=saved;app.refresh_workspace()
-            assert str(app.workspace_buttons["Motor control"].cget("state"))=="normal"
+            assert str(app.workspace_buttons["Advanced motion"].cget("state"))=="normal"
             app.navigate_workspace("Dashboard")
-            app.navigate_workspace("Motor control");root.update()
+            app.navigate_workspace("Advanced motion");root.update()
             assert app.mode_picker.winfo_ismapped()
             assert not hasattr(app,"setup_uart_picker")
             for mode in (5,1,2,3,4,0):
@@ -146,7 +151,7 @@ def main():
             until(lambda:app.config_vars[1][0].get()=='2048')
             # Display every tab, and all four graph modes with live history.
             notebook=next(w for w in root.winfo_children() if w.winfo_class()=='TNotebook')
-            assert [notebook.tab(t,"text") for t in notebook.tabs()]==["Dashboard","Motor setup","Motor control","Tuning","Advanced"]
+            assert [notebook.tab(t,"text") for t in notebook.tabs()]==["Dashboard","Motor setup","Advanced motion","Tuning","Advanced"]
             def visit(book):
                 for tab in book.tabs():
                     book.select(tab);root.update()
@@ -182,7 +187,8 @@ def main():
             app.disconnect();until(lambda:not app.connected and app.future is None)
             assert app.connection_text.get()=='DISCONNECTED'
             app.connect();until(lambda:app.connected and app.snapshot is not None)
-            assert all(not var.get() for group in app.config_vars for var in group)
+            assert len(app.settings_review.current)==5
+            assert all(var.get() for group in app.config_vars for var in group)
             app.close()
             deadline=time.monotonic()+5
             while time.monotonic()<deadline:

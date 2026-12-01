@@ -6,6 +6,7 @@
 typedef struct {
     void *ctx;
     uint32_t (*read_reg)(void *,uint32_t);
+    /* Atomic protected register write (BYPASS + value); ICLR is W0C. */
     void (*write_reg)(void *,uint32_t,uint32_t);
     uint8_t (*read_byte)(void *,uint32_t);
     void (*erase_trigger)(void *,uint32_t);
