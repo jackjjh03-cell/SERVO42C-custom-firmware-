@@ -53,10 +53,8 @@ static size_t calibration_reply(const uint8_t *in,size_t n,uint8_t *out){
     if(!os_frame_valid(in,n))return 0;
     out[6]=OS_OK;
     if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
-    os_wire_put32(out+7,(uint32_t)calibration.winding);
-    os_wire_put16(out+11,calibration.max_delta);os_wire_put16(out+13,calibration.forward);
-    os_wire_put16(out+15,calibration.reverse);os_wire_put16(out+17,calibration.flat);
-    out[19]=calibration.flags;return os_frame_reply(in,out,14);
+    _Static_assert(offsetof(os_calibration_check,flags)==12,"calibration wire layout");
+    os_wire_copy(out+7,&calibration,13u);return os_frame_reply(in,out,14);
 }
 static uint32_t fast_budget;
 static bool input_enabled(void){return os_effective_enable(&run,os_enable_permission(session.enable_high,(REG(0x40020d44u)&128u)!=0u));}
@@ -89,10 +87,8 @@ static size_t timing_reply(const uint8_t *in,size_t n,uint8_t *out){
     if(!os_frame_valid(in,n))return 0;
     out[6]=OS_OK;
     if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
-    for(unsigned i=0;i<3;i++){
-        os_wire_put32(out+7u+8u*i,timing[i].peak);
-        os_wire_put32(out+11u+8u*i,timing[i].overruns);
-    }
+    _Static_assert(sizeof(os_timing_stat)==8 && offsetof(os_timing_stat,overruns)==4,"timing wire layout");
+    os_wire_copy(out+7,timing,24u);
     return os_frame_reply(in,out,25);
 }
 static void service_enable_edge(void){
@@ -123,13 +119,14 @@ static void capture_failure(uint32_t reason,uint32_t dma_status){
 static size_t failure_reply(const uint8_t *in,size_t n,uint8_t *out){
     if(!os_frame_valid(in,n))return 0;
     out[6]=OS_OK;if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
-    for(unsigned i=0;i<11u;i++)os_wire_put32(out+7u+4u*i,failure[i]);
+    os_wire_copy(out+7,failure,44u);
     return os_frame_reply(in,out,45);
 }
 static size_t electrical_reply(const uint8_t *in,size_t n,uint8_t *out){
     if(!os_frame_valid(in,n))return 0;
     out[6]=OS_OK;if(in[5]){out[6]=OS_BAD_LENGTH;return os_frame_reply(in,out,1);}
-    for(unsigned i=0;i<8u;i++)os_wire_put32(out+7u+4u*i,failure[0]?failure_electrical[i]:0u);
+    if(failure[0])os_wire_copy(out+7,failure_electrical,32u);
+    else for(unsigned i=0;i<32u;i++)out[7u+i]=0;
     return os_frame_reply(in,out,33);
 }
 static void timing_trip(uint32_t reason){

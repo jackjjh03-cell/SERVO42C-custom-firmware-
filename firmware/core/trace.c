@@ -30,11 +30,10 @@ size_t os_trace_dispatch(os_trace *t,const uint8_t *in,size_t n,uint8_t *out){
         {uint16_t offset=os_wire_get16(in+6);uint8_t count=in[8];
         if(t->running||!count||count>2u||offset>=t->count||count>t->count-offset){out[6]=OS_REJECTED;break;}
         os_wire_put16(out+7,offset);out[9]=count;len=4;
-        for(unsigned i=0;i<count;i++){
-            const os_trace_sample *s=&t->sample[offset+i];uint8_t *p=out+6+len;
-            os_wire_put32(p,s->tick);os_wire_put32(p+4,(uint32_t)s->actual);os_wire_put32(p+8,(uint32_t)s->target);
-            os_wire_put16(p+12,(uint16_t)s->demand);os_wire_put16(p+14,s->load);len+=16;
-        }}break;
+        _Static_assert(sizeof(os_trace_sample)==16 && offsetof(os_trace_sample,demand)==12 && offsetof(os_trace_sample,load)==14,"trace wire layout");
+        os_wire_copy(out+6+len,&t->sample[offset],(size_t)count*16u);
+        len+=(uint8_t)(count*16u);
+        }break;
     default:out[6]=OS_UNSUPPORTED;
     }
     return os_frame_reply(in,out,len);

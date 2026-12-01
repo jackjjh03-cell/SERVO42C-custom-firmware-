@@ -38,9 +38,10 @@ size_t os_dispatch(os_controller *c,const uint8_t *in,size_t n,uint8_t *out){
     case OS_HELLO: p[1]=0; p[2]=1; p[3]=1; p[4]=0; len=5; break; /* no hardware capabilities */
     case OS_STATUS:
         p[1]=(uint8_t)c->state; p[2]=(uint8_t)c->mode;
-        os_wire_put32(p+3,c->faults);os_wire_put32(p+7,c->observed);os_wire_put32(p+11,c->warnings);
-        os_wire_put32(p+15,(uint32_t)c->latest.target);os_wire_put32(p+19,(uint32_t)c->latest.actual);
-        os_wire_put32(p+23,(uint32_t)c->latest.speed_counts_s);os_wire_put16(p+27,c->latest.load_permille);
+        _Static_assert(offsetof(os_controller,warnings)-offsetof(os_controller,faults)==8 &&
+                       offsetof(os_sample,load_permille)==12,"status wire layout");
+        os_wire_copy(p+3,&c->faults,12u);
+        os_wire_copy(p+15,&c->latest,14u);
         p[29]=(uint8_t)c->position_lost;len=30;break;
     case OS_GET_CONFIG: os_wire_copy(p+1,&c->cfg,OS_CONFIG_WIRE_BYTES);len=20;break;
     case OS_SET_CONFIG:
