@@ -39,7 +39,7 @@ void os_cal_tick(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bo
        (uint32_t)(now-s->deadline)<0x80000000u||now-s->contact>=500u){os_cal_stop(s,r,io,false);return;}
     if(s->flags&OS_CAL_READY)return;
     if(s->wait){
-        /* Ten healthy full-rate milliseconds with inactive compares before
+        /* 500 healthy full-rate milliseconds with inactive compares and ongoing host contact before
          * opening the power stage. No PWM update is permitted during priming. */
         if(--s->wait==1200u&&!os_gate_open(&r->gate,io,true)){
             r->drive.pending_fault|=OS_F_ELECTRICAL;os_cal_stop(s,r,io,false);
@@ -92,7 +92,7 @@ size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t 
         if(os_cal_blockers(s,r,raw_valid)||!current||current>r->drive.cfg.phase_limit){out[6]=OS_REJECTED;break;}
         r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;r->drive.phase_valid=false;
         os_run_disable(r,io);
-        *s=(os_cal_sweep){.last_tick=now,.deadline=now+5000u,.contact=now,.previous=raw,.current=current,.wait=1210,.flags=OS_CAL_ACTIVE};}
+        *s=(os_cal_sweep){.last_tick=now,.deadline=now+5000u,.contact=now,.previous=raw,.current=current,.wait=1700,.flags=OS_CAL_ACTIVE};}
         break;
     case OS_CAL_STEP:
         if(in[5]){out[6]=OS_BAD_LENGTH;break;}

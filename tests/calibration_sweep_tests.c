@@ -22,7 +22,7 @@ static void init(os_cal_sweep *s,os_run *r,const os_board_io *io,uint8_t geometr
     r->drive.control.state=OS_FAULT;r->drive.control.faults=OS_F_ENCODER;r->drive.control.position_lost=true;
 }
 static void settle(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t *tick,uint16_t raw){
-    for(unsigned i=0;i<1500u&&(s->flags&OS_CAL_ACTIVE)&&!(s->flags&OS_CAL_READY);i++){
+    for(unsigned i=0;i<2100u&&(s->flags&OS_CAL_ACTIVE)&&!(s->flags&OS_CAL_READY);i++){
         os_cal_adc(s,r,io,true,true,true,2000,2048,2048);
         ++*tick;if(*tick%100u==0)assert(cmd(s,r,io,*tick,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(s,r,io,*tick,true,true,raw);
     }
@@ -39,12 +39,12 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
         r.drive.control.limits.enabled=true;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);r.drive.control.limits.enabled=false;
         r.drive.control.faults|=OS_F_ELECTRICAL;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);r.drive.control.faults=OS_F_ENCODER;
         assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_OK&&!r.gate.enabled);
-        for(unsigned i=0;i<10u;i++){
+        for(unsigned i=0;i<500u;i++){
             assert(!r.gate.enabled);
             os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);
             assert(!r.gate.enabled);
             for(unsigned j=2;j<6;j++)assert(m.regs[j]==1200u);
-            os_cal_tick(&s,&r,&io,++t,true,true,16380);
+            ++t;if(i%100u==99u)assert(cmd(&s,&r,&io,t,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(&s,&r,&io,t,true,true,16380);
         }
         assert(r.gate.enabled);
         os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);
@@ -64,13 +64,13 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     }
     /* Circular trimmed mean removes one high and one low outlier. */
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
-    {uint32_t t0=0;for(unsigned i=0;i<1210u;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,16380);if(t0%100u==0)assert(cmd(&s,&r,&io,t0,OS_CAL_STATUS,0)==OS_OK);}
+    {uint32_t t0=0;for(unsigned i=0;i<1700u;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,16380);if(t0%100u==0)assert(cmd(&s,&r,&io,t0,OS_CAL_STATUS,0)==OS_OK);}
     for(unsigned i=0;i<102u;i++){uint16_t v=i==1u?4u:i==2u?16372u:16380u;os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,v);if(t0%100u==0)assert(cmd(&s,&r,&io,t0,OS_CAL_STATUS,0)==OS_OK);}
     assert(s.flags==(OS_CAL_ACTIVE|OS_CAL_READY)&&s.raw==16380u);os_cal_stop(&s,&r,&io,false);}
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     assert(!r.gate.enabled);os_cal_adc(&s,&r,&io,true,true,true,2000,1400,2048);assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&(r.drive.pending_fault&OS_F_ELECTRICAL));
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
-    for(unsigned i=1;i<=10u;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,i,true,true,16380);}
+    for(unsigned i=1;i<=500u;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);if(i%100u==0)assert(cmd(&s,&r,&io,i,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(&s,&r,&io,i,true,true,16380);}
     assert(r.gate.enabled);os_run_enable_edge(&r,&io,true);os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled);
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     assert(!r.gate.enabled);os_cal_tick(&s,&r,&io,1,false,true,16380);assert(s.flags==OS_CAL_ABORTED&&(r.drive.pending_fault&OS_F_TIMING));
@@ -88,6 +88,8 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     for(unsigned i=1;i<=500u;i++){
         os_cal_adc(&s,&r,&io,true,true,true,1321,2048,2048);
         os_cal_tick(&s,&r,&io,i,true,true,16380);
+        assert(!r.gate.enabled);
+        for(unsigned j=2;j<6;j++)assert(m.regs[j]==1200u);
     }
     assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.software_hold);
     os_run_adc(&r,&io,false,false,0,true,1321,4095,4095);

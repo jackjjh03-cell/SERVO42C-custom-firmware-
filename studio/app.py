@@ -6,7 +6,7 @@ import tkinter as tk
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 from . import protocol as p
 from .client import ControllerClient, MODE_NAMES, LinkError, DeviceRejected, WRITE_FORMATS, NO_PAYLOAD
 from .session import probe
@@ -21,6 +21,7 @@ from .traffic import TrafficLog, export as export_traffic, NAMES
 from . import console
 from .console_ui import ConsolePanel
 from .factory_calibration import load_factory_calibration
+from .recovery_image import prepare_image_file
 from .lut_transfer import LutTransfer
 from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning, config_units
 from .presentation import (MODE_LABELS, MODE_FAMILIES, UART_MODES, MODE_DESCRIPTIONS,
@@ -577,6 +578,9 @@ class Studio:
         ttk.Button(programbar,text="Export table",command=self.export_calibration).pack(side="left",padx=4)
         ttk.Button(programbar,text="Import factory backup",command=self.import_factory_calibration).pack(side="left",padx=4)
         ttk.Button(programbar,text="Abort write",command=self.abort_lut).pack(side="left")
+        recovery_bar=ttk.Frame(calibrate);recovery_bar.pack(fill="x",pady=4)
+        ttk.Button(recovery_bar,text="Create recovery HEX from factory backup",command=self.create_recovery_image).pack(side="left")
+        ttk.Label(recovery_bar,text="Offline: no powered sweep or runtime flash write",wraplength=340).pack(side="left",padx=6)
         self.lut_progress=ttk.Progressbar(programbar,maximum=32768,length=150)
         self.lut_progress.pack(side="left",fill="x",expand=True,padx=5)
         # Direct navigation retains the original tab groups for familiar access.
@@ -809,7 +813,7 @@ class Studio:
         self.trace_text.set("No recorded trace for this connection.")
         self.calibration_text.set("Calibration not inspected")
         self.cal_text.set("Inspect calibration before starting a new sweep. Uncouple the motor and verify output independently.")
-        for var in (self.position,self.rate,self.torque,self.trial_end,self.relative_distance): var.set("")
+        for var,value in ((self.position,"0"),(self.rate,"5"),(self.torque,"0"),(self.trial_end,""),(self.relative_distance,"10")):var.set(value)
         self.cal_current.set("100");self.reset_readiness()
         self.phase_history.clear();self.phase_last=None;self.phase_sample=None;self.draw_phases()
         self.travel_per_rev.set("")
@@ -852,7 +856,6 @@ class Studio:
             self.update_monitor(monitor)
             if groups:
                 for name,values in groups.items():self.observe_settings(name,values,True)
-                self.cal_current.set(str(groups["Drive"][2]))
             self.message.set("Connected. Settings loaded automatically; no writes sent.")
 
     def disconnect(self):
@@ -1863,6 +1866,24 @@ class Studio:
                 with open(path,"wb") as f:f.write(self.cal_sweep.lut)
             except OSError as exc:self.message.set(str(exc));return
             self.message.set("Calibration LUT exported. Not programmed to the controller.")
+
+    def create_recovery_image(self):
+        if self.connected or self.future is not None:
+            self.message.set("Disconnect and power off the controller before preparing a recovery image.");return
+        path=filedialog.askopenfilename(title="Select complete ORIGINAL same-board factory backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
+        if not path:return
+        try:table=load_factory_calibration(path)
+        except (OSError,ValueError) as exc:messagebox.showerror("Backup rejected",str(exc));return
+        if not messagebox.askyesno("Board-specific recovery","This must be an original, calibrated backup of this exact controller, motor and unchanged encoder magnet. The generated private HEX contains its complete identity and calibration data plus the matching bundled MOTOR application and conservative saved settings (EN Hold, UART Jog). It must NOT be used on another board. No serial commands are sent. Continue?"):return
+        current=simpledialog.askinteger("Current command","Choose the nominal current command appropriate for this motor (not measured mA). Output remains inhibited at boot.",initialvalue=1200,minvalue=1,maxvalue=3000,parent=self.root)
+        if current is None:return
+        output=filedialog.asksaveasfilename(title="Save private same-board recovery image",defaultextension=".hex",initialfile="PRIVATE-same-board-recovery.hex",filetypes=[("Intel HEX","*.hex")])
+        if not output:return
+        try:
+            result=prepare_image_file(path,output,current)
+        except (OSError,ValueError) as exc:messagebox.showerror("Recovery image not created",str(exc));return
+        self.message.set("Private recovery HEX created and checked. No controller writes. LUT CRC {}.".format(result["lut_crc"]))
+        messagebox.showinfo("Recovery file ready","Use only the original board with this backup and your established ISP flashing workflow. Keep original backups. Do not publish the private HEX. First verify calibration, storage and idle feedback with the power stage disabled; powered operation is not validated.")
 
     def import_factory_calibration(self):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active or self.pending is not None or self.future is not None and not self.quiet:

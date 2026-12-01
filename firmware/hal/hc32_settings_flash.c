@@ -3,7 +3,7 @@ static uint32_t read_reg(void *ctx,uint32_t a){(void)ctx;return *(volatile uint3
 /* Keep the three bus stores adjacent, including when built with LTO.
  * No indirect callback, readback or flash fetch between key and value.
  * ICLR is W0C and does not require BYPASS (HC32L13x DDL). */
-static __attribute__((section(".ramfunc"),noinline,used)) void write_reg(void *ctx,uint32_t a,uint32_t v){
+static __attribute__((section(".ramfunc"),noinline,used)) void flash_write_keyed(void *ctx,uint32_t a,uint32_t v){
     (void)ctx;
     if(a==0x40020028u){*(volatile uint32_t *)(uintptr_t)a=v;return;}
     const uint32_t key=0x4002002cu,first=0x5a5au,second=0xa5a5u;
@@ -24,4 +24,4 @@ static RAMFUNC void program_halfword(void *ctx,uint32_t a,uint16_t v){
     __asm volatile("dsb":::"memory");
     for(unsigned n=0;n<1000000u;n++)if(!(*(volatile uint32_t *)(uintptr_t)0x40020020u&16u))return;
 }
-os_flash os_hc32_settings_flash(void){return (os_flash){0,read_reg,write_reg,read_byte,erase_trigger,program_halfword,false,0,0,0,0,0,0};}
+os_flash os_hc32_settings_flash(void){return (os_flash){0,read_reg,flash_write_keyed,read_byte,erase_trigger,program_halfword,false,0,0,0,0,0,0};}

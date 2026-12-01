@@ -4,7 +4,7 @@ from . import protocol as p, visuals
 from .client import DeviceRejected
 
 SETUP_COMMANDS={p.SET_CONFIG,p.SET_PID,p.SET_MOTION,p.SET_DRIVE,p.SET_LIMITS,p.SELECT_MODE,p.ACK,p.CONFIRM_REFERENCE,p.TEACH_BEGIN}
-def prepare(client, recover=True):
+def prepare(client, recover=False):
     status=client.status();run=client.run_status()
     if status["state"]==2 or run["flags"]&17:
         raise ValueError("Stop motor output and finish teaching before editing settings.")
@@ -38,7 +38,7 @@ def prepare(client, recover=True):
     return status,run
 
 def configure(client,opcode,*values):
-    status,run=prepare(client,recover=opcode!=p.ACK)
+    status,run=prepare(client,recover=False)
     if opcode!=p.ACK and status["faults"]&~72:
         raise ValueError("Hardware fault {} remains. Copy full report; settings not changed.".format(status["faults"]))
     client.write(opcode,*values)

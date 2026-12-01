@@ -47,6 +47,7 @@ def main():
             guide.destroy()
             assert app.mode_family.get()=='FOC'
             app.navigate_workspace("Dashboard");root.update()
+            assert app.dashboard_motion.winfo_ismapped()
             assert app.dashboard_forward.winfo_ismapped() and app.dashboard_reverse.winfo_ismapped()
             assert str(app.dashboard_forward.cget("state"))=="disabled"
             assert str(app.dashboard_enable.cget("state"))=="disabled"
@@ -61,7 +62,7 @@ def main():
             app.motor_current.set("400")
             assert "unapplied edit" in app.motor_current_status.get()
             assert app.config_vars[3][2].get()=="400"
-            app.read_profile();until(lambda:len(app.settings_review.current)==5)
+            app.read_profile();until(lambda:"All settings read" in app.message.get() and app.future is None)
             assert app.config_display[("Motion",0)].get()
             app.config_display[("Motion",0)].set("60")
             assert app.config_vars[2][0].get()=="65536"

@@ -53,7 +53,7 @@ def main():
             assert name in symbols, name
         assert symbols['vectors']==0 and symbols['__settings_slot0']==0x7600 and symbols['__settings_slot1']==0x7800
         if args.motor:
-            for name in ('erase_trigger','program_halfword'):
+            for name in ('erase_trigger','program_halfword','flash_write_keyed'):
                 assert symbols['__ramfunc_start'] <= (symbols[name]&~1) < symbols['__ramfunc_end'], ('Flash trigger must run from SRAM',name)
             assert symbols['__data_start']<=symbols['__ramfunc_start']<symbols['__ramfunc_end']<=symbols['__data_end']
             print('Flash erase/program trigger code runs in initialized SRAM')

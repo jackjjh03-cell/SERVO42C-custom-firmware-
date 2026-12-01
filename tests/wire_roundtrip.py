@@ -83,6 +83,43 @@ def runtime_roundtrip():
         proc.stdin.close();proc.wait(timeout=5);proc.stdout.close()
     assert proc.returncode==0
 
+def recovery_roundtrip():
+    """Construct private recovery image, then boot real C settings and LUT readers."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from test_studio_factory_calibration import backup
+    from studio.recovery_image import make_image
+    from studio import commissioning
+    app=bytearray(b"\xff"*0x7600)
+    app[:8]=bytes(backup()[:8])
+    image,report=make_image(bytes(backup()),bytes(app),1200)
+    with TemporaryDirectory() as tmp:
+        path=Path(tmp)/"private.bin";path.write_bytes(image)
+        proc=subprocess.Popen([sys.argv[1],"--boot-image",str(path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        class Pipe:
+            def write(self,packet):
+                proc.stdin.write(packet.hex()+"\n");proc.stdin.flush();return len(packet)
+            def read(self,size):return bytes.fromhex(proc.stdout.readline().strip())
+        try:
+            c=ControllerClient(Pipe())
+            assert c.read(p.GET_STORAGE)==(1,2,2)
+            assert c.read(p.GET_DRIVE)[2]==1200
+            assert c.status()["faults"]==0
+            assert c.run_status()["flags"]&76==76 and not c.run_status()["flags"]&1
+            commissioning.zero_reference(c)
+            status,run=commissioning.enable_pc_control(c)
+            assert status["mode"]==3 and run["flags"]&47==47
+            commissioning.directional_motion(c,3,commissioning.rpm_counts("5"),250)
+            assert c.read(p.GET_RATE)[0]>0
+            commissioning.directional_motion(c,3,-commissioning.rpm_counts("5"),250)
+            assert c.read(p.GET_RATE)[0]<0
+            c.write(p.DISABLE);assert not c.run_status()["flags"]&1
+            print("Same-board recovery record, native LUT/boot and Dashboard motion command round-trip passed (no motor hardware)")
+        finally:
+            proc.stdin.close();proc.wait(timeout=5);proc.stdout.close()
+        assert proc.returncode==0
+
 if __name__ == "__main__":
     main()
     runtime_roundtrip()
+    recovery_roundtrip()

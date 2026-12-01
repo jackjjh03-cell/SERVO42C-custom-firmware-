@@ -12,9 +12,9 @@ from pathlib import Path
 
 FLASH_SIZE = 0x10000
 
-def parse_hex(raw):
-    data = bytearray(FLASH_SIZE)
-    seen = bytearray(FLASH_SIZE)
+def parse_hex(raw, size=FLASH_SIZE, require_complete=True):
+    data = bytearray(b"\xff" * size)
+    seen = bytearray(size)
     base = 0
     ended = False
     for line in raw.decode("ascii").splitlines():
@@ -35,7 +35,7 @@ def parse_hex(raw):
         if kind == 0:
             start = base + address
             end = start + count
-            if end > FLASH_SIZE or any(seen[start:end]):
+            if end > size or any(seen[start:end]):
                 raise ValueError("Overlapping or out-of-range flash data")
             data[start:end] = payload
             seen[start:end] = bytes([1]) * count
@@ -47,7 +47,7 @@ def parse_hex(raw):
             continue
         else:
             raise ValueError("Unsupported or malformed Intel HEX record")
-    if not ended or not all(seen):
+    if not ended or (require_complete and not all(seen)) or (not require_complete and not all(seen[:192])):
         raise ValueError("Incomplete 64 KiB backup; missing bytes are not assumed erased")
     return bytes(data)
 
