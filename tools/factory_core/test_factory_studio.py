@@ -1,0 +1,41 @@
+import unittest
+from factory_studio import FactoryClient,packet,parse_reply,report_text,FIELDS
+from export_application import encode,decode,LIMIT
+
+class Fake(FactoryClient):
+    def __init__(self):
+        self.data=[0]*len(FIELDS);self.data[0]=2;self.data[2]=0xe0;self.data[3]=16;self.address=0xe0
+        self.writes=[]
+    def exchange(self,op,args,n):
+        if op==0x8d:return self.data[args[0]]
+        if op==0x3a:return 2 if self.data[24]==0 else 1
+        self.writes.append((op,args))
+        if op==0x85:self.data[6]=args[0]
+        if op==0x83:self.data[4]=args[0]*200
+        if op==0x84:self.data[3]=args[0] or 256
+        if op==0xa1:self.data[21]=(args[0]<<8)|args[1]
+        return 1
+
+class Test(unittest.TestCase):
+    def test_packet(self):
+        self.assertEqual(packet(0xe0,0x8d,21),bytes.fromhex("e0 8d 15 82"))
+        self.assertEqual(parse_reply(bytes.fromhex("e0 00 00 06 66 4c"),0xe0,4),1638)
+        with self.assertRaises(IOError):parse_reply(b"\xe0\x00\x00",0xe0,4)
+    def test_disabled_write(self):
+        c=Fake();self.assertEqual(c.write_setting("EN (0=L, 1=H, 2=Hold)",2),2)
+        self.assertEqual(c.writes,[(0x85,[2])])
+        self.assertEqual(c.write_setting("Microsteps (1–256)",256),256)
+        self.assertEqual(c.write_tuning("Kp raw",1638),1638)
+        self.assertEqual(c.write_setting("Current index (0–12)",2),400)
+        self.assertIn("Enable mode: Hold",report_text(c.report()))
+    def test_interlocks(self):
+        for i,v in ((0,1),(24,1),(25,1),(31,1)):
+            c=Fake();c.data[i]=v
+            with self.assertRaises(ValueError):c.write_setting("EN (0=L, 1=H, 2=Hold)",2)
+            self.assertEqual(c.writes,[])
+    def test_hex(self):
+        b=bytes((i&255 for i in range(LIMIT)));h=encode(b)
+        self.assertEqual(decode(h),b)
+        with self.assertRaises(ValueError):decode(h.replace(":00000001FF",":00000001FE"))
+        with self.assertRaises(ValueError):encode(b+b"\x00")
+if __name__=="__main__":unittest.main()

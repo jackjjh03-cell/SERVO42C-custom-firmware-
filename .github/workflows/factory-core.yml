@@ -1,0 +1,104 @@
+name: Factory-core recovery baseline
+on:
+  push:
+    branches: [hardware-rework]
+    paths:
+      - '.github/workflows/factory-core.yml'
+      - 'tools/factory_core/**'
+  workflow_dispatch:
+jobs:
+  build:
+    if: github.ref == 'refs/heads/hardware-rework'
+    runs-on: ubuntu-24.04
+    container: swift:6.2.1-noble
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation
+          ref: 8b8e51611a0a497b6cec638fbcdfb0de16a47391
+          path: factory-upstream
+          persist-credentials: false
+      - name: Install reference build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build python3
+          clang --version
+          ld.lld --version
+          clang --version | grep -F 'clang version 17.0.0'
+          ld.lld --version | grep -F 'LLD 17.0.0'
+          clang --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
+          ld.lld --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
+      - name: Build unchanged factory-derived R02 core and run its tests
+        working-directory: factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source
+        run: |
+          cmake -S . -B build/custom -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake
+          cmake --build build/custom
+          cmake --build build/custom --target verify
+      - name: Check reconstructed original against exact application reference
+        working-directory: factory-upstream/assembly
+        run: python3 build.py
+      - name: Export application only and package legacy PC client
+        run: |
+          set -eu
+          src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
+          python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA"
+          cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" factory-core-artifacts/
+          cp "$src/tools/config_editor.py" factory-core-artifacts/
+          cp tools/factory_core/factory_studio.py tools/factory_core/README.md factory-core-artifacts/
+          python3 tools/factory_core/test_factory_studio.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factory-core-${{ github.sha }}
+          path: factory-core-artifacts/
+          if-no-files-found: error
+          retention-days: 30
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/hardware-rework'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: factory-core-${{ github.sha }}
+          path: factory-core-artifacts
+      - name: Verify and publish separately from custom MOTOR
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import hashlib,json,pathlib,sys,os
+          sys.path.insert(0,'tools/factory_core')
+          from export_application import decode
+          p=pathlib.Path('factory-core-artifacts')
+          m=json.loads((p/'FACTORY-CORE-BUILD.json').read_text())
+          h=p/'FACTORY-CORE-R02-application.hex'
+          assert m['integration_commit']==os.environ['GITHUB_SHA']
+          assert m['upstream_commit']=='8b8e51611a0a497b6cec638fbcdfb0de16a47391'
+          assert hashlib.sha256(h.read_bytes()).hexdigest()==m['hex_sha256']
+          assert hashlib.sha256(decode(h.read_text())).hexdigest()==m['application_sha256']
+          PY
+          git fetch origin hardware-rework
+          if [ "$(git rev-parse origin/hardware-rework)" != "$GITHUB_SHA" ]; then
+            echo "Branch advanced; use the commit-specific artifact instead of publishing stale output."
+            exit 0
+          fi
+          mkdir -p firmware/factory-core
+          cp factory-core-artifacts/FACTORY-CORE-R02-application.hex factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/factory-core/
+          git add -f firmware/factory-core/FACTORY-CORE-R02-application.hex
+          git add firmware/factory-core/FACTORY-CORE-BUILD.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish factory-core R02 application candidate'
+            git push origin HEAD:refs/heads/hardware-rework
+          fi
