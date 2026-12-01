@@ -694,6 +694,8 @@ class Studio:
         return True
 
     def disable(self):
+        if self.factory_window is not None:
+            self.factory_window.factory_disable();return
         self.cancel_dashboard_press()
         self.cancel_calibration.set()
         self.cal_active=False;self.cal_need_step=False;self.lut_active=False
@@ -878,6 +880,8 @@ class Studio:
             self.message.set("Connected. Settings loaded automatically; no writes sent.")
 
     def disconnect(self):
+        if self.factory_window is not None:
+            self.factory_window.factory_disconnect();return
         self.cancel_dashboard_press()
         if self.lut_active:
             self.abort_lut();return

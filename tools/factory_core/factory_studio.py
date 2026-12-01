@@ -561,6 +561,8 @@ def gui(c, parent=None, on_close=None):
     def monitor_done(result):
         nonlocal motion_ready,limits_ready,limit_mode
         data,inhibited,sample,limits=result;render_fields(data);record_trace(sample,data)
+        if limits is None and str(limit_tab) in tabs.tabs():tabs.hide(limit_tab)
+        elif limits is not None and str(limit_tab) in tabs.tabs():tabs.add(limit_tab,text="Travel limits")
         show_limits(limits);limit_mode=data[0];limits_ready=(c.abi==0x00010005 and inhibited and data[24]==0 and data[25]==0)
         motion_ready=(c.abi in (0x00010003,0x00010004,0x00010005) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
         if data[25]:move_state.set("Native motion active")
@@ -683,6 +685,8 @@ def gui(c, parent=None, on_close=None):
             pending=(worker.submit(read_monitor),monitor_done)
         root.after(40,pump)
     root.factory_close=close
+    root.factory_disable=stop
+    root.factory_disconnect=confirm_close
     if standalone:root.protocol("WM_DELETE_WINDOW",confirm_close)
     mode_button.configure(state="disabled");enable_button.configure(state="disabled")
     reverse_button.configure(state="disabled");forward_button.configure(state="disabled")

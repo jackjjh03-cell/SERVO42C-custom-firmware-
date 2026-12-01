@@ -55,7 +55,7 @@ def main():
     assert not c.writes,c.writes
     assert not c.writes,c.writes
     assert any(isinstance(w,ttk.Entry) and w.get()=="1200" for w in widgets(panel))
-    button("Disable output").invoke()
+    panel.factory_disable()
     wait(lambda:c.inhibited and any("Output disabled by controller readback" in s for s in labels()))
     button("Enable").invoke()
     wait(lambda:not c.inhibited and any("Drive enabled (controller readback)" in s for s in labels()))
