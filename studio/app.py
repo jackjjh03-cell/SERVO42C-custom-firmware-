@@ -16,6 +16,7 @@ from .tuning_trials import PROFILES, rank_trials
 from .gain_search import suggest
 from .trial_capture import begin_trial, finish_trial, inspect_trial, apply_trial_gains
 from .sweep import Sweep
+from .factory_calibration import load_factory_calibration
 from .lut_transfer import LutTransfer
 from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning
 from .presentation import (MODE_LABELS, MODE_FAMILIES, UART_MODES, MODE_DESCRIPTIONS,
@@ -385,7 +386,7 @@ class Studio:
         ttk.Button(controls,text="Refresh checks",command=self.check_calibration).pack(side="right")
         ttk.Button(controls,text="Save settings (optional)",command=self.save).pack(side="right",padx=4)
         ttk.Button(controls,text="Drive settings",command=lambda:(tabs.select(settings),inner.select(3))).pack(side="right",padx=4)
-        ttk.Label(calibrate,text="Start directly when readiness passes. Save & program stores both settings and calibration; reboot only after programming.",wraplength=740).pack(anchor="w",pady=3)
+        ttk.Label(calibrate,text="Click Start to check live readiness and calibrate. No saved settings or valid LUT required. Save & program stores both afterward.",wraplength=740).pack(anchor="w",pady=3)
         ttk.Label(calibrate,textvariable=self.cal_ready_summary,wraplength=780).pack(anchor="w")
         readiness=ttk.Frame(calibrate);readiness.pack(fill="both",expand=True,pady=3)
         self.cal_tree=ttk.Treeview(readiness,columns=("check","result","action"),show="headings",height=4)
@@ -422,6 +423,7 @@ class Studio:
         self.cal_program_button=ttk.Button(programbar,text="Save & program calibration",command=self.start_lut,style="Primary.TButton",state="disabled")
         self.cal_program_button.pack(side="left")
         ttk.Button(programbar,text="Export table",command=self.export_calibration).pack(side="left",padx=4)
+        ttk.Button(programbar,text="Import factory backup",command=self.import_factory_calibration).pack(side="left",padx=4)
         ttk.Button(programbar,text="Abort write",command=self.abort_lut).pack(side="left")
         self.lut_progress=ttk.Progressbar(programbar,maximum=32768,length=150)
         self.lut_progress.pack(side="left",fill="x",expand=True,padx=5)
@@ -477,6 +479,7 @@ class Studio:
             status,run=self.snapshot
             self.workspace_status.set("FAULT / CHECK OUTPUT" if status["faults"] or run["pending_fault"] else "Motor energized" if run["flags"]&1 else "Output disabled")
         else:self.workspace_status.set("Waiting for data" if self.connected else "Not connected")
+        self.refresh_cal_start()
 
     @staticmethod
     def field(parent, row, label, initial):
@@ -1245,10 +1248,15 @@ class Studio:
         else:self.phase_note.set("No phase feedback yet.")
         c.create_text(cx,bottom+12,text="Current vector",fill="#bac6d4")
 
+    def refresh_cal_start(self):
+        if not hasattr(self,"cal_start_button"):return
+        allowed=self.connected and not self.link_uncertain and not self.recovery and not self.cal_active and not self.lut_active
+        self.cal_start_button.configure(state="normal" if allowed else "disabled")
+
     def reset_readiness(self,message="Checking controller readiness…"):
         self.cal_checks=None;self.cal_ready_limit=None
         self.cal_ready_summary.set(message);self.cal_ready_text.set(message)
-        self.cal_start_button.configure(state="disabled")
+        self.refresh_cal_start()
         self.cal_tree.delete(*self.cal_tree.get_children())
         self.cal_current_note.set("Counts are not amps. Current limit unknown until connected.")
 
@@ -1258,7 +1266,7 @@ class Studio:
         except ValueError:current=0
         limit=self.cal_ready_limit
         if limit is None:
-            self.cal_start_button.configure(state="disabled");return
+            self.refresh_cal_start();return
         self.cal_current_note.set("{} / {} configured counts ({:.0f}% of limit, not amperes). Tolerance is raw encoder counts.".format(current,limit,100*current/max(1,limit)))
         if self.cal_checks is not None:
             checks=[(name,0<current<=limit if name=="Current request" else ok,why) for name,ok,why in self.cal_checks]
@@ -1271,7 +1279,7 @@ class Studio:
         actionable=commissioning.sweep_checks(checks,self.snapshot[1]) if self.snapshot else checks
         remaining=[name for name,ok,_ in actionable if not ok]
         self.cal_ready_summary.set("Ready for unloaded sweep" if not remaining else "Next: "+", ".join(remaining))
-        self.cal_start_button.configure(state="normal" if all(ok for _,ok,_ in actionable) and self.connected and not self.link_uncertain and not self.recovery and not self.cal_active and not self.lut_active else "disabled")
+        self.refresh_cal_start()
         self.cal_tree.delete(*self.cal_tree.get_children())
         for name,ok,why in sorted(checks,key=lambda v:v[1]):
             managed=not ok and name=="External enable" and bool(self.snapshot and self.snapshot[1]["flags"]&p.RUN_SOFTWARE_HOLD)
@@ -1302,8 +1310,6 @@ class Studio:
             if not 1<=current<=2047: raise ValueError("Enter a positive calibration current within the configured limit.")
         except ValueError as exc:
             self.message.set(str(exc));return
-        if not self.cal_checks or not all(ok for _,ok,_ in commissioning.sweep_checks(self.cal_checks,self.snapshot[1] if self.snapshot else {"flags":0})):
-            self.check_calibration();return
         if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available. With EN Hold selected, external EN is ignored."):
             return
         self.cal_sweep=sweep;self.cal_sweep_drive=None
@@ -1319,7 +1325,7 @@ class Studio:
             if not self.cal_active:return
             self.cal_active=active;self.cal_sweep_drive=drive
             self.cal_ready_limit=limit;self.render_cal_checks(checks)
-            self.cal_text.set("Checking full-rate feedback with output off, then starting sweep. Keep clear of the shaft." if active else "Sweep not started. Resolve the blocked readiness checks.")
+            self.cal_text.set("Checking full-rate feedback with output off, then starting sweep. Keep clear of the shaft." if active else "Sweep not started: "+", ".join(name for name,ok,_ in checks if not ok)+". Output remains off.")
         if not self.submit(begin,started,internal=True):
             self.cal_active=False
             self.reset_readiness()
@@ -1351,11 +1357,34 @@ class Studio:
             except OSError as exc:self.message.set(str(exc));return
             self.message.set("Calibration LUT exported. Not programmed to the controller.")
 
+    def import_factory_calibration(self):
+        if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active or self.pending is not None or self.future is not None and not self.quiet:
+            self.message.set("Connect and finish the current operation first.");return
+        path=filedialog.askopenfilename(title="Select original same-board factory backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
+        if not path:return
+        try:table=load_factory_calibration(path)
+        except (OSError,ValueError) as exc:
+            messagebox.showerror("Backup rejected",str(exc));return
+        if not messagebox.askyesno("Confirm same motor and encoder","Import only the calibration from an original, known-good factory backup of this exact board and motor, with the same encoder magnet alignment. Do not use another controller's dump. Geometry: {}. No motion or flash writes will occur until you explicitly select Save & program calibration. Continue?".format(table.geometry)):
+            return
+        def check(c):
+            status,run=c.status(),c.run_status()
+            if status["state"]==2 or run["flags"]&17:raise ValueError("Disable motor output and finish teaching before importing.")
+            drive=tuple(c.read(p.GET_DRIVE))
+            if drive[5]!=table.geometry:raise ValueError("Backup geometry {} does not match current drive geometry {}. Correct motor setup before importing.".format(table.geometry,drive[5]))
+            return drive
+        def loaded(drive):
+            self.cal_sweep=table;self.cal_sweep_drive=drive
+            self.sweep_progress["value"]=400
+            self.cal_program_button.configure(state="normal")
+            self.cal_text.set("Factory calibration loaded locally (CRC32 {}). Click Save & program calibration. No motor movement or flash write has occurred.".format(table.crc))
+        self.submit(check,loaded)
+
     def start_lut(self):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active or self.pending is not None or self.future is not None and not self.quiet:
             self.message.set("Connect and wait for the current operation.");return
         if self.cal_sweep is None or self.cal_sweep.lut is None:
-            self.message.set("Complete a valid sweep on this controller first.");return
+            self.message.set("Complete a valid sweep or import a verified same-motor factory backup first.");return
         if not messagebox.askyesno("Replace calibration LUT","This replaces the board-specific lookup table. Keep a full original flash backup and recovery programmer. Studio will inhibit EN, save the active motor configuration, and then program the calibration. Keep the motor uncoupled and do not remove power. Restore the original backup before returning to factory or older firmware. Continue?"):
             return
         expected_drive=self.cal_sweep_drive
