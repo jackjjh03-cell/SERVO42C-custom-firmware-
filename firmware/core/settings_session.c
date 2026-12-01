@@ -43,6 +43,11 @@ size_t os_storage_dispatch(os_settings_session *session,os_run *r,const os_setti
             os_settings s={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,d,in[20],session->calibration_state,session->calibration_crc,(uint8_t)c->mode};
             if(r->gate.enabled||r->enable||r->teaching||!os_setup_allowed(c)||r->drive.pending_fault||!os_settings_valid(&s))out[6]=OS_REJECTED;
             else{
+                /* Byte-exact comparison of the verified 14-byte wire layout.
+                 * No-op writes must not invalidate a commissioned drive. */
+                const uint8_t *old=(const uint8_t *)&r->drive.cfg;
+                unsigned i=0;while(i<sizeof d&&old[i]==in[6u+i])i++;
+                if(i==sizeof d&&session->enable_high==s.enable_high)return os_frame_reply(in,out,1);
                 /* Geometry and polarity changes require a new commissioning pass. */
                 r->boot_hold_pending=false;
                 if(d.geometry!=r->drive.cfg.geometry){

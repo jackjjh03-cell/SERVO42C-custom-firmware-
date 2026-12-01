@@ -103,4 +103,13 @@ int main(void){mock m={0};memset(m.pages,255,sizeof m.pages);os_board_io b={&m,r
         os_run_tick(&r,&b,i,30000,true,0,false,false,false);
     }
     assert(!r.drive.control.faults&&os_run_confirm_reference(&r,0));
+    /* Reapplying exactly the current drive configuration must not revoke
+     * a validated reference, phase, settings or healthy dwell. */
+    os_run_adc(&r,&b,false,true,30000,true,1351,2048,2048);
+    os_run_tick(&r,&b,202,30000,true,0,false,false,false);
+    assert(r.drive.control.hal_validated&&r.reference_confirmed&&r.drive.phase_valid);
+    os_wire_copy(set+6,&r.drive.cfg,sizeof r.drive.cfg);set[20]=s.enable_high;
+    crc=os_crc16(set+2,19);set[21]=(uint8_t)crc;set[22]=(uint8_t)(crc>>8);
+    assert(os_storage_dispatch(&s,&r,&io,false,set,23,reply)==9&&reply[6]==OS_OK);
+    assert(r.drive.control.hal_validated&&r.reference_confirmed&&!r.drive.control.position_lost&&r.adc_good);
     puts("settings session passed");return 0;}

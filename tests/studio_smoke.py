@@ -40,7 +40,7 @@ def main():
                 if time.monotonic()>deadline:raise AssertionError('GUI transaction did not complete: '+app.message.get())
         try:
             root.update();app.connect();until(lambda:app.connected and app.snapshot is not None)
-            assert app.connection_text.get()=='CONNECTED 0.1.28'
+            assert app.connection_text.get()=='CONNECTED 0.1.29'
             assert not app.bench_tools.winfo_manager()
             app.open_diagnostic_guide();root.update()
             guide=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))

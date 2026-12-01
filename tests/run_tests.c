@@ -320,6 +320,23 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
         os_run_tick(&r,&io,1,0,true,0,false,false,false);
         assert(r.drive.control.faults==OS_F_ELECTRICAL&&!os_run_arm(&r,&io));
     }
+    /* A lost relative coordinate while inhibited is not sensor failure.
+     * The raw/calibrated angle is healthy; no confirmed position is in use. */
+    assert(os_run_init(&r,&io,&cfg,&offsets));r.software_hold=true;
+    r.drive.control.position_lost=true;
+    for(unsigned i=1;i<=100;i++)tick(&r,&io,i,false);
+    os_run_adc(&r,&io,false,true,10000,true,2000,2048,2048);
+    os_run_tick(&r,&io,101,10000,true,0,false,false,false);
+    assert(!r.drive.control.faults&&r.drive.control.position_lost&&r.drive.phase_valid);
+    assert(!os_run_confirm_reference(&r,0)&&!os_run_arm(&r,&io));closed(&r,&m);
+    for(unsigned i=102;i<=201;i++){
+        os_run_adc(&r,&io,false,true,10000,true,2000,2048,2048);
+        os_run_tick(&r,&io,i,10000,true,0,false,false,false);
+    }
+    assert(os_run_confirm_reference(&r,0));
+    os_run_adc(&r,&io,false,true,20000,true,2000,2048,2048);
+    os_run_tick(&r,&io,202,20000,true,0,false,false,false);
+    assert(r.drive.control.faults==OS_F_ENCODER&&!r.reference_confirmed);closed(&r,&m);
     /* Missing current completion is not an encoder communication error. */
     assert(os_run_init(&r,&io,&cfg,&offsets));
     adc(&r,&io,false);os_run_tick(&r,&io,1,0,true,0,false,false,false);

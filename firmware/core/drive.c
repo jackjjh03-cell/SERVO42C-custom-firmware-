@@ -37,9 +37,11 @@ void os_drive_position(os_drive *d,uint16_t angle,bool angle_valid,uint16_t puls
     int64_t old=d->encoder.position;
     bool valid=d->configured && angle_valid && os_encoder_track(&d->encoder,angle,d->cfg.max_encoder_delta);
     if(d->encoder.position<INT32_MIN||d->encoder.position>INT32_MAX)valid=false;
-    /* Reacquire a lost encoder angle only with output disabled and a latched
-     * fault. The coordinate remains invalid until operator confirmation. */
-    if(!valid&&d->configured&&angle_valid&&!enable&&d->control.state==OS_FAULT&&d->control.position_lost){
+    /* A known lost coordinate is not a sensor failure. Reacquire the
+     * healthy angle while inhibited; never do this with an active or
+     * confirmed reference. A new reference and healthy dwell are required. */
+    if(!valid&&d->configured&&angle_valid&&!enable&&d->control.position_lost&&
+       (d->control.state==OS_FAULT||(d->control.state==OS_OFF&&!reference))){
         os_encoder_reset(&d->encoder);old=0;
         valid=os_encoder_track(&d->encoder,angle,d->cfg.max_encoder_delta);
         d->control.healthy_ms=0;

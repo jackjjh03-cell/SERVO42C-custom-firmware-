@@ -142,6 +142,7 @@ def motor_current_settings(drive,nominal_ma,legacy=False):
 def set_motor_current(client,nominal_ma,legacy=False):
     before=tuple(client.read(p.GET_DRIVE))
     desired=motor_current_settings(before,nominal_ma,legacy)
+    if desired==before:return (client.status(),client.run_status()),before,before
     monitor=configure(client,p.SET_DRIVE,*desired)
     actual=tuple(client.read(p.GET_DRIVE))
     if actual!=desired:raise ValueError("Motor current readback mismatch; not saved.")

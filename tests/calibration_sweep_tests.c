@@ -74,6 +74,17 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
         assert(!r.drive.control.hal_validated&&!os_run_arm(&r,&io));
         assert(cmd(&s,&r,&io,t,OS_CAL_STATUS,0)==OS_OK);
     }
+    /* A completed knot is an immutable published observation. A recovered
+     * shallow dip must not mutate its sample window or advance the phase. */
+    init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
+    {uint32_t t0=0;settle(&s,&r,&io,&t0,16380);
+    assert(s.flags==(OS_CAL_ACTIVE|OS_CAL_READY)&&s.samples==102u);
+    os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
+    assert(s.flags==(OS_CAL_ACTIVE|OS_CAL_READY)&&s.raw==16380u&&s.samples==102u&&!r.drive.pending_fault);
+    os_cal_adc(&s,&r,&io,true,true,true,745,2048,2048);
+    assert(cmd(&s,&r,&io,t0,OS_CAL_STEP,0)==OS_OK&&s.index==1u&&s.samples==0u);
+    settle(&s,&r,&io,&t0,78);assert(s.index==1u&&s.raw==78u);
+    os_cal_stop(&s,&r,&io,false);}
     /* Circular trimmed mean removes one high and one low outlier. */
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     {uint32_t t0=0;for(unsigned i=0;i<OS_CAL_START_WAIT;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,16380);if(t0%100u==0)assert(cmd(&s,&r,&io,t0,OS_CAL_STATUS,0)==OS_OK);}

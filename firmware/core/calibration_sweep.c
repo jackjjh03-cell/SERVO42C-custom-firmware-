@@ -27,7 +27,8 @@ void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool
         if(s->wait>OS_CAL_ALIGN_MS)s->wait=OS_CAL_GATE_OPEN_WAIT;
         /* PWM blanked by shared admission. Discard any partial knot and
          * settle again before sampling after a recovered shallow dip. */
-        s->samples=0;s->sum=0;if(s->wait<49u)s->wait=49u;
+        if(!(s->flags&OS_CAL_READY)){s->samples=0;s->sum=0;}
+        if(s->wait<49u)s->wait=49u;
         return;
     }
     /* Priming is feedback-only. Do not run a nonzero command through the
