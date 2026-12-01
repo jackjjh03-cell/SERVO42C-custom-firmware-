@@ -154,7 +154,13 @@ static void torque_tick(os_controller *c,const os_sample *s){
 void os_tick_1ms(os_controller *c,const os_sample *s) {
     os_sample sample=*s;
     uint32_t critical=sample.critical & OS_CRITICAL;
-    if(!sample.feedback_valid) critical|=OS_F_ENCODER;
+    /* A healthy raw sensor on an uncommissioned motor is not a hardware
+     * failure. Never treat missing calibration as valid position feedback.
+     * Loss of feedback during motion or with a known reference still trips. */
+    if(!sample.feedback_valid){
+        if(c->calibration_wait&&c->state!=OS_ACTIVE&&!sample.reference_valid)c->position_lost=true;
+        else critical|=OS_F_ENCODER;
+    }
     if(c->state==OS_ACTIVE&&(c->mode==OS_POSITION||rate_mode(c))){
         if(!sample.reference_valid)critical|=OS_F_REFERENCE;
         if(!critical&&sample.enable_input){

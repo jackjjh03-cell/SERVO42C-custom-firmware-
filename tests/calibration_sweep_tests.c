@@ -19,7 +19,7 @@ static uint8_t cmd(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t tick
 static void init(os_cal_sweep *s,os_run *r,const os_board_io *io,uint8_t geometry){
     os_drive_config cfg={16,1000,500,2048,300,geometry,false,600};os_offsets off={2048,2048};
     assert(os_run_init(r,io,&cfg,&off));*s=(os_cal_sweep){0};r->enable=true;r->adc_good=true;r->tick_seen=true;
-    r->drive.control.state=OS_FAULT;r->drive.control.faults=OS_F_ENCODER;r->drive.control.position_lost=true;
+    r->drive.control.calibration_wait=true;r->drive.control.position_lost=true;
 }
 static void settle(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t *tick,uint16_t raw){
     for(unsigned i=0;i<2100u&&(s->flags&OS_CAL_ACTIVE)&&!(s->flags&OS_CAL_READY);i++){
@@ -37,7 +37,8 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
         r.adc_good=true;assert(!r.drive.control.hal_validated&&os_cal_blockers(&s,&r,true)==0);
         assert(cmd(&s,&r,&io,t,OS_CAL_START,501)==OS_REJECTED);
         r.drive.control.limits.enabled=true;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);r.drive.control.limits.enabled=false;
-        r.drive.control.faults|=OS_F_ELECTRICAL;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);r.drive.control.faults=OS_F_ENCODER;
+        r.drive.control.faults=OS_F_ELECTRICAL;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);
+        r.drive.control.faults=OS_F_ENCODER;assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_REJECTED);r.drive.control.faults=0;
         assert(cmd(&s,&r,&io,t,OS_CAL_START,200)==OS_OK&&!r.gate.enabled);
         assert(s.wait==OS_CAL_START_WAIT);
         /* Actual target's first partial window has zero DMA completions.
@@ -101,6 +102,6 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.software_hold);
     os_run_adc(&r,&io,false,false,0,true,1321,4095,4095);
     os_run_tick(&r,&io,501,0,false,0,false,false,false);
-    assert(r.drive.control.faults==(OS_F_ENCODER|OS_F_ELECTRICAL)&&!r.gate.enabled);
+    assert(r.drive.control.faults==OS_F_ELECTRICAL&&!r.gate.enabled);
     puts("calibration sweep tests passed");return 0;
 }

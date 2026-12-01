@@ -46,12 +46,12 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
      * disabled, and the observed offsets. The software fault is a raw
      * current cutoff, not an encoder or PWM-compare failure. */
     {os_offsets measured={2072,2050};assert(os_run_init(&r,&io,&cfg,&measured));
-    r.software_hold=true;os_run_adc(&r,&io,false,false,0,true,1351,2758,2046);
+    r.software_hold=true;r.drive.control.calibration_wait=true;os_run_adc(&r,&io,false,false,0,true,1351,2758,2046);
     assert(!r.adc_good&&(r.drive.pending_fault&OS_F_ELECTRICAL));closed(&r,&m);
     os_run_tick(&r,&io,1,0,false,0,false,false,false);
-    assert(r.drive.control.faults==(OS_F_ELECTRICAL|OS_F_ENCODER));
+    assert(r.drive.control.faults==OS_F_ELECTRICAL);
     for(unsigned i=2;i<=103;i++){os_run_adc(&r,&io,false,false,0,true,1346,2078,2051);os_run_tick(&r,&io,i,0,false,0,false,false,false);}
-    assert(os_run_ack(&r)&&r.drive.control.faults==OS_F_ENCODER);closed(&r,&m);}
+    assert(os_run_ack(&r)&&!r.drive.control.faults&&!r.drive.phase_valid);closed(&r,&m);}
     start(&r,&io,0);os_run_adc(&r,&io,true,true,0,true,2000,1400,2048);closed(&r,&m);tick(&r,&io,100,true);assert(r.drive.control.faults&OS_F_ELECTRICAL);
     start(&r,&io,0);os_run_adc(&r,&io,true,false,0,true,2000,2048,2048);closed(&r,&m);tick(&r,&io,100,true);assert(r.drive.control.faults&OS_F_ENCODER);
     start(&r,&io,0);r.drive.pulse_target=12345;
@@ -200,39 +200,51 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     assert(command(&r,&io,OS_SET_ENABLE_HOLD,&release,1)==OS_OK&&!r.software_hold);
     assert(os_effective_enable(&r,true)&&!os_effective_enable(&r,false));closed(&r,&m);
     start(&r,&io,0);assert(command(&r,&io,OS_SET_ENABLE_HOLD,&hold,1)==OS_REJECTED&&!r.software_hold);
+    /* Uncommissioned boot: same sensor/ADC values as the actual 0.1.14
+     * diagnostic. It must remain OFF, not synthesize Fault 8 or arm. */
     assert(os_run_init(&r,&io,&cfg,&offsets));r.software_hold=true;
-    r.drive.control.state=OS_FAULT;r.drive.control.faults=OS_F_ENCODER|OS_F_ELECTRICAL;
-    for(unsigned i=1;i<=r.drive.control.cfg.clear_ms;i++){
-        os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
+    r.drive.control.calibration_wait=true;
+    for(unsigned i=1;i<=100;i++){
+        os_run_adc(&r,&io,false,false,0,true,1319,2071,2048);
         os_run_tick(&r,&io,i,0,false,0,false,false,false);
     }
-    assert(os_run_ack(&r));assert(r.drive.control.faults==OS_F_ENCODER&&r.drive.control.state==OS_FAULT);
-    assert(!os_run_arm(&r,&io));closed(&r,&m);
-    os_run_adc(&r,&io,false,false,0,true,0,2048,2048);
-    os_run_tick(&r,&io,r.last_tick+1,0,false,0,false,false,false);
-    assert(!os_run_ack(&r)&&r.drive.control.faults==(OS_F_ENCODER|OS_F_ELECTRICAL));
-    /* A timing trip during initial calibration previously could not be
-     * acknowledged with missing LUT, even after clean idle recovery. */
-    assert(os_run_init(&r,&io,&cfg,&offsets));r.software_hold=true;
+    assert(!r.drive.control.faults&&r.drive.control.state==OS_OFF&&r.drive.control.position_lost);
+    assert(!r.drive.phase_valid&&!r.drive.control.latest.feedback_valid&&!os_run_arm(&r,&io));closed(&r,&m);
+    assert(!os_run_confirm_reference(&r,0));
+    /* An actual raw sensor failure is still a latched fault. No partial
+     * acknowledgment while it is observed, even with healthy ADC. */
+    r.drive.control.calibration_wait=false;
+    for(unsigned i=101;i<=201;i++){
+        os_run_adc(&r,&io,false,false,0,true,1321,2048,2048);
+        os_run_tick(&r,&io,i,0,false,0,false,false,false);
+    }
+    assert(r.drive.control.faults==OS_F_ENCODER&&!os_run_ack(&r));closed(&r,&m);
+    r.drive.control.calibration_wait=true;
+    for(unsigned i=202;i<=301;i++){
+        os_run_adc(&r,&io,false,false,0,true,1321,2048,2048);
+        os_run_tick(&r,&io,i,0,false,0,false,false,false);
+    }
+    assert(os_run_ack(&r)&&!r.drive.control.faults&&!os_run_arm(&r,&io));closed(&r,&m);
+    /* Timing/electrical failure remains a fault independent of the LUT. */
     r.drive.pending_fault=OS_F_TIMING;
     os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
-    os_run_tick(&r,&io,1,0,false,0,false,false,false);
-    assert(r.drive.control.faults==(OS_F_ENCODER|OS_F_TIMING));
-    assert(!os_run_ack(&r));
-    for(unsigned i=2;i<=r.drive.control.cfg.clear_ms;i++){
+    os_run_tick(&r,&io,302,0,false,0,false,false,false);
+    assert(r.drive.control.faults==OS_F_TIMING&&!os_run_ack(&r));
+    for(unsigned i=303;i<=350;i++){
         os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
         os_run_tick(&r,&io,i,0,false,0,false,false,false);
     }
+    os_run_tick(&r,&io,352,0,false,0,false,false,false);
     assert(!os_run_ack(&r));
-    os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
-    os_run_tick(&r,&io,r.last_tick+2,0,false,0,false,false,false);
-    assert(!os_run_ack(&r)); /* missed tick resets dwell */
-    for(unsigned i=0;i<r.drive.control.cfg.clear_ms;i++){
+    for(unsigned i=353;i<453;i++){
         os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
-        os_run_tick(&r,&io,r.last_tick+1,0,false,0,false,false,false);
+        os_run_tick(&r,&io,i,0,false,0,false,false,false);
     }
-    assert(os_run_ack(&r)&&r.drive.control.faults==OS_F_ENCODER);
-    assert(r.drive.control.position_lost&&!os_run_arm(&r,&io));closed(&r,&m);
+    assert(os_run_ack(&r)&&!r.drive.control.faults&&!os_run_arm(&r,&io));closed(&r,&m);
+    start(&r,&io,0);r.drive.control.calibration_wait=true;
+    os_run_adc(&r,&io,true,false,0,true,2000,2048,2048);
+    os_run_tick(&r,&io,100,0,false,0,true,false,false);
+    assert(r.drive.control.faults&OS_F_ENCODER);closed(&r,&m);
     /* Missing current completion is not an encoder communication error. */
     assert(os_run_init(&r,&io,&cfg,&offsets));
     adc(&r,&io,false);os_run_tick(&r,&io,1,0,true,0,false,false,false);

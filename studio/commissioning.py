@@ -52,7 +52,7 @@ def save(client):
     except DeviceRejected as exc:
         try:stage,address,expected,actual,ifr,slock,ctrl=client.read(p.GET_FLASH_FAILURE)
         except DeviceRejected:raise exc
-        names={0:"No detail",1:"Flash timing setup",2:"Flash permission or busy",3:"Operation mode",4:"Busy timeout",5:"Return to read mode",6:"Erase verification",7:"Not erased",8:"Program verification",9:"Safety preflight (bitmask)",10:"Settings record validation/readback",11:"Sector unlock readback"}
+        names={0:"No detail",1:"Flash timing setup",2:"Flash permission or busy",3:"Operation mode",4:"Busy timeout",5:"Return to read mode",6:"Erase verification",7:"Not erased",8:"Program verification",9:"Safety preflight (bitmask)",10:"Settings record validation/readback",11:"Sector unlock readback",12:"Flash protection alarm"}
         raise ValueError("Save failed: {} (stage {}), address 0x{:08X}, expected 0x{:X}, actual 0x{:X}, IFR 0x{:X}, SLOCK 0x{:X}, CTRL 0x{:X}".format(names.get(stage,"Unknown"),stage,address,expected,actual,ifr,slock,ctrl)) from exc
     loaded,_,generation=client.read(p.GET_STORAGE)
     if not loaded:raise ValueError("Save not verified; inspect controller.")

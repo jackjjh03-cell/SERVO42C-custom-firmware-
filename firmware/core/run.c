@@ -46,10 +46,6 @@ void os_run_tick(os_run *r,const os_board_io *io,uint32_t now,uint16_t angle,boo
     if(r->drive.control.position_lost){r->reference_confirmed=false;r->captured=0;r->drive.control.latest.reference_valid=false;}
     /* Recovery/arming require fresh healthy electrical feedback, even when off. */
     if(!r->adc_good)r->drive.control.healthy_ms=0;
-    /* Independent recovery dwell: absent calibration must not prevent
-     * acknowledging a recovered electrical fault with the output inhibited. */
-    if(!r->adc_good||enable||active||delta!=1u||(r->drive.control.observed&~(uint32_t)OS_F_ENCODER))r->electrical_good_ms=0;
-    else if(r->electrical_good_ms<UINT16_MAX)r->electrical_good_ms++;
     if(r->drive.control.state!=OS_ACTIVE)close_gate(r,io);
 }
 void os_run_adc(os_run *r,const os_board_io *io,bool enable,bool angle_valid,uint16_t angle,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1){
@@ -77,12 +73,9 @@ __attribute__((noinline)) bool os_run_select_mode(os_run *r,os_mode mode){
 __attribute__((noinline)) bool os_run_ack(os_run *r){
     os_controller *c=&r->drive.control;
     if(r->enable||r->gate.enabled||!r->adc_good||r->drive.pending_fault)return false;
-    /* Keep the encoder fault and position interlock intact. An explicitly
-     * acknowledged, recovered timing fault must not deadlock calibration
-     * when calibrated position is absent. Idle dwell requires fresh ADC
-     * and consecutive ticks; pending or observed non-encoder faults block. */
-    const uint32_t recover=OS_F_ELECTRICAL|OS_F_TIMING;
-    if(c->state==OS_FAULT&&c->observed==OS_F_ENCODER&&(c->faults&recover)&&r->electrical_good_ms>=c->cfg.clear_ms){c->faults&=~recover;return true;}
+    /* No partial acknowledgement with a live encoder failure. With healthy
+     * raw feedback and missing calibration the ordinary recovery dwell works;
+     * arm still independently requires a calibrated angle and reference. */
     return os_acknowledge(c);
 }
 bool os_run_arm(os_run *r,const os_board_io *io){

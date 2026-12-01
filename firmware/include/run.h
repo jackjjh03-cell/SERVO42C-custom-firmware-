@@ -11,7 +11,6 @@ typedef struct {
     bool tick_seen, adc_seen, adc_good, enable, reference_confirmed;
     bool teaching,software_hold,boot_hold_pending;
     uint8_t captured;
-    uint16_t electrical_good_ms;
     int32_t taught_min, taught_max;
 } os_run;
 /* Software may inhibit physical permission, never override a physical stop. */

@@ -42,6 +42,7 @@ typedef struct {
     os_state state;
     os_mode mode;
     bool hal_validated, position_lost, moving;
+    bool calibration_wait; /* HAL: raw sensor healthy, calibration unavailable */
 } os_controller;
 void os_init(os_controller *c);
 bool os_config_valid(const os_config *v);

@@ -1406,7 +1406,7 @@ class Studio:
         if s["faults"]&~72 or r["pending_fault"]:
             self.setup_state.set("Hardware fault — output inhibited");self.setup_detail.set("Check current feedback and use Prepare & save configuration when healthy.")
         elif not r["flags"]&8:
-            self.setup_state.set("Calibration required — fault {}".format(s["faults"]));self.setup_detail.set("Output inhibited. Raw sensor is not a calibrated rotor angle. Restore the original same-board table or calibrate.")
+            self.setup_state.set("Calibration required" if not s["faults"] else "Feedback fault — {}".format(fault_names(s["faults"])));self.setup_detail.set("Output inhibited. Inspect raw sensor and calibration table; restore the original same-board table or calibrate.")
         elif r["flags"]&1:
             self.setup_state.set("Motor energized");self.setup_detail.set("Use Disable output to stop; hardware stop remains independent.")
         elif r["flags"]&p.RUN_SOFTWARE_HOLD:

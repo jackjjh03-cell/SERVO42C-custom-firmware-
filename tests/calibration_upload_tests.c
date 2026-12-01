@@ -22,13 +22,14 @@ int main(void){
     for(unsigned i=0x7a00u/2u;i<0x8000u/2u;i++)m.words[i]=(uint16_t)i;
     os_flash f={&m,rd,wr,rb,er,pg,true,0,0,0,0,0,0};os_settings_io store=os_flash_settings_io(&f);
     os_controller c;os_init(&c);os_settings settings={c.cfg,c.pid_cfg,c.motion_cfg,c.limits,{16,1000,500,2048,300,25,false,600},0,0,0},out;
-    /* Reproduce missing settings + LUT, save Hold with encoder-only fault. */
+    /* Reproduce missing settings + LUT, with a healthy raw encoder. */
     os_board_io board={&m,rd,wr,0,0};os_offsets offsets={2072,2050};os_run run;os_settings_session s;
     settings.enable_high=OS_EN_HOLD;settings.drive.current_gain_q11=286;
     assert(os_settings_boot(&s,&run,&board,&store,&settings,&offsets,true));
     assert(!s.loaded&&run.software_hold&&!run.gate.enabled);
+    run.drive.control.calibration_wait=true;
     for(unsigned i=1;i<=100;i++){os_run_adc(&run,&board,false,false,0,true,1350,2072,2050);os_run_tick(&run,&board,i,0,false,0,false,false,false);}
-    assert(run.drive.control.faults==OS_F_ENCODER);
+    assert(run.drive.control.state==OS_OFF&&!run.drive.control.faults&&!run.drive.phase_valid&&run.drive.control.position_lost);
     assert(os_settings_commit(&s,&run,&store,true)&&s.loaded&&s.generation==1);
     assert(!run.gate.enabled&&!os_run_arm(&run,&board));
     os_lut_upload u={0};os_calibration_check check={.flags=3};const uint16_t *lut=m.words+0x4000u;

@@ -76,7 +76,7 @@ uint16_t os_cal_blockers(const os_cal_sweep *s,const os_run *r,bool raw_valid){
          * settings and independent hardware guards, not calibrated motion.
          * Normal ARM retains the boot validation requirement. */
         (c->limits.enabled?512u:0u) |
-        ((c->faults&~(uint32_t)(OS_F_ENCODER|OS_F_REFERENCE))?1024u:0u) |
+        (c->faults?1024u:0u) |
         (r->drive.pending_fault?2048u:0u) | (r->drive.inhibit_requested?4096u:0u));
 }
 uint8_t os_cal_payload(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bool raw_valid,uint16_t raw,const uint8_t *in,uint8_t *out){
