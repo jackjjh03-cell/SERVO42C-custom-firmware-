@@ -27,6 +27,8 @@ jobs:
             limits: "yes"
           - variant: selective-lto
             limits: "no"
+          - variant: control-native-lto
+            limits: "no"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,7 +52,7 @@ jobs:
         run: |
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
-          if [ "$VARIANT" = boundary-lto ]; then
+          if [ "$VARIANT" = boundary-lto ] || [ "$VARIANT" = control-native-lto ]; then
             cp -a "$src" "$PWD/factory-reference"
             python3 tools/factory_core/apply_studio_interface.py "$PWD/factory-reference"
             cmake -S "$PWD/factory-reference" -B "$PWD/factory-reference/build/compare" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake
@@ -74,7 +76,7 @@ jobs:
             cp build/research/build_report.json build/research/servo42c.map "$report/"
             if cmake --build build/research --target verify > "$report/verify.log" 2>&1; then
               echo model_tests=passed > "$report/result.txt"
-              if [ "$VARIANT" = boundary-lto ]; then
+              if [ "$VARIANT" = boundary-lto ] || [ "$VARIANT" = control-native-lto ]; then
                 base="$(dirname "$report")"
                 if python3 "$base/tools/factory_core/compare_factory_control.py" "$PWD" "$base/factory-reference/build/compare/servo42c.elf" "$PWD/build/research/servo42c.elf" > "$report/control-parity.log" 2>&1; then
                   echo control_parity=passed >> "$report/result.txt"

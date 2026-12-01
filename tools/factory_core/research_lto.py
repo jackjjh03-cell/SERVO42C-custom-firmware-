@@ -35,6 +35,7 @@ if found!=boundaries:
 # Compile the hardware-facing files at their native non-LTO settings.
 # The aggressive research variant leaves only the memory helper native.
 if variant=="boundary-lto":native={"runtime_memory.c"}
+if variant=="control-native-lto":native={"runtime_memory.c","arithmetic_runtime.c","current_feedback.c","motion_controller.c","motor_math.c","encoder_io.c"}
 with (root/"CMakeLists.txt").open("a") as out:
     for name in sorted(native):
         out.write('\nset_source_files_properties("${VARIANT_DIR}/src/'+name+'" PROPERTIES COMPILE_OPTIONS "-fno-lto")\n')
