@@ -266,7 +266,34 @@ uint32_t studio_limit_calibration_allowed(void){return !studio_limits.flags;}
  w.r[:2]=[16,0x10001];w.execute(addr('studio_limit_check'));assert w.r[0]==0
  assert w.ram[latch]==1 and w.ram[0x5e2]==0
  assert command(0x8e,4)==0 and command(0x8e,8)==1
- print('PASS: experimental calibrated travel capture, rebase, target breach and latched inhibit.')
+ # Exercise the real motion IRQ trip path and output gate/PWM reset registers,
+ # not merely the helper that compares positions.
+ observation(100);assert command(0x8e,5)==1
+ observation(200);assert command(0x8e,6)==1
+ observation(150);assert command(0x8e,7)==1
+ put(w.ram,0x690,150,4)
+ w.execute(addr('studio_limit_rebase'));assert w.r[0]==1
+ w.ram[latch]=0;w.ram[0x5e2]=1;w.ram[0x607]=1
+ w.ram[0x738]=0 # interpolation disabled
+ put(w.ram,0x5e8,25,2)
+ w.callbacks[addr('factory_read_encoder')]=('encoder',lambda v:v.r.__setitem__(0,150))
+ w.callbacks[addr('encoder_lut_read')]=('lut',lambda v:v.r.__setitem__(0,150))
+ def ret64(v,n):v.r[:2]=[n,0]
+ w.callbacks[addr('factory_multiply64')]=('product',lambda v:ret64(v,0))
+ w.callbacks[addr('factory_scaled_position')]=('target',lambda v:ret64(v,201))
+ pauses=[]
+ w.callbacks[addr('pause_control_chain')]=('pause',lambda v:pauses.append(1))
+ w.mmio[0x40021014]=0x80000
+ for a0 in (0x40000c30,0x40000d30):w.mmio[a0]=0x1000
+ for a0 in (0x40000c3c,0x40000c40,0x40000d3c,0x40000d40):w.mmio[a0]=0
+ w.execute(addr('motion_timer_irq'),limit=100000)
+ assert pauses==[1] and w.ram[latch]==1 and w.ram[0x5e2]==0 and w.ram[0x607]==0
+ assert not (w.mmio[0x40021014]&0x80000)
+ for a0 in (0x40000c30,0x40000d30):assert not(w.mmio[a0]&0x1000)
+ for a0 in (0x40000c3c,0x40000c40,0x40000d3c,0x40000d40):assert w.mmio[a0]&65535==1200
+ assert w.mmio[0x40005814]==0xfe
+ assert command(0x8e,4)==0
+ print('PASS: experimental calibrated travel capture, rebase, target breach, actual IRQ output gating and latched inhibit.')
 """)
 
 if __name__=="__main__":apply_experimental(Path(sys.argv[1]))
