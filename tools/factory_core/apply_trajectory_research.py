@@ -588,7 +588,7 @@ __attribute__((noinline)) uint32_t studio_hard_fault(void){
         replace(root,src+"remaining_helpers.c","magnet_lock||studio_inhibit||studio_cal_fault||studio_storage_fault)return 0;",
             "studio_inhibit||studio_hard_fault())return 0;")
         replace(root,src+"commands.c","extern volatile uint8_t magnet_lock,studio_cal_fault,studio_storage_fault;",
-            "extern volatile uint8_t magnet_lock,studio_cal_fault,studio_storage_fault;\\n        extern uint32_t studio_hard_fault(void);")
+            "extern volatile uint8_t magnet_lock,studio_cal_fault,studio_storage_fault;\n        extern uint32_t studio_hard_fault(void);")
         replace(root,src+"commands.c","!magnet_lock && !studio_cal_fault && !studio_storage_fault &&",
             "!studio_hard_fault() &&")
         replace(root,src+"commands.c","    if (n)reply(result, n);",
