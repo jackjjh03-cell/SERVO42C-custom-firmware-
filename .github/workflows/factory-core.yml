@@ -87,11 +87,15 @@ jobs:
           assert hashlib.sha256(h.read_bytes()).hexdigest()==m['hex_sha256']
           assert hashlib.sha256(decode(h.read_text())).hexdigest()==m['application_sha256']
           PY
+          # The independent MOTOR publisher can advance the branch while
+          # this builds. Accept only publication/unrelated changes: the
+          # exact factory workflow and source must still match the build.
           git fetch origin hardware-rework
-          if [ "$(git rev-parse origin/hardware-rework)" != "$GITHUB_SHA" ]; then
-            echo "Branch advanced; use the commit-specific artifact instead of publishing stale output."
+          if ! git diff --quiet "$GITHUB_SHA" origin/hardware-rework -- .github/workflows/factory-core.yml tools/factory_core; then
+            echo "Factory source changed; refusing stale factory-core output."
             exit 0
           fi
+          git checkout -B hardware-rework origin/hardware-rework
           mkdir -p firmware/factory-core
           cp factory-core-artifacts/FACTORY-CORE-R02-application.hex factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/factory-core/
           git add -f firmware/factory-core/FACTORY-CORE-R02-application.hex
