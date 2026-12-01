@@ -1,0 +1,28 @@
+# Factory candidate qualification
+
+This sequence is for the primary factory-derived application, not the older MOTOR or BRINGUP images. Automated model tests are not physical qualification.
+
+## Before applying motor power
+
+- Use an unloaded, securely mounted motor with independent power removal and a suitable current-limited supply. Do not install on a working mechanism.
+- Verify a complete original backup from the **same controller**, including settings, identity, calibration knots and LUT. Restore and confirm stock operation first if the independent custom layout was previously used.
+- Use the candidate application HEX only; do not mass erase or program another board's identity/calibration. Verify the HEX hash and application limit in FACTORY-CORE-BUILD.json.
+- Retain the same motor, magnet, supply and stock settings for comparison. Stock startup may energize or move the motor depending on saved settings.
+- Record the actual build commit, controller revision and motor wiring.
+
+## Ordered bench sequence
+
+1. **Stock baseline:** confirm local calibration and normal FOC holding, record scope readings and settings as needed. If stock does not work, stop; this does not establish a valid candidate comparison.
+2. **Factory candidate boot:** confirm original-style display/menu, no unexplained startup fault, normal UART diagnostics, valid calibrated encoder reference. Do not bypass reported magnet or current-offset faults.
+3. **Studio connection:** open the primary Connect controller workspace; verify automatic readback and no commands enabling motion on connection. Disable output and verify the controller reports disabled and shaft torque releases.
+4. **Holding and factory modes:** with appropriate current setting and independent cutoff, confirm local calibration, FOC holding, disable/enable and external Step/Dir. Test OPEN only in its intended operating mode, not as an encoder fault bypass.
+5. **UART finite motion:** select UART while inhibited, explicitly enable, then command a small 10-degree move at native speed 1. Compare commanded versus actual direction and angle. Repeat reverse, then compare constant, trapezoid and S-shaped profiles. Do not increase speed or load until this works.
+6. **Fault behavior:** do not deliberately jam or overload the motor to induce a stall. If an ordinary fault occurs, record the native fault and Studio status. Use independent cutoff for unexpected operation. Acknowledge the native stall only after correcting its cause, with output inhibited; confirm no automatic re-enable.
+7. **Settings and tuning:** verify readback after one deliberate persistent settings change and power cycle. After ordinary motion is demonstrated, run the bounded PID trials with an unloaded motor. Confirm temporary gain rollback, explicit recommendation review, and no automatic save.
+8. **Evidence:** save diagnostics and CSV, note which stage passed or failed. Capture relevant current/PWM/encoder waveforms only using appropriately rated, isolated/differential measurement methods; do not attach an earth-referenced probe to a floating switching node.
+
+Stop at the first unexplained fault or behavior that differs materially from stock. Do not proceed to the next step on the assumption that firmware will recover. The PC inhibit and serial Disable are software controls, not an independent emergency stop. A successful test of one motor and one board does not qualify other hardware.
+
+## Model qualification
+
+The primary build checks application size below 0x7A00, reserved-region exclusion, original reference assembly hash, the compiled UART/mode/motion/rollback/acknowledgement tests, and differential current/position interrupt state. Timing measurements on real hardware, analog behavior, physical motor response, and calibration persistence remain separate acceptance criteria.
