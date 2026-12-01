@@ -505,6 +505,100 @@ uint32_t calibration_run(uint32_t unused) {""")
  refresh_real();verify_off()
  print('PASS: calibration preflight accepts complete cyclic sweeps in both directions, rejects duplicates/out-of-range data, and blocks EN Hold after calibration failure.')
 """)
+        # Safe factory-side persistence: close gates before slow flash writes,
+        # never trust a partially programmed record, and preserve the last
+        # committed record if power was lost during an append.
+        replace(root,src+"link_aliases.c","#include <stdint.h>",
+            """#include "factory_layout.h"
+volatile uint8_t studio_storage_fault;""")
+        replace(root,src+"link_aliases.c","    (void)flash_erase_page(addr);",
+            """    if(studio_storage_fault)return;
+    if(flash_erase_page(addr)){studio_storage_fault=1;return;}
+    for(unsigned i=0;i<256;i++)
+        if(RAM16(addr+2*i)!=65535u){studio_storage_fault=1;return;}""")
+        replace(root,src+"link_aliases.c","    (void)flash_program_halfword(addr, v);",
+            """    if(!studio_storage_fault &&
+       (flash_program_halfword(addr,v) || RAM16(addr)!=(uint16_t)v))
+        studio_storage_fault=1;""")
+        replace(root,src+"link_aliases.c","void factory_pause_control(void) {\n    pause_control_chain();",
+            """extern void clear_timer_output_field(void);
+void factory_pause_control(void) {
+    pause_control_chain();
+    clear_timer_output_field();
+    reset_compare_values();
+    RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=0;""")
+        replace(root,src+"settings.c","        if (RAM16(a)!=0xFFFF) {",
+            "        if (RAM16(a+54)==1 && RAM16(a)!=0xffffu) {")
+        replace(root,src+"settings.c","    RECORD->valid=1;\n    if (RAM16(ACTIVE_RECORD+54)==1",
+            """    extern volatile uint8_t studio_storage_fault;
+    extern void fault_indicator_write(uint32_t);
+    if(studio_storage_fault)return;
+    RECORD->valid=1;
+    if (RAM16(ACTIVE_RECORD+54)==1""")
+        replace(root,src+"settings.c","    read_active_settings_record();\n    copy_runtime_settings();\n    RAM32",
+            """    if(studio_storage_fault){
+        fault_indicator_write(1);
+        return;
+    }
+    read_active_settings_record();
+    copy_runtime_settings();
+    RAM32""")
+        replace(root,src+"calibration_work.c","    RAM16(WORK_RAM(WS_CALIBRATION_LUT_VALID))=1;\n    factory_flash_write(CALIBRATION_LUT_VALID, WORK_RAM(WS_CALIBRATION_LUT_VALID), 1);\n    RAM8(WORK_RAM(WS_ENCODER_LUT_READY))=1;",
+            """    extern volatile uint8_t studio_storage_fault;
+    if(!studio_storage_fault){
+        RAM16(WORK_RAM(WS_CALIBRATION_LUT_VALID))=1;
+        factory_flash_write(CALIBRATION_LUT_VALID, WORK_RAM(WS_CALIBRATION_LUT_VALID), 1);
+    }
+    if(studio_storage_fault)RAM16(WORK_RAM(WS_CALIBRATION_LUT_VALID))=0;
+    RAM8(WORK_RAM(WS_ENCODER_LUT_READY))=!studio_storage_fault;""")
+        replace(root,src+"calibration_work.c","    calibration_record_bounds();\n    if (RAM32",
+            """    calibration_record_bounds();
+    extern volatile uint8_t studio_storage_fault;
+    if(studio_storage_fault){
+        display_three_lines(TEXT_ADDR("Flash"),TEXT_ADDR("Error"),TEXT_ADDR("Reboot"));
+        fault_indicator_write(1);
+        return 0;
+    }
+    if (RAM32""")
+        replace(root,src+"remaining_helpers.c","extern volatile uint8_t studio_cal_fault;",
+            "extern volatile uint8_t studio_cal_fault,studio_storage_fault;")
+        replace(root,src+"remaining_helpers.c","if(magnet_lock||studio_inhibit||studio_cal_fault ||",
+            "if(magnet_lock||studio_inhibit||studio_cal_fault||studio_storage_fault ||")
+        # The two guard functions each have the same prefix; the second
+        # replacement is anchored by its full return statement.
+        replace(root,src+"remaining_helpers.c","    if(magnet_lock||studio_inhibit||studio_cal_fault)return 0;",
+            "    if(magnet_lock||studio_inhibit||studio_cal_fault||studio_storage_fault)return 0;")
+        replace(root,src+"commands.c","extern volatile uint8_t magnet_lock,studio_cal_fault;",
+            "extern volatile uint8_t magnet_lock,studio_cal_fault,studio_storage_fault;")
+        replace(root,src+"commands.c","!magnet_lock && !studio_cal_fault &&",
+            "!magnet_lock && !studio_cal_fault && !studio_storage_fault &&")
+        replace(root,src+"commands.c","    if (n)reply(result, n);",
+            """    {extern volatile uint8_t studio_storage_fault;
+    if(studio_storage_fault && n==1 && op!=0x3a && op!=0x3e && op!=0x8e)result=0;}
+    if (n)reply(result, n);""")
+        replace(root,src+"sysinfo.c","    if(index==0xf3u){extern volatile uint8_t studio_cal_fault;return studio_cal_fault;}",
+            """    if(index==0xf3u){extern volatile uint8_t studio_cal_fault;return studio_cal_fault;}
+    if(index==0xf2u){extern volatile uint8_t studio_storage_fault;return studio_storage_fault;}""")
+        replace(root,"tools/test_sysinfo.py","  if idx==0xf3:want=w.ram[syms['studio_cal_fault']-BASE]",
+            """  if idx==0xf3:want=w.ram[syms['studio_cal_fault']-BASE]
+  if idx==0xf2:want=w.ram[syms['studio_storage_fault']-BASE]""")
+        anchor=" print('PASS: calibration preflight accepts complete cyclic sweeps in both directions, rejects duplicates/out-of-range data, and blocks EN Hold after calibration failure.')"
+        replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ # Settings journal: ignore a later incomplete record rather than
+ # discarding a valid earlier record. No simulated flash is programmed.
+ ff=bytearray(flash)
+ for i in range(0x7c00,0x7e00):ff[i]=255
+ put(ff,0x7c00,16,2);put(ff,0x7c36,1,2)
+ put(ff,0x7c40,32,2);put(ff,0x7c76,1,2)
+ put(ff,0x7c80,64,2) # interrupted append, validity still erased
+ journal=VM(bytes(ff),ins,bytearray(8192),{})
+ journal.execute(addr('select_settings_record'))
+ assert int.from_bytes(journal.ram[4:8],'little')==0x7c40
+ vm2.ram[syms['studio_cal_fault']-BASE]=0
+ vm2.ram[syms['studio_storage_fault']-BASE]=1
+ refresh_real();verify_off()
+ print('PASS: settings journal selects last complete record; storage fault blocks Hold.')
+""")
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
     replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
