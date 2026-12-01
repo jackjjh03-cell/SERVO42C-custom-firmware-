@@ -4,10 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 /* Model the full address space, including factory metadata that must not be written. */
-typedef struct {uint16_t words[32768];uint32_t ctrl,gates;unsigned lut_erases,lut_programs;int budget;} mock;
+typedef struct {uint16_t words[32768];uint32_t ctrl,gates,slock,ifr;unsigned lut_erases,lut_programs;int budget;} mock;
 static bool writable(uint32_t a){return (a>=0x7600u&&a<0x7a00u)||(a>=0x8000u&&a<0x10000u);}
-static uint32_t rd(void *p,uint32_t a){mock *m=p;if(a==0x40020020u)return m->ctrl;if(a==0x40000c30u||a==0x40000d30u)return m->gates;assert(0);return 0;}
-static void wr(void *p,uint32_t a,uint32_t v){mock *m=p;if(a==0x40020020u)m->ctrl=v;else assert(a==0x4002002cu||a==0x40020030u);}
+static uint32_t rd(void *p,uint32_t a){mock *m=p;if(a==0x40020020u)return m->ctrl;if(a==0x40020024u)return m->ifr;if(a==0x40020030u)return m->slock;if(a==0x40000c30u||a==0x40000d30u)return m->gates;assert(0);return 0;}
+static void wr(void *p,uint32_t a,uint32_t v){mock *m=p;if(a==0x40020020u)m->ctrl=v;else if(a==0x40020030u)m->slock=v;else if(a==0x40020028u)m->ifr&=~v;else assert(a==0x4002002cu);}
 static uint8_t rb(void *p,uint32_t a){mock *m=p;assert(a<65536u);return (uint8_t)(m->words[a/2u]>>((a&1u)*8u));}
 static void er(void *p,uint32_t a){mock *m=p;assert(writable(a)&&!(a&511u)&&(m->ctrl&3u)==2);if(m->budget--<=0)return;if(a>=0x8000u)m->lut_erases++;for(unsigned i=0;i<256;i++)m->words[a/2u+i]=65535u;}
 static void pg(void *p,uint32_t a,uint16_t v){mock *m=p;assert(writable(a)&&!(a&1u)&&(m->ctrl&3u)==1);if(m->budget--<=0)return;if(a>=0x8000u)m->lut_programs++;m->words[a/2u]&=v;}
@@ -20,7 +20,7 @@ static void chunk(uint8_t data[34],uint16_t off){os_wire_put16(data,off);for(uns
 int main(void){
     static mock m;memset(m.words,255,sizeof m.words);m.budget=100000;
     for(unsigned i=0x7a00u/2u;i<0x8000u/2u;i++)m.words[i]=(uint16_t)i;
-    os_flash f={&m,rd,wr,rb,er,pg,true};os_settings_io store=os_flash_settings_io(&f);
+    os_flash f={&m,rd,wr,rb,er,pg,true,0,0,0,0,0,0};os_settings_io store=os_flash_settings_io(&f);
     os_controller c;os_init(&c);os_settings settings={c.cfg,c.pid_cfg,c.motion_cfg,c.limits,{16,1000,500,2048,300,25,false,600},0,0,0},out;
     assert(os_settings_save(&store,&settings));os_settings_session s={.loaded=true};os_lut_upload u={0};os_calibration_check check={.flags=3};const uint16_t *lut=m.words+0x4000u;
     for(unsigned i=0;i<OS_LUT_ENTRIES;i++)desired[i]=(uint16_t)(i*4u+12345u);
