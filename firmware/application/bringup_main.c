@@ -58,13 +58,14 @@ static size_t calibration_reply(const uint8_t *in,size_t n,uint8_t *out){
 }
 static uint32_t fast_budget;
 static bool input_enabled(void){return os_effective_enable(&run,os_enable_permission(session.enable_high,(REG(0x40020d44u)&128u)!=0u));}
-static void read_encoder(void){
-    uint16_t raw=0,angle=0;os_encoder_result er=os_hc32_encoder_read(&raw);
+static void publish_encoder(uint16_t raw,os_encoder_result er){
+    uint16_t angle=0;
     bench.flags=(uint8_t)(bench.flags&~3u);bench.encoder_status=(uint8_t)er;
     if(er==OS_ENC_OK){bench.raw_angle=raw;bench.flags|=2u;
         if(calibration.flags==(OS_CAL_MARKERS|OS_CAL_WINDING)&&os_hc32_calibrated_angle(raw,&angle)){bench.cal_angle=angle;bench.flags|=1u;}
     }else if(bench.encoder_errors!=UINT32_MAX)bench.encoder_errors++;
 }
+static void read_encoder(void){uint16_t raw=0;os_encoder_result er=os_hc32_encoder_read(&raw);publish_encoder(raw,er);}
 #if OS_MOTOR_RUNTIME
 static uint32_t position_adc;
 static uint8_t current_backlog;
@@ -99,9 +100,10 @@ static void service_enable_edge(void){
     }
 }
 void enable_irq(void){service_enable_edge();}
-/* Enable, ADC and SysTick share priority 1 (one motor-state owner).
- * UART at priority 0 only touches UART state and can preempt them.
- * Foreground dispatch masks interrupts around shared owner/transport state. */
+/* Normal motion uses one serialized owner at priority 1. During calibration
+ * SysTick is priority 2 so ADC can preempt the SPI transaction, as on stock.
+ * Only the short publication/state update is locked. UART stays priority 0. */
+static void sweep_irq_priority(bool active){REG(0xe000ed20u)=(REG(0xe000ed20u)&0x00ffffffu)|(active?0x80000000u:0x40000000u);}
 static void capture_failure(uint32_t reason,uint32_t dma_status){
     if(failure[0])return;
     failure[0]=reason;failure[1]=ticks;failure[2]=run.drive.pending_fault;
@@ -277,6 +279,15 @@ void systick_irq(void){
     os_feedback_dma_rearm(&io);
 #else
     if(!run.drive.configured)return;
+    /* Sweep SPI reads do not contend with ADC: the fast loop uses the
+     * commanded electrical phase, not the encoder bus. ADC can stop the
+     * sweep while SPI is in progress; never commit a stale active decision. */
+    bool separate=(REG(0xe000ed20u)&0x80000000u)!=0u;
+    uint32_t m=0;
+    if(separate){
+        uint16_t raw=0;os_encoder_result er=os_hc32_encoder_read(&raw);
+        m=lock();publish_encoder(raw,er);
+    }
     uint32_t start=timing_start();
     service_enable_edge();
     uint32_t completed=run.adc_count-position_adc;position_adc=run.adc_count;
@@ -287,7 +298,7 @@ void systick_irq(void){
     /* A calibration sweep commands a known electrical phase and checks
      * raw motion on this tick; only normal energized commutation needs
      * a full-rate SPI angle. Idle and sweep reads stay at 1 kHz. */
-    if(!run.gate.enabled||run.drive.control.mode==OS_OPEN_LOOP||(sweep.flags&OS_CAL_ACTIVE))read_encoder();
+    if(!separate&&(!run.gate.enabled||run.drive.control.mode==OS_OPEN_LOOP||(sweep.flags&OS_CAL_ACTIVE)))read_encoder();
     bench.ms=ticks;bench.adc_samples=adc_samples;bench.adc_errors=adc_errors;
     bench.scale=(uint16_t)sample.scale;bench.slot1=(uint16_t)sample.slot1;bench.slot2=(uint16_t)sample.slot2;
     bench.pulse=(uint16_t)REG(0x40003000u);bench.uart_dropped=uart.dropped;
@@ -306,11 +317,12 @@ void systick_irq(void){
     if(!run.gate.enabled||run.drive.pending_fault)os_trace_invalidate(&trace);
     os_trace_tick(&trace,&run.drive.control,ticks);
     os_hc32_indicator(run.drive.control.state==OS_FAULT);
-    if(timing_end(1,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){
+    if((timing_end(1,start)||(REG(0xe000ed04u)&(1u<<26)))&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){
         timing_trip(10u);os_cal_stop(&sweep,&run,&io,false);
         if(recording)trace.unqualified=true;
     }
     if(!run.gate.enabled&&!(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
+    if(separate){if(!(sweep.flags&OS_CAL_ACTIVE))sweep_irq_priority(false);unlock(m);}
 #endif
 }
 void uart_irq(void){os_uart_irq(&uart,&io,ticks);}
@@ -385,7 +397,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=19;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=20;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -520,7 +532,7 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=19;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=20;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
@@ -532,7 +544,7 @@ void os_target_main(void){
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
             /* ARM/CAL_START starts with inactive compares. Restore full-rate
              * feedback before releasing the serialized command. */
-            if(len&&out[6]==OS_OK&&(in[4]==OS_CAL_START||in[4]==OS_ARM)){failure[0]=0;current_backlog=0;timing[0]=(os_timing_stat){0};}
+            if(len&&out[6]==OS_OK&&(in[4]==OS_CAL_START||in[4]==OS_ARM)){failure[0]=0;current_backlog=0;timing[0]=(os_timing_stat){0};sweep_irq_priority(in[4]==OS_CAL_START);}
             if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
             /* Save pauses SysTick, so do not mix flash maintenance with command timing. */
             if(in[4]!=OS_SAVE_SETTINGS&&!(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH)&&timing_end(2,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){timing_trip(11u);os_cal_stop(&sweep,&run,&io,false);}

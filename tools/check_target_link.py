@@ -3,10 +3,43 @@ import os
 import argparse
 from pathlib import Path
 import subprocess
+import struct
 import tempfile
 from export_hex import application_bytes, intel_hex
 ROOT=Path(__file__).resolve().parents[1]
 FW=ROOT/'firmware'
+
+def verify_flash_key_sequence(elf, entry):
+    """Decode the *linked* SRAM function, not source or compiler assumptions.
+
+    Require literal-loaded BYPASS address and keys followed by three adjacent
+    Thumb word stores. The third store must use the caller's address/value
+    registers (r1/r2), so no stack store or callback can split the sequence.
+    """
+    phoff=struct.unpack_from('<I',elf,28)[0]
+    phsize,phnum=struct.unpack_from('<HH',elf,42)
+    def read(addr,size):
+        for i in range(phnum):
+            typ,offset,virt,_,count,*_=struct.unpack_from('<8I',elf,phoff+i*phsize)
+            if typ==1 and virt<=addr and addr+size<=virt+count:
+                return elf[offset+addr-virt:offset+addr-virt+size]
+        raise ValueError('Address not file-backed')
+    entry &= ~1
+    def half(addr):return struct.unpack('<H',read(addr,2))[0]
+    for pc in range(entry,entry+32,2):
+        ins=[half(pc+2*i) for i in range(3)]
+        if any(w&0xffc0!=0x6000 for w in ins):continue
+        base=[(w>>3)&7 for w in ins];src=[w&7 for w in ins]
+        if base[0]!=base[1] or (base[2],src[2])!=(1,2):continue
+        constants={}
+        for a in range(pc-6,pc,2):
+            w=half(a)
+            if w&0xf800!=0x4800:break
+            target=((a+4)&~3)+(w&255)*4
+            constants[(w>>8)&7]=struct.unpack('<I',read(target,4))[0]
+        if (constants.get(base[0]),constants.get(src[0]),constants.get(src[1]))==(0x4002002c,0x5a5a,0xa5a5):
+            return
+    raise AssertionError('Linked flash key/address stores are not contiguous or constants differ')
 
 def main():
     parser=argparse.ArgumentParser()
@@ -56,7 +89,8 @@ def main():
             for name in ('erase_trigger','program_halfword','flash_write_keyed'):
                 assert symbols['__ramfunc_start'] <= (symbols[name]&~1) < symbols['__ramfunc_end'], ('Flash trigger must run from SRAM',name)
             assert symbols['__data_start']<=symbols['__ramfunc_start']<symbols['__ramfunc_end']<=symbols['__data_end']
-            print('Flash erase/program trigger code runs in initialized SRAM')
+            verify_flash_key_sequence(elf.read_bytes(),symbols['flash_write_keyed'])
+            print('Flash erase/program trigger code runs in initialized SRAM; linked BYPASS stores verified')
         flash=symbols['__app_flash_end'];ram=symbols['__static_bytes']
         assert flash<=0x7600 and ram<=0x1800 and symbols['__stack_top']==0x20002000
         print('{} [{}]: {} bytes flash, {} bytes static RAM, {} bytes reserved stack; no unresolved symbols'.format('Motor runtime application' if args.motor else 'Board bring-up application' if args.bringup else 'Target link fixture','LTO + GC' if args.optimized else 'GC' if args.gc_only else 'all modules',flash,ram,symbols['__stack_top']-symbols['__stack_floor']))
