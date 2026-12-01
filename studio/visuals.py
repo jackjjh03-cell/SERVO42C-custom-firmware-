@@ -16,7 +16,8 @@ def pid_curve(values):
         nxt=max(-limit*q,min(limit*q,integral+ki*error))
         if abs(pd+nxt)<=limit*q or (pd+nxt>limit*q and error<0) or (pd+nxt<-limit*q and error>0):
             integral=nxt
-        if i>=130 and abs(error)<=deadband:
+        # Sample 130 still moves by 10 counts; it is not stationary.
+        if i>130 and abs(error)<=deadband:
             integral=0;pterm=iterm=dterm=out=0
         else:
             pterm=kp*error/q;iterm=integral/q;dterm=-kd*delta/q
@@ -41,7 +42,7 @@ BLOCKERS=(
     ("Drive configured","Drive configuration is unavailable."),
     ("Settings loaded at boot","Older firmware requires saved settings before a sweep. Update MOTOR firmware to calibrate directly."),
     ("Travel limits off","Disable travel limits for the unloaded sweep."),
-    ("Latched faults","A fault other than encoder/reference prevents calibration."),
+    ("Latched faults","Inspect diagnostics. After healthy idle recovery, explicitly acknowledge a timing fault; other active faults must be resolved."),
     ("Pending faults","A pending fault prevents calibration."),
     ("Inhibit request","Disable output and resolve the inhibit before continuing."),
 )

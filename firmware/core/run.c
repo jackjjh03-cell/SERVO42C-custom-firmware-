@@ -77,9 +77,12 @@ __attribute__((noinline)) bool os_run_select_mode(os_run *r,os_mode mode){
 __attribute__((noinline)) bool os_run_ack(os_run *r){
     os_controller *c=&r->drive.control;
     if(r->enable||r->gate.enabled||!r->adc_good||r->drive.pending_fault)return false;
-    /* Keep the encoder fault and the position interlock intact. Clear ONLY
-     * the recovered electrical bit after independently healthy idle feedback. */
-    if(c->state==OS_FAULT&&c->observed==OS_F_ENCODER&&(c->faults&OS_F_ELECTRICAL)&&r->electrical_good_ms>=c->cfg.clear_ms){c->faults&=~(uint32_t)OS_F_ELECTRICAL;return true;}
+    /* Keep the encoder fault and position interlock intact. An explicitly
+     * acknowledged, recovered timing fault must not deadlock calibration
+     * when calibrated position is absent. Idle dwell requires fresh ADC
+     * and consecutive ticks; pending or observed non-encoder faults block. */
+    const uint32_t recover=OS_F_ELECTRICAL|OS_F_TIMING;
+    if(c->state==OS_FAULT&&c->observed==OS_F_ENCODER&&(c->faults&recover)&&r->electrical_good_ms>=c->cfg.clear_ms){c->faults&=~recover;return true;}
     return os_acknowledge(c);
 }
 bool os_run_arm(os_run *r,const os_board_io *io){

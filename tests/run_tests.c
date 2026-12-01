@@ -211,5 +211,27 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     os_run_adc(&r,&io,false,false,0,true,0,2048,2048);
     os_run_tick(&r,&io,r.last_tick+1,0,false,0,false,false,false);
     assert(!os_run_ack(&r)&&r.drive.control.faults==(OS_F_ENCODER|OS_F_ELECTRICAL));
+    /* A timing trip during initial calibration previously could not be
+     * acknowledged with missing LUT, even after clean idle recovery. */
+    assert(os_run_init(&r,&io,&cfg,&offsets));r.software_hold=true;
+    r.drive.pending_fault=OS_F_TIMING;
+    os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
+    os_run_tick(&r,&io,1,0,false,0,false,false,false);
+    assert(r.drive.control.faults==(OS_F_ENCODER|OS_F_TIMING));
+    assert(!os_run_ack(&r));
+    for(unsigned i=2;i<=r.drive.control.cfg.clear_ms;i++){
+        os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
+        os_run_tick(&r,&io,i,0,false,0,false,false,false);
+    }
+    assert(!os_run_ack(&r));
+    os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
+    os_run_tick(&r,&io,r.last_tick+2,0,false,0,false,false,false);
+    assert(!os_run_ack(&r)); /* missed tick resets dwell */
+    for(unsigned i=0;i<r.drive.control.cfg.clear_ms;i++){
+        os_run_adc(&r,&io,false,false,0,true,2000,2048,2048);
+        os_run_tick(&r,&io,r.last_tick+1,0,false,0,false,false,false);
+    }
+    assert(os_run_ack(&r)&&r.drive.control.faults==OS_F_ENCODER);
+    assert(r.drive.control.position_lost&&!os_run_arm(&r,&io));closed(&r,&m);
     puts("scheduler tests passed");return 0;
 }

@@ -30,6 +30,8 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(probe(Fake(version=(0,1,7,0)))[1],(0,1,7,0))
         self.assertEqual(probe(Fake(version=(0,1,8,0)))[1],(0,1,8,0))
         self.assertEqual(probe(Fake(version=(0,1,9,0)))[1],(0,1,9,0))
+        self.assertEqual(probe(Fake(version=(0,1,10,0)))[1],(0,1,10,0))
+        self.assertEqual(probe(Fake(version=(0,1,11,0)))[1],(0,1,11,0))
         with self.assertRaises(LinkError):probe(Fake(version=(2,0,0,0)))
     def test_diagnostic_image(self):
         c=Fake(version=(0,1,1,p.CAP_DIAGNOSTIC_ONLY))

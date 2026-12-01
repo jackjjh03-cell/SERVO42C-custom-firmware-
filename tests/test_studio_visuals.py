@@ -15,6 +15,10 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(rows[0][-1],500)
         self.assertEqual(rows[-1][-1],0)
         self.assertTrue(all(abs(row[-1])<=500 for row in rows))
+    def test_pid_preview_does_not_zero_moving_sample(self):
+        rows=visuals.pid_curve((0,0,4096,2,500))
+        self.assertEqual(rows[130][-1],-10)
+        self.assertEqual(rows[131][-1],0)
     def test_stale_feedback(self):
         self.assertIsNone(visuals.phase_feedback((0,)*17+(2,))[1])
     def test_readiness(self):
