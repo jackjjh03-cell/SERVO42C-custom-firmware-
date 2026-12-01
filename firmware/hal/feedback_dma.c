@@ -17,6 +17,8 @@ void os_feedback_dma_start(const os_board_io *io,uint32_t destination){
      * Without this, a startup conversion can complete but periodic PWM-triggered
      * acquisitions never arrive. Enable only after DMA is configured. */
     F(0x400024bcu,1u,0);
+    /* Disable the DMA channel before reconfiguring its destination. */
+    F(0x40021010u,0x80000000u,0);
     F(0x40002408u,0x200u,0x200u);F(0x4000244cu,0x300000u,0x200000u);
     /* Factory timer trigger fields, before starting timer 0. */
     F(0x40000c20u,0x93u,0x81u);W(0x40000c14u,0);W(0x40000c14u,0xfffffffeu);
@@ -37,7 +39,7 @@ void os_feedback_dma_rearm(const os_board_io *io){
     }
 }
 void os_feedback_dma_stop(const os_board_io *io){
-    F(0x400024bcu,1u,0);
+    F(0x400024bcu,1u,0);F(0x40021010u,0x80000000u,0);
     F(0x40021014u,0x80000u,0);F(0x40021014u,0x70000u,0);F(0x400024b4u,0x20u,0);
 }
 bool os_feedback_dma_complete(const os_board_io *io){

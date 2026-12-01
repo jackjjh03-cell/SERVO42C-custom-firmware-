@@ -33,9 +33,12 @@ static bool begin(os_flash *f,uint32_t m,uint32_t a){
     if(!permitted(f)||!idle(f))return fail(f,2,a,0,R(CTRL));
     if(m==1&&!mode(f,m))return fail(f,3,a,m,R(CTRL));
     key(f);W(SLOCK,UINT32_MAX);
-    if(m==2&&!mode(f,m))return fail(f,3,a,m,R(CTRL));
+    if(m==2&&!mode(f,m)){
+        (void)fail(f,3,a,m,R(CTRL));key(f);W(SLOCK,0);(void)mode(f,0);return false;
+    }
     key(f);W(ICLR,3u);
-    return permitted(f)||fail(f,2,a,0,R(CTRL));
+    if(permitted(f))return true;
+    (void)fail(f,2,a,0,R(CTRL));key(f);W(SLOCK,0);(void)mode(f,0);return false;
 }
 static bool finish(os_flash *f,uint32_t a){
     if(!idle(f))return fail(f,4,a,0,R(CTRL));
@@ -51,7 +54,7 @@ static bool erase_addr(os_flash *f,uint32_t a){
     return true;
 }
 static bool program_addr(os_flash *f,uint32_t a,uint16_t v){
-    if(!permitted(f)||!idle(f))return false;
+    if(!permitted(f)||!idle(f))return fail(f,2,a,0,R(CTRL));
     uint16_t old=(uint16_t)(f->read_byte(f->ctx,a)|((uint16_t)f->read_byte(f->ctx,a+1u)<<8));
     if((old&v)!=v)return fail(f,7,a,v,old);
     if(old==v)return true;

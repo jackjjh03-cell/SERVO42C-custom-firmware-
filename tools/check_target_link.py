@@ -52,6 +52,11 @@ def main():
         for name in ('vectors','reset_handler','os_target_main','__app_flash_end','__static_bytes','__settings_slot0','__settings_slot1'):
             assert name in symbols, name
         assert symbols['vectors']==0 and symbols['__settings_slot0']==0x7600 and symbols['__settings_slot1']==0x7800
+        if args.motor:
+            for name in ('erase_trigger','program_halfword'):
+                assert symbols['__ramfunc_start'] <= (symbols[name]&~1) < symbols['__ramfunc_end'], ('Flash trigger must run from SRAM',name)
+            assert symbols['__data_start']<=symbols['__ramfunc_start']<symbols['__ramfunc_end']<=symbols['__data_end']
+            print('Flash erase/program trigger code runs in initialized SRAM')
         flash=symbols['__app_flash_end'];ram=symbols['__static_bytes']
         assert flash<=0x7600 and ram<=0x1800 and symbols['__stack_top']==0x20002000
         print('{} [{}]: {} bytes flash, {} bytes static RAM, {} bytes reserved stack; no unresolved symbols'.format('Motor runtime application' if args.motor else 'Board bring-up application' if args.bringup else 'Target link fixture','LTO + GC' if args.optimized else 'GC' if args.gc_only else 'all modules',flash,ram,symbols['__stack_top']-symbols['__stack_floor']))

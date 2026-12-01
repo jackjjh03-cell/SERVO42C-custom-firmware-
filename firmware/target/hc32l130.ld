@@ -14,7 +14,7 @@ SECTIONS {
   .vectors ORIGIN(FLASH) : { KEEP(*(.vectors .isr_vector)) } > FLASH
   .text : { *(.text .text.*) *(.rodata .rodata.*) } > FLASH
   .data : ALIGN(8) {
-    __data_start = .; *(.data .data.*) . = ALIGN(8); __data_end = .;
+    __data_start = .; *(.data .data.*) . = ALIGN(4); __ramfunc_start = .; *(.ramfunc .ramfunc.*) __ramfunc_end = .; . = ALIGN(8); __data_end = .;
   } > RAM AT> FLASH
   __data_load = LOADADDR(.data);
   .bss (NOLOAD) : ALIGN(8) {

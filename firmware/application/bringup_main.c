@@ -113,8 +113,11 @@ static void capture_failure(uint32_t reason,uint32_t dma_status){
     failure[9]=run.adc_count-position_adc;failure[10]=timing[0].peak;
     /* Direct ADC registers at capture, not guaranteed same conversion as DMA. */
     failure_electrical[0]=REG(0x40002490u);failure_electrical[1]=REG(0x40002494u);failure_electrical[2]=REG(0x40002498u);
-    failure_electrical[3]=run.gate.last_before_close.a0;failure_electrical[4]=run.gate.last_before_close.a1;
-    failure_electrical[5]=run.gate.last_before_close.b0;failure_electrical[6]=run.gate.last_before_close.b1;
+    os_pwm_compare saved=run.gate.last_before_close;
+    if(!saved.a0&&!saved.a1&&!saved.b0&&!saved.b1)
+        saved=(os_pwm_compare){(uint16_t)REG(0x40000c3cu),(uint16_t)REG(0x40000c40u),(uint16_t)REG(0x40000d3cu),(uint16_t)REG(0x40000d40u)};
+    failure_electrical[3]=saved.a0;failure_electrical[4]=saved.a1;
+    failure_electrical[5]=saved.b0;failure_electrical[6]=saved.b1;
     failure_electrical[7]=REG(0x400024b0u);
 }
 static size_t failure_reply(const uint8_t *in,size_t n,uint8_t *out){
@@ -347,15 +350,15 @@ static size_t storage_request(const uint8_t *in,size_t n,uint8_t *out){
     if(!allowed){flash.stage=9;flash.actual=(en?1u:0u)|(run.enable?2u:0u)|(run.teaching?4u:0u)|(run.gate.enabled?8u:0u)|(run.drive.pending_fault?16u:0u)|(uart.tx_len?32u:0u)|(!os_setup_allowed(&run.drive.control)?64u:0u);unlock(m);out[6]=OS_REJECTED;return os_frame_reply(in,out,1);}
 
     os_gate_close(&run.gate,&io);flash.write_permitted=true;
-    if(!os_flash_prepare_timing(&flash,bench.core_hz)){
-        flash.write_permitted=false;if(!os_flash_idle(&flash))os_target_panic();unlock(m);out[6]=OS_REJECTED;return os_frame_reply(in,out,1);
-    }
     #if OS_MOTOR_RUNTIME
     trace.running=false;
     #endif
     REG(0xe000e010u)=0;REG(0xe000e180u)=1u<<4;
     REG(0x40000c0cu)&=~1u;os_feedback_dma_stop(&io);
     size_t len;
+    if(!os_flash_prepare_timing(&flash,bench.core_hz)){
+        out[6]=OS_REJECTED;len=os_frame_reply(in,out,1);
+    }else
 #if OS_MOTOR_RUNTIME
     if(lut){
         run.reference_confirmed=false;run.drive.control.latest.reference_valid=false;run.drive.control.position_lost=true;
@@ -368,7 +371,7 @@ static size_t storage_request(const uint8_t *in,size_t n,uint8_t *out){
     if(out[6]!=OS_OK&&!flash.stage)flash.stage=10;
     flash.write_permitted=false;
     if(!os_flash_idle(&flash))os_target_panic();
-    adc_valid=false;REG(0xe000e280u)=1u<<4;
+    adc_valid=false;run.adc_good=false;run.tick_seen=false;REG(0xe000e280u)=1u<<4;
     os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);irq_enable(4,0);
     REG(0xe000ed04u)=1u<<25;REG(0xe000e018u)=0;REG(0xe000e010u)=7u;
     unlock(m);return len;
@@ -385,7 +388,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=8;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=9;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -460,7 +463,7 @@ void os_target_main(void){
         bench.offset1=offsets.slot1;bench.offset2=offsets.slot2;
         flash=os_hc32_settings_flash();store=os_flash_settings_io(&flash);
         const os_controller *c=&run.drive.control;
-        const os_settings fallback={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,{16,1000,500,2048,300,25,false,600},0,0,0,OS_STEP_DIR};
+        const os_settings fallback={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,{16,1000,500,286,300,25,false,600},0,0,0,OS_STEP_DIR};
         if(!os_settings_boot(&session,&run,&io,&store,&fallback,&offsets,OS_MOTOR_RUNTIME!=0))os_target_panic();
         calibration=os_hc32_check_calibration(session.calibration_state,session.calibration_crc);
 #if OS_MOTOR_RUNTIME
@@ -518,7 +521,7 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=8;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=9;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
