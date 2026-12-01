@@ -1,0 +1,73 @@
+name: Factory trajectory research (non-publishing)
+on:
+  push:
+    branches: [hardware-rework]
+    paths:
+      - '.github/workflows/factory-trajectory-research.yml'
+      - 'tools/factory_core/apply_trajectory_research.py'
+      - 'tools/factory_core/factory_profile.*'
+      - 'tools/factory_core/research_lto.py'
+  workflow_dispatch:
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    container: swift:6.2.1-noble
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [reference, selective-lto, boundary-lto]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation
+          ref: 8b8e51611a0a497b6cec638fbcdfb0de16a47391
+          path: factory-upstream
+          persist-credentials: false
+      - name: Install pinned tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build python3
+          clang --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
+          ld.lld --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
+      - name: Build experimental native trajectory image and model tests
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -eu
+          src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
+          python3 tools/factory_core/apply_trajectory_research.py "$src"
+          flags=''
+          if [ "$VARIANT" != reference ]; then
+            python3 tools/factory_core/research_lto.py "$src" "$VARIANT"
+            flags='-flto'
+          fi
+          mkdir -p trajectory-research
+          report="$PWD/trajectory-research"
+          cd "$src"
+          if cmake -S . -B build/research -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS="$flags" > "$report/configure.log" 2>&1 &&
+             cmake --build build/research > "$report/build.log" 2>&1; then
+            cp build/research/build_report.json build/research/servo42c.map "$report/"
+            if cmake --build build/research --target verify > "$report/verify.log" 2>&1; then
+              echo model_tests=passed > "$report/result.txt"
+            else
+              echo model_tests=failed > "$report/result.txt"
+            fi
+          else
+            echo build=failed > "$report/result.txt"
+          fi
+          cat "$report/result.txt"
+          test ! -f "$report/build_report.json" || cat "$report/build_report.json"
+          test ! -f "$report/verify.log" || tail -20 "$report/verify.log"
+          # Never publish an experimental application image.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trajectory-research-${{ matrix.variant }}
+          path: trajectory-research/
+          retention-days: 14
+          if-no-files-found: error
