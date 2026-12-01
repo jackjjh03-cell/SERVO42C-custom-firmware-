@@ -18,6 +18,8 @@ jobs:
         run: ctest --test-dir build/open --output-on-failure
       - name: Studio graphical test with native runtime fixture
         run: xvfb-run -a /usr/bin/python3 tests/studio_smoke.py build/open/wire_fixture
+      - name: Factory Studio graphical integration test
+        run: xvfb-run -a /usr/bin/python3 tools/factory_core/test_factory_gui.py
       - name: Check Cortex-M0+ memory budgets
         run: python3 tests/test_link_budget.py
 
