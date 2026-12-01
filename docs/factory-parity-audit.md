@@ -11,7 +11,7 @@ Compared with `OpenSERVO42C-Firmware-Decompilation/development/factory/src/menu.
 | Direction | Drive direction | Editable |
 | EN L / H / Hold | Drive enable mode | Editable; explicit Arm/inhibit retained |
 | CR_OPEN / CR_vFOC / CR_UART | Motor control OPEN / FOC / UART | Editable; OPEN also requires valid calibrated feedback in MOTOR |
-| Current menu index × 200; half current × 100 | Phase current / trip / PWM cap / gain | Raw quantities only; not calibrated amperes; factory values cannot be blindly copied |
+| Current menu index × 200; half current × 100 | Phase current / trip / PWM cap / gain | Ma selector directly in Motor setup uses nominal factory command numbers; actual amperes unverified; existing current/trip restrictions retained |
 | Protection on/off | Protection policy and thresholds | Editable; critical current/encoder/timing interlocks always enforced |
 | Acceleration index | Motion speed, accel, decel, jerk | Editable, different units/model |
 | PID Q9 gains | PID Q12 gains | Editable; no assumption of identical physical response |

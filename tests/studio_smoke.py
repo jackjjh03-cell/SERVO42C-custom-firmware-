@@ -46,6 +46,16 @@ def main():
             guide=next(w for w in root.winfo_children() if isinstance(w,tk.Toplevel))
             guide.destroy()
             assert app.mode_family.get()=='FOC'
+            app.navigate_workspace("Motor setup");root.update()
+            assert app.motor_current_picker.winfo_ismapped()
+            app.read_motor_current();until(lambda:"Motor current read" in app.message.get())
+            assert app.motor_current.get()==str(app.settings_review.current["Drive"][2])
+            assert str(app.motor_current_picker.cget("state"))=="normal"
+            assert app.motor_current is app.config_vars[3][2]
+            assert app.motor_current_picker.master.master.master==app.workspace_book.nametowidget(app.workspace_book.select())
+            app.motor_current.set("400")
+            assert "unapplied edit" in app.motor_current_status.get()
+            assert app.config_vars[3][2].get()=="400"
             app.navigate_workspace("Travel limits")
             assert app.workspace_book.select()==str(app.diagnostics_page[1])
             app.navigate_workspace("Dashboard")
