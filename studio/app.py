@@ -60,7 +60,7 @@ class Studio:
         self.snapshot = None
         self.history = deque(maxlen=1200)
         self.config_vars = []
-        self.settings_review=SettingsReview();self.settings_notes={}
+        self.settings_review=SettingsReview();self.settings_notes={};self.settings_inline={}
         self.start = time.monotonic()
         root.title("OpenSERVO42C Studio")
         root.geometry("{}x{}".format(min(1160, max(700, root.winfo_screenwidth()-40)), min(800, max(480, root.winfo_screenheight()-100))))
@@ -256,6 +256,13 @@ class Studio:
             ttk.Button(panel,text="Apply & save",command=lambda o=put,v=variables:self.apply_save(o,v),style="Primary.TButton").grid(row=len(labels),column=2,sticky="w",padx=4)
             note=tk.StringVar(value="Controller settings not read yet");self.settings_notes[name]=note
             ttk.Label(panel,textvariable=note,foreground="#92c6f4",wraplength=650).grid(row=len(labels)+2,column=0,columnspan=3,sticky="w",pady=(2,5))
+            # Existing settings rows show the last readback, with previous
+            # value and an asterisk when the draft is different.
+            inline=[]
+            for i in range(len(labels)):
+                value=tk.StringVar(value="—");inline.append(value)
+                ttk.Label(panel,textvariable=value,foreground="#aeb9c8").grid(row=i,column=2,sticky="w",padx=5)
+            self.settings_inline[name]=inline
             for var in variables:var.trace_add("write",lambda *_,n=name:self.refresh_settings_note(n))
         inner.select(3)
         ttk.Label(settings, text="Read → edit → Apply to RAM → Save. Setup automatically inhibits EN; Arm and Start calibration release it only after confirmation. Current values are raw ADC counts, not amperes.", wraplength=680).pack(anchor="w", pady=4)
@@ -264,7 +271,7 @@ class Studio:
         ttk.Button(profile_bar,text="Read all RAM settings",command=self.read_profile).pack(side="left")
         ttk.Button(profile_bar,text="Export controller profile",command=self.export_profile).pack(side="left",padx=4)
         ttk.Button(profile_bar,text="Load profile into editors",command=self.import_profile).pack(side="left")
-        ttk.Button(profile_bar,text="Compare settings",command=self.show_settings_review).pack(side="left",padx=4)
+
         tuning_page=ttk.Frame(tabs,padding=8);tabs.add(tuning_page,text="Tuning")
         tune_tabs=ttk.Notebook(tuning_page);tune_tabs.pack(fill="both",expand=True)
         advanced=ttk.Frame(tabs,padding=8);tabs.add(advanced,text="Advanced")
@@ -426,7 +433,11 @@ class Studio:
         ttk.Button(sweepbar,text="Stop",command=self.stop_calibration,style="Stop.TButton").pack(side="left",padx=4)
         self.sweep_progress=ttk.Progressbar(sweepbar,maximum=400,length=150)
         self.sweep_progress.pack(side="left",fill="x",expand=True,padx=5)
-        ttk.Button(sweepbar,text="Sweep graph",command=self.show_sweep_graph).pack(side="right")
+        self.sweep_canvas=tk.Canvas(calibrate,height=120,background="#151a21",highlightthickness=0)
+        self.sweep_canvas.pack(fill="x",pady=(2,3))
+        self.sweep_graph_note=tk.StringVar(value="Forward / reverse encoder sweep")
+        ttk.Label(calibrate,textvariable=self.sweep_graph_note,wraplength=740).pack(anchor="w")
+        self.sweep_canvas.bind("<Configure>",lambda _:self.draw_sweep_graph())
         self.cal_text=tk.StringVar(value="Uncouple and secure the motor. Use a current-limited supply and independent hardware stop.")
         ttk.Label(calibrate,textvariable=self.cal_text,justify="left",wraplength=780).pack(anchor="w",pady=3)
         program=ttk.Frame(calibrate);program.pack(fill="x",pady=(4,0))
@@ -709,7 +720,10 @@ class Studio:
     def refresh_settings_note(self,name):
         if name not in self.settings_notes:return
         index=next(i for i,g in enumerate(GROUPS) if g[0]==name)
-        self.settings_notes[name].set(self.settings_review.summary(name,[v.get() for v in self.config_vars[index]]))
+        draft=[v.get() for v in self.config_vars[index]]
+        self.settings_notes[name].set(self.settings_review.summary(name,draft))
+        for var,(_,prev,live,edited) in zip(self.settings_inline.get(name,()),self.settings_review.changes(name,GROUPS[index][3],draft)):
+            var.set("Read: —" if live is None else "Read: "+("{}".format(live) if prev is None or prev==live else "{} → {}".format(prev,live))+("  *" if edited!=live else ""))
 
     def observe_settings(self,name,values,fill=False):
         self.settings_review.observe(name,values)
@@ -722,35 +736,6 @@ class Studio:
     def read_settings_group(self,name):
         get=next(g for n,g,_,_ in GROUPS if n==name)
         self.submit(lambda c:c.read(get),lambda v:self.observe_settings(name,v,True))
-
-    def show_settings_review(self):
-        w=tk.Toplevel(self.root);w.title("Settings comparison");w.geometry("760x510")
-        frame=ttk.Frame(w,padding=10);frame.pack(fill="both",expand=True)
-        ttk.Label(frame,text="Previous and latest verified RAM reads vs editor",style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(frame,text="Controller values are last read back, not necessarily saved to flash. Drafts never write automatically.",wraplength=700).pack(anchor="w",pady=5)
-        group=tk.StringVar(value="Drive")
-        ttk.Combobox(frame,textvariable=group,values=tuple(g[0] for g in GROUPS),state="readonly").pack(anchor="w")
-        tree=ttk.Treeview(frame,columns=("field","previous","controller","draft"),show="headings")
-        for key,label,width in (("field","Setting",260),("previous","Previous",100),("controller","Last readback",120),("draft","Editor",100)):
-            tree.heading(key,text=label);tree.column(key,width=width)
-        tree.tag_configure("changed",foreground="#f2c078")
-        tree.pack(fill="both",expand=True,pady=5)
-        def refresh(*_):
-            index=next(i for i,g in enumerate(GROUPS) if g[0]==group.get())
-            tree.delete(*tree.get_children())
-            for label,prev,live,draft in self.settings_review.changes(group.get(),GROUPS[index][3],[v.get() for v in self.config_vars[index]]):
-                tree.insert("","end",values=tuple("—" if x is None else x for x in (label,prev,live,draft)),tags=("changed",) if live is not None and draft!=live else ())
-        group.trace_add("write",refresh)
-        def restore():
-            values=self.settings_review.previous.get(group.get())
-            if values is None:self.message.set("No previous verified settings for this group.");return
-            index=next(i for i,g in enumerate(GROUPS) if g[0]==group.get())
-            self.fill(self.config_vars[index],values);refresh()
-        bar=ttk.Frame(frame);bar.pack(fill="x")
-        ttk.Button(bar,text="Refresh comparison",command=refresh).pack(side="left")
-        ttk.Button(bar,text="Previous → editor only",command=restore).pack(side="left",padx=6)
-        ttk.Button(bar,text="Close",command=w.destroy).pack(side="right")
-        refresh()
 
     def fill_profile(self, groups):
         for (name, _, _, _), variables in zip(GROUPS,self.config_vars):
@@ -1435,21 +1420,6 @@ class Studio:
         else:
             self.cal_text.set("Calibration knot {} / 400. Output may be energized; use independent hardware stop if necessary.".format(status[0]))
 
-    def show_sweep_graph(self):
-        old=getattr(self,"sweep_window",None)
-        if old is not None and old.winfo_exists():old.lift();return
-        w=tk.Toplevel(self.root);w.title("Encoder calibration sweep");w.geometry("720x450")
-        self.sweep_window=w
-        panel=ttk.Frame(w,padding=12);panel.pack(fill="both",expand=True)
-        ttk.Label(panel,text="Raw encoder vs commanded mechanical position",style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(panel,text="Blue: forward   •   Orange: reverse   •   Dashed: ideal relative movement. A graph is not proof of physical calibration.",wraplength=690).pack(anchor="w",pady=4)
-        self.sweep_canvas=tk.Canvas(panel,background="#151a21",highlightthickness=0)
-        self.sweep_canvas.pack(fill="both",expand=True,pady=5)
-        self.sweep_graph_note=tk.StringVar()
-        ttk.Label(panel,textvariable=self.sweep_graph_note,wraplength=690).pack(anchor="w")
-        self.sweep_canvas.bind("<Configure>",lambda _:self.draw_sweep_graph())
-        self.draw_sweep_graph()
-
     def draw_sweep_graph(self):
         c=getattr(self,"sweep_canvas",None)
         if c is None or not c.winfo_exists():return
@@ -1459,7 +1429,7 @@ class Studio:
         if not forward:
             self.sweep_graph_note.set("No measured sweep samples for this connection.")
             return
-        w=max(220,c.winfo_width());h=max(130,c.winfo_height())
+        w=max(220,c.winfo_width());h=max(100,c.winfo_height())
         left,right,top,bottom=50,w-18,18,h-28
         lo=min([0]+[y for _,y in forward+reverse]);hi=max([360]+[y for _,y in forward+reverse])
         def xy(x,y):return left+(right-left)*x/360,bottom-(bottom-top)*(y-lo)/(hi-lo)
@@ -1473,7 +1443,7 @@ class Studio:
             if len(series)>1:c.create_line(*(q for pt in series for q in xy(*pt)),fill=color,width=2)
             elif series:
                 x,y=xy(*series[0]);c.create_oval(x-3,y-3,x+3,y+3,fill=color,outline="")
-        self.sweep_graph_note.set("{} / 401 raw samples collected. {}".format(len(samples),"Sweep result validated by host table checks." if getattr(self.cal_sweep,"lut",None) is not None else "Sweep incomplete; do not interpret as a valid LUT."))
+        self.sweep_graph_note.set("Blue forward · orange reverse · dashed ideal | {} / 401 samples. {}".format(len(samples),"Sweep result validated by host table checks." if getattr(self.cal_sweep,"lut",None) is not None else "Sweep incomplete; do not interpret as a valid LUT."))
 
     def stop_calibration(self):
         self.cancel_calibration.set()
