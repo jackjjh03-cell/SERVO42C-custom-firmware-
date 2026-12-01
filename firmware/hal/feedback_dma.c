@@ -17,6 +17,11 @@ void os_feedback_dma_start(const os_board_io *io,uint32_t destination){
      * Without this, a startup conversion can complete but periodic PWM-triggered
      * acquisitions never arrive. Enable only after DMA is configured. */
     F(0x400024bcu,1u,0);
+    /* TIM1 is a trigger-start slave, not a reset-on-trigger slave. A flash
+     * transaction may leave it running after TIM0 stopped. Restart both
+     * counters at the original factory zero/up-count phase, with gates off. */
+    F(0x40000c0cu,0x08000001u,0);F(0x40000d0cu,0x08000001u,0);
+    F(0x40000c04u,0xffffu,0);F(0x40000d04u,0xffffu,0);
     /* Disable the DMA channel before reconfiguring its destination. */
     F(0x40021010u,0x80000000u,0);
     F(0x40002408u,0x200u,0x200u);F(0x4000244cu,0x300000u,0x200000u);
@@ -40,7 +45,9 @@ void os_feedback_dma_rearm(const os_board_io *io){
     }
 }
 void os_feedback_dma_stop(const os_board_io *io){
-    F(0x400024bcu,1u,0);F(0x40021010u,0x80000000u,0);
+    F(0x400024bcu,1u,0);
+    F(0x40000c0cu,1u,0);F(0x40000d0cu,1u,0);
+    F(0x40021010u,0x80000000u,0);
     F(0x40021014u,0x180000u,0);F(0x40021014u,0x70000u,0);F(0x400024b4u,0x20u,0);
 }
 bool os_feedback_dma_complete(const os_board_io *io){
