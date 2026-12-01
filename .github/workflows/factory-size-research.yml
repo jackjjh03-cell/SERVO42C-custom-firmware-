@@ -23,6 +23,8 @@ jobs:
             flags: "-fmerge-all-constants -fno-unwind-tables -fno-asynchronous-unwind-tables"
           - variant: lto
             flags: "-flto"
+          - variant: hybrid-lto
+            flags: "-flto"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,6 +52,11 @@ jobs:
           mkdir -p size-research
           report="$PWD/size-research"
           cd "$src"
+          if [ "$VARIANT" = hybrid-lto ]; then
+            # Keep ARM EABI helper definitions in native object code; LTO
+            # may otherwise discard helpers needed by late code generation.
+            printf '\nset_source_files_properties("${VARIANT_DIR}/src/runtime_memory.c" PROPERTIES COMPILE_OPTIONS "-fno-lto")\n' >> CMakeLists.txt
+          fi
           printf 'variant=%s\nflags=%s\n' "$VARIANT" "$SIZE_FLAGS" > "$report/result.txt"
           if cmake -S . -B build/size -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS="$SIZE_FLAGS" > "$report/configure.log" 2>&1 &&
              cmake --build build/size > "$report/build.log" 2>&1; then
