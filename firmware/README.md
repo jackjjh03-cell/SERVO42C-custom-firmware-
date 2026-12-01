@@ -12,7 +12,7 @@
 | `BRINGUP-development.hex` | Read-only hardware diagnostics with motor output intentionally inhibited. |
 | `MOTOR-development.hex` | Motor control, motion planning, settings, tuning and calibration. Not hardware-qualified. |
 
-Get both files from the exact successful [GitHub Actions build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml). Download the matching source ZIP and keep the build information and checksums. Tracked HEX files may be older than the current development branch.
+Get both files from the exact successful [GitHub Actions build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml). Download the matching source ZIP and keep the build information and checksums. Successful builds automatically update the tracked HEX files and BUILD-INFO.txt on main and hardware-rework independently. Check BUILD-INFO.txt before flashing; the previous build remains in place until verification and publication succeed. The source commit recorded there is the input to the build, not the subsequent generated-image commit.
 
 ## Hardware and programming
 

@@ -32,7 +32,7 @@ Open [GitHub Actions](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware
 | `README.txt` and `SHA256SUMS.txt` | Build commit, warnings and file checksums. |
 | Source ZIP | Matching firmware source and Studio application. |
 
-Use the source ZIP and firmware images from the same build. GitHub Actions artifacts are development downloads, not stable releases. Older HEX files in the repository may not match the selected branch; prefer the artifacts from the exact successful run.
+Use the source ZIP and firmware images from the same build. GitHub Actions artifacts are development downloads, not stable releases. Successful builds on main and hardware-rework also publish verified HEX files, checksums and BUILD-INFO.txt to their own branch. Publication follows the tests; while a new build is pending, the tracked images may still be older. Check BUILD-INFO.txt against the successful source commit or use the exact run's artifacts. The published images are experimental, not hardware-qualified.
 
 ## Install Studio
 

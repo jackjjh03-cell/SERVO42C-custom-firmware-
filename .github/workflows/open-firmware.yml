@@ -91,7 +91,7 @@ jobs:
 
   publish-hex:
     needs: [host-tests, studio-windows]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/hardware-rework'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -138,23 +138,24 @@ jobs:
               assert eof and len(seen)>192 and set(range(192))<=seen
               print(name, len(seen), hex(max(seen)))
           PY
-          git fetch origin main
-          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+          branch="$GITHUB_REF_NAME"
+          case "$branch" in main|hardware-rework) ;; *) exit 1 ;; esac
+          git fetch origin "$branch"
+          if [ "$(git rev-parse "origin/$branch")" != "$GITHUB_SHA" ]; then
             echo "Branch advanced; refusing to publish a stale build."
             exit 0
           fi
           cp verified-images/MOTOR-development.hex firmware/MOTOR-development.hex
           cp verified-images/BRINGUP-development.hex firmware/BRINGUP-development.hex
-          if git diff --quiet -- firmware/MOTOR-development.hex firmware/BRINGUP-development.hex &&
-             git ls-files --error-unmatch firmware/MOTOR-development.hex firmware/BRINGUP-development.hex >/dev/null 2>&1; then
-            echo "Application images already current."
-            exit 0
-          fi
           cp verified-images/SHA256SUMS.txt firmware/SHA256SUMS.txt
           cp verified-images/README.txt firmware/BUILD-INFO.txt
           git add -f firmware/MOTOR-development.hex firmware/BRINGUP-development.hex
           git add firmware/SHA256SUMS.txt firmware/BUILD-INFO.txt
+          if git diff --cached --quiet; then
+            echo "Application images and provenance already current."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Publish compiled firmware application images"
-          git push origin HEAD:main
+          git push origin "HEAD:refs/heads/$branch"
