@@ -187,8 +187,7 @@ class Studio:
         for mode in (0,5):
             ttk.Label(self.motion_panels[mode],text="External STEP/DIR. Enable PC control to temporarily hand over to UART.").pack(side="left")
         pos=self.motion_panels[1]
-        ttk.Label(pos,text="Distance").pack(side="left")
-        ttk.Entry(pos,textvariable=self.relative_distance,width=7).pack(side="left",padx=3)
+        ttk.Label(pos,text="Absolute move").pack(side="left")
         unit=ttk.Combobox(pos,textvariable=self.motion_unit,values=units.UNITS,state="readonly",width=12)
         unit.pack(side="left");unit.bind("<<ComboboxSelected>>",lambda _:(self.position.set(""),self.relative_distance.set("")))
         ttk.Label(pos,text="Target").pack(side="left",padx=(8,2))
@@ -203,6 +202,9 @@ class Studio:
                 ttk.Label(panel,text="Duration (ms)").pack(side="left")
                 ttk.Entry(panel,textvariable=self.lease,width=8).pack(side="left",padx=4)
             else:ttk.Label(panel,text="Continuous until stopped; link loss does not stop it.").pack(side="left")
+            for direction,label in ((-1,"Reverse"),(1,"Forward")):
+                run_button=ttk.Button(panel,text=label,command=lambda m=mode,d=direction:self.quick_motion(m,d))
+                run_button.pack(side="left",padx=3);self.motion_buttons[mode].append(run_button)
             stop=ttk.Button(panel,text="Stop rotation",command=lambda m=mode:self.stop_motion(m))
             stop.pack(side="left",padx=4);self.motion_buttons[mode].append(stop)
         panel=self.motion_panels[4]
@@ -1150,7 +1152,7 @@ class Studio:
             hint="Fault {} / pending {} — ".format(s["faults"],r["pending_fault"])
             hint+=("calibration required." if s["faults"]==8 and not r["flags"]&8 else "open Diagnostics.")
         elif not ready:hint="Calibration or current feedback unavailable."
-        elif active:hint="Output ON — "+("tap direction buttons for steps; hold for jog." if serial_motion else "external STEP/DIR or selected torque control.")
+        elif active:hint="Output ON — "+("tap direction buttons for steps; hold for jog." if serial_motion else "use the selected mode controls below.")
         elif selected!=s.get("mode"):hint="Apply mode, then Enable / hold; or Enable PC control."
         else:hint="Output OFF — EN permission is not holding torque. Enable / hold, or Enable PC control for serial rotation."
         self.dashboard_hint.set(hint)
