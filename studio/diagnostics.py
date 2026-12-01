@@ -30,6 +30,22 @@ READS = (
     ("Timing",p.GET_TIMING,("current_peak","current_overruns","position_peak","position_overruns","command_peak","command_overruns")),
 )
 
+def adc_history(client, lines):
+    count,reason,total=client.read(p.ADC_HISTORY)
+    if count>16 or count>total:raise LinkError("Invalid ADC history size")
+    lines.extend(["Frozen ADC history: count={}, reason_mask={}, observations={}".format(count,reason,total),
+           "Reason bits: 1 DMA error, 2 DMA width, 8/16 DMA slot1/2 rail, 32 direct rail, 64 direct width. Zero means report-time capture.",
+           "Direct registers are sampled after DMA read; they may be from another conversion. PWM compares are register readback only. No energized qualification."])
+    labels=("tick_ms","timer_cycles_raw","dma_confb","dma_scale","dma_slot1","dma_slot2","direct0","direct1","direct2","compare_a_packed","compare_b_packed")
+    for i in range(count):
+        data=client.request(p.ADC_HISTORY_READ,bytes((i,)))
+        if len(data)!=p.ADC_HISTORY_ROW.size:raise LinkError("Invalid ADC history row size")
+        row=p.ADC_HISTORY_ROW.unpack(data)
+        lines.append("ADC[{}]: ".format(i)+", ".join("{}={}".format(k,v) for k,v in zip(labels,row))+", status={}, A0/A1={}/{}, B0/B1={}/{}".format((row[2]>>16)&7,row[9]&65535,row[9]>>16,row[10]&65535,row[10]>>16))
+    regs=("ADC_BGR","ADC_CR0","ADC_CR1","ADC_JQR","ADC_IFR","ADC_ICR","ADC_EXTTRIGGER1","ADC_JQRSTART","DMA_GLOBAL","DMA_CONFA","DMA_CONFB","DMA_SRC","DMA_DST","SYSCTRL0","PERI_CLKEN","TIM0_M23CR","TIM1_M23CR","TIM0_ADTR","TIM0_CNT","TIM1_CNT","TIM0_DTR","TIM1_DTR")
+    values=client.read(p.ADC_CAPTURE_REGS0)+client.read(p.ADC_CAPTURE_REGS1)
+    lines.append("Frozen ADC configuration: "+", ".join("{}=0x{:08X}".format(k,v) for k,v in zip(regs,values)))
+
 def collect_snapshot(client,current=0):
     lines=[];readings={};link_error=None;checks=None;limit=None
     for name,opcode,fields in READS:
@@ -78,6 +94,12 @@ def collect_snapshot(client,current=0):
         if opcode==p.GET_BENCH:
             flags=values[-1]
             lines.append("Hardware flags: raw_valid={}, calibrated_valid={}, EN_pin_high={}, ADC_valid={}".format(bool(flags&2),bool(flags&1),bool(flags&4),bool(flags&8)))
+    version=readings.get(p.HELLO,(0,0,0,0))
+    if link_error is None and version[:3]>=(0,1,31) and version[3]&p.CAP_DIAGNOSTIC_ONLY:
+        try:adc_history(client,lines)
+        except DeviceRejected as exc:lines.append("Frozen ADC capture unavailable: "+str(exc))
+        except LinkError as exc:
+            link_error=str(exc);lines.append("ADC history incomplete: "+link_error)
     # Compare two real samples in one report. Never synthesize a sample rate.
     if p.GET_BENCH in readings and link_error is None:
         try:

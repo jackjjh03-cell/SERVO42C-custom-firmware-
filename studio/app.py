@@ -441,7 +441,7 @@ class Studio:
         self.bench_tools=ttk.Frame(diagnostics)
         self.bench_capture_button=ttk.Button(self.bench_tools,text="Capture 5 s bench CSV",command=self.capture_bench_csv)
         self.bench_capture_button.pack(anchor="w",pady=4)
-        ttk.Label(self.bench_tools,text="Time-stamped host snapshots for comparison with scope measurements.",wraplength=700).pack(anchor="w")
+        ttk.Label(self.bench_tools,text="Copy full report includes frozen ADC history and register configuration on BRINGUP 0.1.31+. Copy before power cycling; no scope required.",wraplength=700).pack(anchor="w")
         self.diagnostic_details=ttk.Frame(diagnostics)
         self.diagnostic_details.pack(fill="x",pady=3)
         detail=tk.Text(self.diagnostic_details,height=4,wrap="word",background="#151a21",foreground="#d8e2f0",state="disabled")

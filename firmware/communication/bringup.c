@@ -61,3 +61,36 @@ size_t os_bench_event_reply(const os_bench_event *e,const uint8_t *in,size_t n,u
     os_wire_put32(out+19,e->scale);os_wire_put32(out+23,e->slot1);os_wire_put32(out+27,e->slot2);
     os_wire_put32(out+31,e->prior_samples);return os_frame_reply(in,out,29);
 }
+
+static bool rail(uint32_t v){return v==0u||v==4095u;}
+void os_adc_capture_add(os_adc_capture *c,const os_adc_record *r){
+    if(c->frozen)return;
+    c->rows[c->next]=*r;c->next=(c->next+1u)&(OS_ADC_HISTORY_COUNT-1u);
+    if(c->count<OS_ADC_HISTORY_COUNT)c->count++;
+    if(c->total!=UINT32_MAX)c->total++;
+    unsigned status=(r->dma_control>>16)&7u;
+    uint32_t reason=status!=5u?1u:
+        (r->scale>4095u||r->slot1>4095u||r->slot2>4095u?2u:0u)|
+        (rail(r->slot1)?8u:0u)|(rail(r->slot2)?16u:0u)|
+        (rail(r->direct1)||rail(r->direct2)?32u:0u)|
+        (r->direct0>4095u||r->direct1>4095u||r->direct2>4095u?64u:0u);
+    /* Low motor supply alone is recorded by lifetime stats, not a reason
+     * to discard all future history of actual rail/error incidents. */
+    if(reason){c->reason=reason;c->frozen=true;}
+}
+size_t os_adc_capture_reply(os_adc_capture *c,const uint8_t *in,size_t n,uint8_t *out){
+    if(!os_frame_valid(in,n))return 0;
+    out[6]=OS_BAD_LENGTH;
+    if(in[4]==OS_ADC_HISTORY&&!in[5]){
+        c->frozen=true;out[6]=OS_OK;
+        os_wire_put32(out+7,c->count);os_wire_put32(out+11,c->reason);os_wire_put32(out+15,c->total);
+        return os_frame_reply(in,out,13);
+    }
+    if(in[4]==OS_ADC_HISTORY_READ&&in[5]==1u){
+        if(!c->frozen||in[6]>=c->count){out[6]=OS_REJECTED;return os_frame_reply(in,out,1);}
+        unsigned index=(c->next+OS_ADC_HISTORY_COUNT-c->count+in[6])&(OS_ADC_HISTORY_COUNT-1u);
+        _Static_assert(sizeof(os_adc_record)==44,"ADC capture wire layout");
+        out[6]=OS_OK;os_wire_copy(out+7,&c->rows[index],44u);return os_frame_reply(in,out,45);
+    }
+    return os_frame_reply(in,out,1);
+}

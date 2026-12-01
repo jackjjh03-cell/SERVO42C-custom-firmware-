@@ -34,6 +34,28 @@ static os_bench bench;
 #if !OS_MOTOR_RUNTIME
 static volatile os_adc_stats adc_stats;
 static volatile os_bench_event bench_event;
+static os_adc_capture adc_history;
+static uint32_t capture_regs[22];
+static const uint32_t capture_addresses[]={
+    0x40002400u,0x40002404u,0x40002408u,0x4000244cu,0x400024b0u,0x400024b4u,
+    0x400024bcu,0x400024c8u,0x40021000u,0x40021010u,0x40021014u,
+    0x40021018u,0x4002101cu,0x40002000u,0x40002020u,0x40000c0cu,0x40000d0cu,
+    0x40000c20u,0x40000c04u,0x40000d04u,0x40000c30u,0x40000d30u};
+static void capture_configuration(void){
+    for(unsigned i=0;i<22u;i++)capture_regs[i]=REG(capture_addresses[i]);
+}
+static void capture_adc(unsigned status,uint32_t start,uint32_t s,uint32_t b,uint32_t a){
+    if(adc_history.frozen)return;
+    os_adc_record r={ticks,start,REG(0x40021014u),0,0,0,
+        REG(0x40002490u),REG(0x40002494u),REG(0x40002498u),
+        (REG(0x40000c3cu)&65535u)|(REG(0x40000c40u)<<16),
+        (REG(0x40000d3cu)&65535u)|(REG(0x40000d40u)<<16)};
+    /* Preserve status observed at IRQ entry, not a later status transition. */
+    r.dma_control=(r.dma_control&~0x70000u)|(status<<16);
+    if(status==5u){r.scale=s;r.slot1=b;r.slot2=a;}
+    os_adc_capture_add(&adc_history,&r);
+    if(adc_history.frozen)capture_configuration();
+}
 /* One-second passive full-rate startup benchmark; never opens the gate. */
 static uint32_t fast_reads,fast_encoder_ok,fast_math_ok,fast_backlogs,fast_checksum;
 static uint16_t fast_previous;
@@ -170,6 +192,7 @@ void current_irq(void){
         uint32_t s=dma_words.scale,a=dma_words.slot2,b=dma_words.slot1;
 #if !OS_MOTOR_RUNTIME
         os_bench_event_add(&bench_event,ticks,status,s,b,a,adc_samples);
+        capture_adc(status,start,s,b,a);
 #endif
         if(s<=4095u&&a<=4095u&&b<=4095u){
             sample=(os_adc_words){s,b,a};adc_valid=true;count(&adc_samples);
@@ -182,6 +205,7 @@ void current_irq(void){
         adc_valid=false;count(&adc_errors);
 #if !OS_MOTOR_RUNTIME
         os_bench_event_add(&bench_event,ticks,status,0,0,0,adc_samples);
+        capture_adc(status,start,0,0,0);
 #endif
     }
     (void)os_feedback_dma_complete(&io);
@@ -381,10 +405,21 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
             /* Acquisition image is read-only, even over a raw serial client. */
             len=0;
             if(os_frame_valid(in,n)){
+                if(in[4]==OS_ADC_HISTORY||in[4]==OS_ADC_HISTORY_READ){
+                    if(status==OS_BOARD_OK){
+                        if(in[4]==OS_ADC_HISTORY&&!in[5]&&!adc_history.frozen)capture_configuration();
+                        return os_adc_capture_reply(&adc_history,in,n,out);
+                    }
+                    out[6]=OS_UNSUPPORTED;return os_frame_reply(in,out,1);
+                }
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
+                case OS_ADC_CAPTURE_REGS0: case OS_ADC_CAPTURE_REGS1:
+                    if(status==OS_BOARD_OK&&adc_history.frozen)
+                        len=snapshot_reply(in,n,out,capture_regs+(in[4]==OS_ADC_CAPTURE_REGS1?11:0),44u);
+                    break;
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=30;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=31;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;

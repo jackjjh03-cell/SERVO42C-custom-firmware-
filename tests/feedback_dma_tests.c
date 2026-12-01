@@ -40,5 +40,23 @@ int main(void){fake f={0};os_board_io io={&f,read,write,0,0};
     assert(os_bench_dispatch(&c,&b,in,8,out)==56);assert(out[3]==17&&out[4]==0x8c&&out[5]==48&&out[7]==0x78&&out[10]==0x12&&out[47]==0&&out[48]==8&&out[53]==15);
     assert(os_crc16(out+2,52)==(uint16_t)(out[54]|((uint16_t)out[55]<<8)));
     in[6]^=1;assert(os_bench_dispatch(&c,&b,in,8,out)==0);
+    os_adc_capture capture={0};
+    os_adc_record row={.dma_control=5u<<16,.scale=1321,.slot1=2048,.slot2=2071,.direct0=1321,.direct1=2048,.direct2=2071};
+    for(unsigned i=0;i<30;i++){row.tick=i;os_adc_capture_add(&capture,&row);}
+    assert(capture.count==16&&!capture.frozen&&capture.total==30);
+    row.tick=30;row.slot1=row.slot2=row.direct1=row.direct2=4095;os_adc_capture_add(&capture,&row);
+    assert(capture.frozen&&capture.reason==56u&&capture.total==31);
+    row.tick=31;os_adc_capture_add(&capture,&row);assert(capture.total==31);
+    uint8_t req[9]={0xa5,0x5a,1,1,OS_ADC_HISTORY_READ,1,15,0,0};
+    crc=os_crc16(req+2,5);req[7]=(uint8_t)crc;req[8]=(uint8_t)(crc>>8);
+    assert(os_adc_capture_reply(&capture,req,9,out)==53&&out[6]==OS_OK&&os_wire_get32(out+7)==30);
+    req[6]=0;crc=os_crc16(req+2,5);req[7]=(uint8_t)crc;req[8]=(uint8_t)(crc>>8);
+    assert(os_adc_capture_reply(&capture,req,9,out)==53&&os_wire_get32(out+7)==15);
+    req[6]=16;crc=os_crc16(req+2,5);req[7]=(uint8_t)crc;req[8]=(uint8_t)(crc>>8);
+    assert(os_adc_capture_reply(&capture,req,9,out)==9&&out[6]==OS_REJECTED);
+    capture=(os_adc_capture){0};row.slot1=row.slot2=row.direct1=row.direct2=2048;row.scale=700;
+    os_adc_capture_add(&capture,&row);assert(!capture.frozen&&capture.count==1);
+    uint8_t meta[8]={0xa5,0x5a,1,1,OS_ADC_HISTORY,0,0,0};crc=os_crc16(meta+2,4);meta[6]=(uint8_t)crc;meta[7]=(uint8_t)(crc>>8);
+    assert(os_adc_capture_reply(&capture,meta,8,out)==21&&capture.frozen&&os_wire_get32(out+7)==1);
     puts("feedback DMA and diagnostics passed");return 0;
 }

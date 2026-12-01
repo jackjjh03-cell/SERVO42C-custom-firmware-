@@ -92,6 +92,21 @@ class DiagnosticsTests(unittest.TestCase):
         report=diagnostics.collect(Failed())
         self.assertIn('Sustained DMA completion backlog',report)
         self.assertIn('Wait ticks: 1210',report)
+    def test_frozen_history_in_copy_report(self):
+        class History(Fake):
+            def read(self,op):
+                if op==p.HELLO:return (0,1,31,p.CAP_DIAGNOSTIC_ONLY)
+                if op==p.ADC_HISTORY:return (2,56,33)
+                if op in (p.ADC_CAPTURE_REGS0,p.ADC_CAPTURE_REGS1):return tuple(range(11))
+                return super().read(op)
+            def request(self,op,payload):
+                assert op==p.ADC_HISTORY_READ
+                return p.ADC_HISTORY_ROW.pack(payload[0],100,5<<16,1321,4095,4095,1321,4095,4095,0,0)
+        report=diagnostics.collect(History())
+        self.assertIn("Frozen ADC history: count=2, reason_mask=56",report)
+        self.assertIn("ADC[1]",report)
+        self.assertIn("direct2=4095",report)
+        self.assertIn("ADC_JQR=0x00000003",report)
     def test_stop_on_transport_failure(self):
         c=Fake(True);report=diagnostics.collect(c)
         self.assertEqual(c.calls[-1],p.GET_DRIVE)

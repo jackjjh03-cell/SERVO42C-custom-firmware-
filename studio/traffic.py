@@ -46,8 +46,8 @@ class TrafficLog:
 @lru_cache(maxsize=1)
 def command_names():
     from .client import READ_FORMATS,WRITE_FORMATS,NO_PAYLOAD
-    codes=set(READ_FORMATS)|set(WRITE_FORMATS)|NO_PAYLOAD|{p.TEACH_CAPTURE,p.TRACE_READ}
-    return {value:name for name,value in vars(p).items() if type(value) is int and value in codes and (name.startswith(("GET_","SET_","CAL_","LUT_","TRACE_","TEACH_")) or name in ("HELLO","STATUS","ARM","ACK","DISABLE","SELECT_MODE","MOVE_ABS","CONFIRM_REFERENCE","SAVE_SETTINGS")) and not name in ("CAL_ACTIVE","CAL_READY","CAL_DONE","CAL_ABORTED","LUT_LEGACY","LUT_DIRTY","LUT_VERIFIED")}
+    codes=set(READ_FORMATS)|set(WRITE_FORMATS)|NO_PAYLOAD|{p.TEACH_CAPTURE,p.TRACE_READ,p.ADC_HISTORY_READ}
+    return {value:name for name,value in vars(p).items() if type(value) is int and value in codes and (name.startswith(("GET_","SET_","CAL_","LUT_","TRACE_","TEACH_","ADC_")) or name in ("HELLO","STATUS","ARM","ACK","DISABLE","SELECT_MODE","MOVE_ABS","CONFIRM_REFERENCE","SAVE_SETTINGS")) and not name in ("CAL_ACTIVE","CAL_READY","CAL_DONE","CAL_ABORTED","LUT_LEGACY","LUT_DIRTY","LUT_VERIFIED")}
 
 NAMES=command_names
 
