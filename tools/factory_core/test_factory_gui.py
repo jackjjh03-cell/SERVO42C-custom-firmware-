@@ -28,6 +28,7 @@ class Bench(Fake):
             elif v==4 and self.inhibited:self.inhibited=False;self.data[24]=self.data[31]=1
             else:return 0
             return 1
+        if op==0x30:return 65536
         if op==0xfd:
             self.writes.append((op,args));self.data[25]=2;return 1
         return super().exchange(op,args,n)
@@ -50,6 +51,8 @@ def main():
             if pred():return
         raise AssertionError("timeout "+str(labels()))
     wait(lambda:any("live read complete" in s for s in labels()))
+    wait(lambda:any("estimated speed" in s for s in labels()))
+    assert not c.writes,c.writes
     assert not c.writes,c.writes
     assert any(isinstance(w,ttk.Entry) and w.get()=="1200" for w in widgets(panel))
     button("Disable output").invoke()
