@@ -32,3 +32,7 @@ Or append `--dump` for a copyable report. The companion uses R02's 0x8D read-onl
 5. Only then introduce additional PC features while preserving the verified low-level control path.
 
 This is a deliberate change of architecture, not evidence that an untested motor image is working.
+
+## Integration with main Studio
+
+From the normal Studio connection bar, choose **Factory core** with the selected COM port (115200/E0). The factory protocol panel owns the port until closed; the custom framed-protocol connection is blocked while it is open. This is a first integration step, not a translation of every advanced control. Factory settings retain original units and writes are restricted to disabled, idle CR_UART. The ACC field uses the recovered raw 0xA4 setting; it is not assigned the custom Q11 gain semantics. No motor behavior, calibration, PWM timing or flash layout has been altered by this host-side integration.
