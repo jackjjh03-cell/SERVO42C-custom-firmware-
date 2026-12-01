@@ -1,6 +1,6 @@
 """Differential compiled control-loop checks without private board data.
 
-Compare unoptimized ABI 3 and optimized ABI 5 using a synthetic calibrated
+Compare unoptimized ABI 3 and optimized trajectory candidates using a synthetic calibrated
 LUT and identical scripted encoder/MMIO state. The interpreter instruction
 counts are NOT hardware cycle counts or proof of interrupt deadlines.
 """
@@ -45,7 +45,7 @@ def main():
         old,new,delta=peaks.get(name,(0,0,0))
         peaks[name]=(max(old,a[3]),max(new,b[3]),max(delta,b[3]-a[3]))
     def fixture():
-        # Zero the C global area so new ABI 5 guards are inactive; randomize
+        # Zero the C global area so new optional travel guards are inactive; randomize
         # the legacy workspace only, as an independent control regression.
         ram=bytearray(8192)
         ram[:0xa54]=rng.getrandbits(0xa54*8).to_bytes(0xa54,"little")

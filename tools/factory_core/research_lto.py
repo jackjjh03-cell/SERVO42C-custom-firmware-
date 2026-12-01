@@ -13,16 +13,18 @@ boundaries={"gpio_read_input_bit","display_three_lines","initialize_factory_data
     "read_enable_state","set_timer_output_field","factory_stop","menu_control_mode",
     "factory_timer_reload","factory_timer_start","timer_test_flag","timer_clear_flag",
     "uart_start_reply","auxiliary_timer_irq","factory_foreground_ui"}
-optional={"studio_limit_rebase","studio_limit_check","motion_timer_irq","factory_multiply64","factory_scaled_position",
+optional={"studio_limit_rebase","studio_limit_check"}
+control={"motion_timer_irq","factory_multiply64","factory_scaled_position",
     "factory_read_encoder","encoder_lut_read","pause_control_chain","clear_timer_output_field","reset_compare_values",
     "current_adc_irq","factory_irq_config"}
 # Only ABI 5 needs these extra hooks; do not perturb the verified ABI 3 size comparison.
-if (root/"factory/src/factory_limits.c").exists():boundaries.update(optional)
+if (root/"factory/src/factory_limits.c").exists():boundaries.update(optional|control)
+if (root/"factory/src/factory_profile.c").exists():boundaries.update(control)
 found=set()
 for path in (root/"factory/src").glob("*.c"):
     body=path.read_text()
     for name in sorted(boundaries):
-        pattern=r"(?m)^(?P<ret>(?:void|uint64_t|uint32_t|uint16_t|uint8_t|int32_t)\s+)"+name+r"\s*\([^;{}]*\)\s*\{"
+        pattern=r"(?m)^(?:__attribute__\(\(noinline\)\)\s+)?(?P<ret>(?:void|uint64_t|uint32_t|uint16_t|uint8_t|int32_t)\s+)"+name+r"\s*\([^;{}]*\)\s*\{"
         def decorate(m):
             found.add(name)
             return "__attribute__((used,noinline)) "+m[0]

@@ -9,7 +9,7 @@ def replace(root,relative,old,new):
     if body.count(old)!=1:raise RuntimeError("Unexpected factory source: "+relative+" / "+old[:80])
     p.write_text(body.replace(old,new,1),encoding="utf-8")
 
-def apply_experimental(root):
+def apply_experimental(root, include_limits=True):
     apply(root)
     src="factory/src/"
     # Extend the ABI only for this separately built research image.
@@ -131,6 +131,8 @@ uint32_t studio_prepare_move(uint32_t count,uint8_t rate){
  assert w.ram[latch]==1 and w.ram[0x13]==0 and word(0x10,2)==before
  print('PASS: experimental trapezoid/S-profile, exact finite pulses, active configuration refusal and stop-on-native-fault.')
 """)
+    if not include_limits:
+        return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
     replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
         """    if(index==0xfdu)return 0x00010005u;
@@ -296,4 +298,4 @@ uint32_t studio_limit_calibration_allowed(void){return !studio_limits.flags;}
  print('PASS: experimental calibrated travel capture, rebase, target breach, actual IRQ output gating and latched inhibit.')
 """)
 
-if __name__=="__main__":apply_experimental(Path(sys.argv[1]))
+if __name__=="__main__":apply_experimental(Path(sys.argv[1]), "--without-limits" not in sys.argv[2:])

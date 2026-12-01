@@ -20,7 +20,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [reference, selective-lto, boundary-lto]
+        include:
+          - variant: boundary-lto
+            limits: "no"
+          - variant: boundary-lto
+            limits: "yes"
+          - variant: selective-lto
+            limits: "no"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +46,7 @@ jobs:
       - name: Build experimental native trajectory image and model tests
         env:
           VARIANT: ${{ matrix.variant }}
+          LIMITS: ${{ matrix.limits }}
         run: |
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
@@ -49,7 +56,11 @@ jobs:
             cmake -S "$PWD/factory-reference" -B "$PWD/factory-reference/build/compare" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake
             cmake --build "$PWD/factory-reference/build/compare"
           fi
-          python3 tools/factory_core/apply_trajectory_research.py "$src"
+          if [ "$LIMITS" = no ]; then
+            python3 tools/factory_core/apply_trajectory_research.py "$src" --without-limits
+          else
+            python3 tools/factory_core/apply_trajectory_research.py "$src"
+          fi
           flags=''
           if [ "$VARIANT" != reference ]; then
             python3 tools/factory_core/research_lto.py "$src" "$VARIANT"
@@ -84,7 +95,7 @@ jobs:
           # Never publish an experimental application image.
       - uses: actions/upload-artifact@v4
         with:
-          name: trajectory-research-${{ matrix.variant }}
+          name: trajectory-research-${{ matrix.variant }}-limits-${{ matrix.limits }}
           path: trajectory-research/
           retention-days: 14
           if-no-files-found: error
