@@ -6,9 +6,9 @@ import json
 import csv
 from collections import deque
 try:
-    from .factory_motion import plan_increment
+    from .factory_motion import plan_increment, pulses_per_revolution
 except ImportError:
-    from factory_motion import plan_increment
+    from factory_motion import plan_increment, pulses_per_revolution
 
 FIELDS=("Control mode","UART baud","UART address","Microsteps","Current raw","Direction",
 "Enable mode","Protection","Interpolation","Auto display sleep","Alternate microsteps","Motor geometry",
@@ -89,7 +89,7 @@ class FactoryClient:
         signature=self.exchange(0x8d,[0xfe],4)
         if signature==0x4f533432:
             self.abi=self.exchange(0x8d,[0xfd],4)
-            if self.abi not in (0x00010001,0x00010002,0x00010003,0x00010004):
+            if self.abi not in (0x00010001,0x00010002,0x00010003,0x00010004,0x00010005):
                 raise IOError("Unsupported factory-core Studio ABI")
             self.interface="factory-core ABI "+str(self.abi&0xffff)
         elif signature==0xffffffff and self.exchange(0x8d,[0xff],4)==0xffffffff:
@@ -116,13 +116,13 @@ class FactoryClient:
         return data
     def pc_inhibited(self):
         self.identify()
-        if self.abi not in (0x00010002,0x00010003,0x00010004):raise ValueError("Factory-core ABI 2 required")
+        if self.abi not in (0x00010002,0x00010003,0x00010004,0x00010005):raise ValueError("Factory-core ABI 2 required")
         value=self.exchange(0x8d,[0xfc],4)
         if value not in (0,1):raise IOError("Invalid inhibit readback")
         return bool(value)
     def inhibit(self):
         self.identify()
-        if self.abi not in (0x00010002,0x00010003,0x00010004):raise ValueError("Factory-core ABI 2 required")
+        if self.abi not in (0x00010002,0x00010003,0x00010004,0x00010005):raise ValueError("Factory-core ABI 2 required")
         if self.exchange(0x8e,[0],1)!=1:raise IOError("Output inhibit rejected")
         if not self.pc_inhibited() or self.query(24)!=0 or self.exchange(0x3a,[],1)!=2:
             raise IOError("Output inhibit not confirmed; use independent stop")
@@ -143,8 +143,44 @@ class FactoryClient:
             if self.query(24)==1:return True
             time.sleep(.05)
         return False
+    def limit_state(self):
+        if getattr(self,"abi",0)!=0x00010005:return None
+        flags=self.exchange(0x8d,[0xf8],4)
+        lower=self.exchange(0x8d,[0xf7],4)
+        upper=self.exchange(0x8d,[0xf6],4)
+        observation=self.exchange(0x8d,[0xf5],4)
+        if flags>15 or self.exchange(0x8d,[0xf8],4)!=flags:
+            raise IOError("Travel limit state changed during readback")
+        if flags&2 and (not flags&1 or not 0<((upper-lower)&0xffffffff)<=0x40000000):
+            raise IOError("Invalid native travel window")
+        return flags,lower,upper,observation
+
+    def limit_action(self,action):
+        mode=self.identify()
+        if self.abi!=0x00010005 or action not in (5,6,7,8):
+            raise ValueError("Travel capture requires experimental ABI 5")
+        if not self.pc_inhibited() or self.query(24) or self.query(25):
+            raise ValueError("Disable output and stop motion before changing limits")
+        if self.exchange(0x8d,[0xfb],4)!=1:
+            raise ValueError("Establish Studio ownership first")
+        if action!=8:
+            if mode not in (1,2):raise ValueError("Select calibrated FOC or UART")
+            first=self.limit_state()
+            a=self.encoder_sample(mode)
+            time.sleep(.12)
+            b=self.encoder_sample(mode)
+            second=self.limit_state()
+            if a is None or b is None or abs(signed_delta48(b[1],a[1]))>2 or first[3]==second[3]:
+                raise ValueError("Stop the shaft at the endpoint and wait for fresh stationary encoder readings")
+        if self.exchange(0x8e,[action],1)!=1:
+            raise ValueError("Travel action refused; inspect calibration, endpoint order or latched fault")
+        state=self.limit_state()
+        if state[0]!={5:1,6:3,7:7,8:0}[action]:
+            raise IOError("Travel limit readback differs; no retry")
+        return state
+
     def profile_config(self):
-        if self.identify()!=2 or self.abi!=0x00010004:
+        if self.identify()!=2 or self.abi not in (0x00010004,0x00010005):
             raise ValueError("Trajectory configuration requires experimental ABI 4 in UART mode")
         raw=self.exchange(0x8d,[0xf9],4)
         if raw>>8>2 or (raw&255)>12:
@@ -163,7 +199,7 @@ class FactoryClient:
             raise IOError("Trajectory configuration readback differs")
     def start_increment(self,degrees,speed_raw,profile=None):
         # No automatic mode change, enable, retry or continuous velocity.
-        if self.identify()!=2 or self.abi not in (0x00010003,0x00010004):
+        if self.identify()!=2 or self.abi not in (0x00010003,0x00010004,0x00010005):
             raise ValueError("Select UART on factory-core ABI 3 before movement")
         if self.exchange(0x8d,[0xfb],4)!=1 or self.pc_inhibited():
             raise ValueError("Explicitly disable and enable via Studio first")
@@ -171,9 +207,22 @@ class FactoryClient:
         if any(self.query(i)!=v for i,v in required.items()) or self.exchange(0x3a,[],1)!=1:
             raise ValueError("Motor not ready, calibrated, protected, enabled and idle")
         args,count=plan_increment(degrees,self.query(11),self.query(3),speed_raw)
+        if self.abi==0x00010005:
+            flags,lower,upper,_=self.limit_state()
+            if flags&8:raise ValueError("Native travel fault latched")
+            if flags&4:
+                sample=self.encoder_sample(2)
+                if sample is None:raise ValueError("No calibrated position for travel check")
+                ppr=pulses_per_revolution(self.query(11),self.query(3))
+                distance=(count*65536+ppr-1)//ppr
+                current=sample[1]&0xffffffff
+                target=(current+(distance if args[0]&128 else -distance))&0xffffffff
+                width=(upper-lower)&0xffffffff
+                if ((current-lower)&0xffffffff)>width or ((target-lower)&0xffffffff)>width:
+                    raise ValueError("Requested increment exceeds the captured travel window")
         if profile is not None:
             self.configure_profile(*profile)
-        elif self.abi==0x00010004:
+        elif self.abi in (0x00010004,0x00010005):
             self.configure_profile(0,0)
         if self.exchange(0xfd,list(args),1)!=1:
             raise IOError("Native finite move rejected; no automatic retry")
@@ -183,12 +232,12 @@ class FactoryClient:
         # Factory refresh can re-enable after menu changes outside CR_UART.
         # Require the actual UART mode, not the EN label alone.
         mode=self.identify()
-        guarded=self.abi in (0x00010002,0x00010003,0x00010004) and self.pc_inhibited()
+        guarded=self.abi in (0x00010002,0x00010003,0x00010004,0x00010005) and self.pc_inhibited()
         if (not guarded and mode!=2) or any(self.query(i)!=0 for i in (24,25,31)) or self.exchange(0x3a,[],1)!=2:
             raise ValueError("Refused: select CR_UART, stop motion and disable the drive at the controller.")
     def stop_disable(self):
         mode=self.identify()
-        if self.abi in (0x00010002,0x00010003,0x00010004):
+        if self.abi in (0x00010002,0x00010003,0x00010004,0x00010005):
             self.inhibit();return
         if mode!=2:raise ValueError("Software stop is available in CR_UART only; use independent hardware stop in other modes.")
         # Disable first rather than waiting for a motion stop acknowledgement.
@@ -292,6 +341,7 @@ def gui(c, parent=None, on_close=None):
     dash=ttk.Frame(tabs,padding=12);tabs.add(dash,text="Dashboard")
     setup=ttk.Frame(tabs,padding=12);tabs.add(setup,text="Motor setup")
     trace=ttk.Frame(tabs,padding=12);tabs.add(trace,text="Live trace")
+    limit_tab=ttk.Frame(tabs,padding=12);tabs.add(limit_tab,text="Travel limits")
     diag=ttk.Frame(tabs,padding=12);tabs.add(diag,text="Diagnostics")
     metrics=ttk.Frame(dash);metrics.pack(fill="x",pady=(0,8))
     variables={}
@@ -327,6 +377,32 @@ def gui(c, parent=None, on_close=None):
     move_state=tk.StringVar(value="No move commanded")
     ttk.Label(dash,textvariable=move_state,wraplength=720).pack(anchor="w")
     motion_ready=False
+    limits_ready=False
+    limit_mode=0
+    limit_readback=tk.StringVar(value="Native travel limits unavailable until ABI 5 connects")
+    ttk.Label(limit_tab,text="Calibrated travel window",font=("TkDefaultFont",14,"bold")).pack(anchor="w",pady=4)
+    ttk.Label(limit_tab,text="Disable output. Move the shaft by hand to the lower calibrated-angle endpoint and capture it. Capture the upper endpoint, then arm the window from inside it.",wraplength=690).pack(anchor="w",pady=5)
+    ttk.Label(limit_tab,textvariable=limit_readback,wraplength=690).pack(anchor="w",pady=8)
+    limit_bar=ttk.Frame(limit_tab);limit_bar.pack(fill="x",pady=6)
+    ttk.Label(limit_tab,text="FOC/UART only. A reboot discards the limits. Software limits do not replace physical endstops or independent power removal. Leave stopping clearance.",wraplength=690).pack(anchor="w",pady=8)
+    def show_limits(state):
+        if state is None:
+            limit_readback.set("Native travel limits unavailable on this firmware");return
+        flags,lo,hi,_=state
+        name="Fault latched" if flags&8 else "Armed" if flags&4 else "Captured, not armed" if flags&2 else "Lower captured" if flags&1 else "Not configured"
+        span=" | window {:.3f}°".format(((hi-lo)&0xffffffff)*360.0/65536) if flags&2 else ""
+        limit_readback.set(name+span+(" | lower 0x{:08X}".format(lo) if flags&1 else "")+(" | upper 0x{:08X}".format(hi) if flags&2 else ""))
+    def change_limits(action):
+        if not healthy or not limits_ready or pending is not None:return
+        if action==8 and not messagebox.askyesno("Clear travel window","Clear captured limits and any travel fault? Output remains inhibited."):return
+        def work():return c.limit_action(action)
+        def done(state):
+            show_limits(state);status.set("Native travel limit action verified.")
+        submit(work,done,"Updating native travel limits…")
+    limit_buttons=[]
+    for action,label in ((5,"Capture lower"),(6,"Capture upper"),(7,"Arm limits"),(8,"Clear limits")):
+        b=ttk.Button(limit_bar,text=label,command=lambda a=action:change_limits(a),state="disabled")
+        b.pack(side="left",padx=3);limit_buttons.append((action,b))
     trace_label=tk.StringVar(value="Encoder position and estimated RPM: awaiting closed-loop samples")
     ttk.Label(dash,textvariable=trace_label,wraplength=690).pack(anchor="w",pady=4)
     tracebar=ttk.Frame(trace);tracebar.pack(fill="x")
@@ -457,10 +533,10 @@ def gui(c, parent=None, on_close=None):
                 variables[i].set(text)
     def read_full():
         data=c.report()
-        inhibited=c.pc_inhibited() if c.abi in (0x00010002,0x00010003,0x00010004) else None
+        inhibited=c.pc_inhibited() if c.abi in (0x00010002,0x00010003,0x00010004,0x00010005) else None
         return data,inhibited
     def display_full(result):
-        nonlocal healthy,motion_ready
+        nonlocal healthy,motion_ready,limits_ready,limit_mode
         data,inhibited=result
         cache[:]=data
         baseline.clear();baseline.update(configuration_values(data))
@@ -471,20 +547,22 @@ def gui(c, parent=None, on_close=None):
         mode_choice.set(modes[data[0]])
         mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
         healthy=True
-        motion_ready=(c.abi in (0x00010003,0x00010004) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
+        limit_mode=data[0];limits_ready=(c.abi==0x00010005 and inhibited and data[24]==0 and data[25]==0)
+        motion_ready=(c.abi in (0x00010003,0x00010004,0x00010005) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
         status.set(c.interface+" — live read complete; fields sampled sequentially.")
     def refresh():
         submit(read_full,display_full,"Reading controller…",True)
     def read_monitor():
         data={i:c.query(i) for i in set(variables)|{25}}
-        inhibited=c.exchange(0x8d,[0xfc],4) if c.abi in (0x00010002,0x00010003,0x00010004) else None
+        inhibited=c.exchange(0x8d,[0xfc],4) if c.abi in (0x00010002,0x00010003,0x00010004,0x00010005) else None
         if data[0] not in (0,1,2) or data[24] not in (0,1) or inhibited not in (None,0,1):
             raise IOError("Invalid controller monitor state")
-        return data,inhibited,c.encoder_sample(data[0])
+        return data,inhibited,c.encoder_sample(data[0]),c.limit_state()
     def monitor_done(result):
-        nonlocal motion_ready
-        data,inhibited,sample=result;render_fields(data);record_trace(sample,data)
-        motion_ready=(c.abi in (0x00010003,0x00010004) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
+        nonlocal motion_ready,limits_ready,limit_mode
+        data,inhibited,sample,limits=result;render_fields(data);record_trace(sample,data)
+        show_limits(limits);limit_mode=data[0];limits_ready=(c.abi==0x00010005 and inhibited and data[24]==0 and data[25]==0)
+        motion_ready=(c.abi in (0x00010003,0x00010004,0x00010005) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
         if data[25]:move_state.set("Native motion active")
         elif move_state.get()=="Native motion active" or move_state.get().startswith("Move accepted:"):move_state.set("Native motion idle — physical position not independently verified")
         mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
@@ -530,7 +608,7 @@ def gui(c, parent=None, on_close=None):
         if not messagebox.askyesno("Persistent configuration","Confirm output disabled and motor motion independently prevented. Apply {} changed settings? Each is verified; no automatic retries.".format(changed)):return
         def work():
             count,data=c.apply_configuration(draft,base)
-            inhibited=c.pc_inhibited() if c.abi in (0x00010002,0x00010003,0x00010004) else None
+            inhibited=c.pc_inhibited() if c.abi in (0x00010002,0x00010003,0x00010004,0x00010005) else None
             return count,(data,inhibited)
         def done(result):
             count,full=result;display_full(full)
@@ -547,7 +625,7 @@ def gui(c, parent=None, on_close=None):
             status.set("Enter 0–360 nonzero degrees and raw speed 1–127.");return
         if not messagebox.askyesno("Finite motor move","Experimental hardware. Confirm unloaded secured motor, clearance, current-limited supply and independent cutoff. Send one finite move?"):return
         profile=None
-        if c.abi==0x00010004:
+        if c.abi in (0x00010004,0x00010005):
             profile=(curves.index(curve_choice.get()),int(ramp_choice.get()).bit_length()-1)
         def work():return c.start_increment(angle,speed,profile)
         def done(count):
@@ -592,12 +670,14 @@ def gui(c, parent=None, on_close=None):
                 for var in variables.values():var.set("—")
                 mode_readback.set("PC inhibit: unknown")
             for b in controls:b.configure(state="normal")
-            if not healthy or getattr(c,"abi",0) not in (0x00010002,0x00010003,0x00010004):
+            if not healthy or getattr(c,"abi",0) not in (0x00010002,0x00010003,0x00010004,0x00010005):
                 mode_button.configure(state="disabled");enable_button.configure(state="disabled")
             if stop_queued:stop()
         for b in (reverse_button,forward_button):b.configure(state="normal" if healthy and motion_ready and pending is None else "disabled")
-        profile_state="readonly" if healthy and motion_ready and pending is None and getattr(c,"abi",0)==0x00010004 else "disabled"
+        profile_state="readonly" if healthy and motion_ready and pending is None and getattr(c,"abi",0) in (0x00010004,0x00010005) else "disabled"
         curve_box.configure(state=profile_state);ramp_box.configure(state=profile_state)
+        for action,b in limit_buttons:
+            b.configure(state="normal" if healthy and limits_ready and pending is None and (action==8 or limit_mode in (1,2)) else "disabled")
         if pending is None and healthy and time.monotonic()-last_poll>=1.0:
             last_poll=time.monotonic()
             pending=(worker.submit(read_monitor),monitor_done)
