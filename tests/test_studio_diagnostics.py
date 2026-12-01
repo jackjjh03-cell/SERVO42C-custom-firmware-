@@ -36,6 +36,15 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("BRINGUP (diagnostic only)",report)
         self.assertIn("slot1_rail_samples=2",report)
         self.assertIn("both gates clear, compares inactive",report)
+    def test_passive_fast_benchmark(self):
+        class Fast(Fake):
+            def read(self,op):
+                if op==p.GET_FAST_BENCH:return (1000,2400,19999,19999,19999,1800,0,0,1234)
+                return super().read(op)
+        report=diagnostics.collect(Fast())
+        self.assertIn("19999 ADC IRQ/s",report)
+        self.assertIn("peak 1800 / 2400 cycles",report)
+        self.assertIn("not energized FOC qualification",report)
     def test_bench_capture(self):
         class Bench(Fake):
             def read(self,op):

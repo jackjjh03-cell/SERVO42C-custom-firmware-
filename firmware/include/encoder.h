@@ -13,6 +13,8 @@ os_encoder_result os_mt6816_decode(uint16_t word,uint16_t *angle);
 os_encoder_result os_mt6816_read(const os_encoder_bus *bus,uint16_t *angle);
 /* Original HC32 SPI register transport, requires separately validated bus init. */
 os_encoder_bus os_hc32_encoder_bus(void);
+/* Direct target hot path: same SPI transactions and validation as the portable bus. */
+os_encoder_result os_hc32_encoder_read(uint16_t *angle);
 typedef struct { int64_t position; uint16_t previous; bool initialized; } os_encoder_tracker;
 void os_encoder_reset(os_encoder_tracker *t);
 /* Input is a CALIBRATED 16-bit angle from the factory-compatible LUT. */

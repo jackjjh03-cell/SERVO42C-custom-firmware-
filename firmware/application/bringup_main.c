@@ -34,6 +34,11 @@ static os_bench bench;
 #if !OS_MOTOR_RUNTIME
 static volatile os_adc_stats adc_stats;
 static volatile os_bench_event bench_event;
+/* One-second passive full-rate startup benchmark; never opens the gate. */
+static uint32_t fast_reads,fast_encoder_ok,fast_math_ok,fast_backlogs,fast_checksum;
+static uint16_t fast_previous;
+static os_timing_stat fast_timing;
+static bool fast_window(void){return ticks>=100u&&ticks<1100u&&fast_reads<50000u;}
 #endif
 static os_calibration_check calibration;
 /* Read-only acquisition registers, for diagnosis without opening the power stage. */
@@ -53,10 +58,10 @@ static size_t calibration_reply(const uint8_t *in,size_t n,uint8_t *out){
     os_wire_put16(out+15,calibration.reverse);os_wire_put16(out+17,calibration.flat);
     out[19]=calibration.flags;return os_frame_reply(in,out,14);
 }
-static os_encoder_bus encoder;
+static uint32_t fast_budget;
 static bool input_enabled(void){return os_effective_enable(&run,os_enable_permission(session.enable_high,(REG(0x40020d44u)&128u)!=0u));}
 static void read_encoder(void){
-    uint16_t raw=0,angle=0;os_encoder_result er=os_mt6816_read(&encoder,&raw);
+    uint16_t raw=0,angle=0;os_encoder_result er=os_hc32_encoder_read(&raw);
     bench.flags=(uint8_t)(bench.flags&~3u);bench.encoder_status=(uint8_t)er;
     if(er==OS_ENC_OK){bench.raw_angle=raw;bench.flags|=2u;
         if(calibration.flags==(OS_CAL_MARKERS|OS_CAL_WINDING)&&os_hc32_calibrated_angle(raw,&angle)){bench.cal_angle=angle;bench.flags|=1u;}
@@ -77,7 +82,8 @@ static uint32_t timing_start(void){(void)REG(0xe000e010u);return REG(0xe000e018u
 static bool timing_end(unsigned index,uint32_t start){
     bool wrapped=(REG(0xe000e010u)&0x10000u)!=0u;
     uint32_t end=REG(0xe000e018u);
-    return os_timing_record(&timing[index],REG(0xe000e014u)+1u,start,end,wrapped);
+    uint32_t period=REG(0xe000e014u)+1u;
+    return os_timing_record_limit(&timing[index],period,index?period:fast_budget,start,end,wrapped);
 }
 static size_t timing_reply(const uint8_t *in,size_t n,uint8_t *out){
     if(!os_frame_valid(in,n))return 0;
@@ -148,6 +154,8 @@ static uint32_t clock_hz(void){
 void current_irq(void){
 #if OS_MOTOR_RUNTIME
     uint32_t start=timing_start();
+#else
+    (void)REG(0xe000e010u);uint32_t start=REG(0xe000e018u);
 #endif
     /* An NVIC request can remain pending after a completion was cleared.
      * STAT=0 means no new DMA completion, not an electrical failure.
@@ -156,8 +164,8 @@ void current_irq(void){
     if(!status)return;
 #if OS_MOTOR_RUNTIME
     bool fast=run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE);
-#else
-    bool fast=false;
+ #else
+    bool fast=fast_window();
 #endif
     if(!fast)os_feedback_dma_pause(&io);
     /* Read the completed DMA words before acknowledging completion. */
@@ -196,7 +204,7 @@ void current_irq(void){
      * Process it immediately; repeated backlog means no sustainable margin.
      * Genuine DMA error states are handled by the next IRQ, not mislabelled
      * as timing. Full-rate protection is maintained throughout. */
-    bool late=timing_end(0,start);
+    bool late=fast&&timing_end(0,start);
     if(run.drive.pending_fault&OS_F_ELECTRICAL){
         /* Preserve the triggering sample; do not mistake a later normal
          * idle reading for the cause of the original electrical fault. */
@@ -211,6 +219,31 @@ void current_irq(void){
     }else current_backlog=0;
     if(trace.running&&(!run.gate.enabled||run.drive.pending_fault))trace.unqualified=true;
     fast=run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE);
+#else
+    if(fast){
+        ++fast_reads;
+        read_encoder();
+        if(bench.flags&2u){
+            ++fast_encoder_ok;
+            /* Missing LUT is expected on erased units. Raw angle scaled to
+             * 16 bits is ONLY a timing workload, never motor authorization. */
+            uint16_t angle=(bench.flags&1u)?bench.cal_angle:(uint16_t)(bench.raw_angle<<2);
+            uint16_t phase=os_electrical_phase(angle,fast_previous,fast_encoder_ok>1u,100,run.drive.cfg.geometry);
+            fast_previous=angle;
+            os_pair fb;os_pwm_compare pwm;
+            if(os_drive_feedback(&run.drive,adc_valid,(uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1,&fb)&&
+               os_current_step(fb,(os_pair){0,100},os_sine_q14(phase),os_sine_q14((uint16_t)(phase+256u)),
+                   run.drive.cfg.current_gain_q11,(uint16_t)sample.scale,run.drive.cfg.compare_limit,&pwm)){
+                ++fast_math_ok;
+                /* Consume calculated values without writing any PWM register. */
+                fast_checksum+=(uint32_t)pwm.a0+pwm.a1+pwm.b0+pwm.b1;
+            }
+        }
+        if(((REG(0x40021014u)>>16)&7u)!=0u)++fast_backlogs;
+        bool wrapped=(REG(0xe000e010u)&0x10000u)!=0u;
+        uint32_t end=REG(0xe000e018u);
+        (void)os_timing_record_limit(&fast_timing,REG(0xe000e014u)+1u,fast_budget,start,end,wrapped);
+    }
 #endif
     if(!fast){os_feedback_dma_pause(&io);REG(0xe000e280u)=1u<<4;}
 }
@@ -228,8 +261,9 @@ void systick_irq(void){
     bench.ms=ticks;bench.adc_samples=adc_samples;bench.adc_errors=adc_errors;
     bench.uart_dropped=uart.dropped;bench.scale=(uint16_t)sample.scale;
     bench.slot1=(uint16_t)sample.slot1;bench.slot2=(uint16_t)sample.slot2;
-    bench.flags=(uint8_t)(fresh?8u:0u);
-    read_encoder();bench.pulse=(uint16_t)REG(0x40003000u);
+    bench.flags=(uint8_t)((bench.flags&3u)|(fresh?8u:0u));
+    if(!fast_window())read_encoder();
+    bench.pulse=(uint16_t)REG(0x40003000u);
     if(REG(0x40020d44u)&128u)bench.flags|=4u;
     bool en=input_enabled();
     if(fresh||failed)os_run_adc(&run,&io,en,(bench.flags&1u)!=0u,bench.cal_angle,!failed&&adc_valid,bench.scale,bench.slot2,bench.slot1);
@@ -349,7 +383,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=6;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=7;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -359,6 +393,14 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 case OS_GET_ADC_STATS: {
                     m=lock();os_adc_stats snapshot=adc_stats;unlock(m);
                     len=os_adc_stats_reply(&snapshot,in,n,out);break;
+                }
+                case OS_GET_FAST_BENCH: {
+                    out[6]=OS_OK;
+                    const uint32_t values[]={ticks>=1100u?1000u:ticks>100u?ticks-100u:0u,
+                        fast_budget,fast_reads,fast_encoder_ok,fast_math_ok,fast_timing.peak,
+                        fast_timing.overruns,fast_backlogs,fast_checksum};
+                    for(unsigned i=0;i<sizeof values/sizeof values[0];i++)os_wire_put32(out+7u+i*4u,values[i]);
+                    len=os_frame_reply(in,out,37);break;
                 }
                 case OS_GET_BENCH_EVENT: {
                     m=lock();os_bench_event snapshot=bench_event;unlock(m);
@@ -404,7 +446,7 @@ void os_target_main(void){
     uint32_t hz=clock_hz();bench.core_hz=hz;
     if(hz<1000000u||hz>48000000u)os_target_panic();
     if(!os_uart_init(&uart,&io,hz>>((REG(0x40002000u)>>11)&3u),115200u))os_target_panic();
-    encoder=os_hc32_encoder_bus();
+    fast_budget=hz/20000u;
     bool oled=os_oled_init(&io,hz>>((REG(0x40002000u)>>11)&3u));
     os_oled_buttons buttons={0};unsigned page=0;uint32_t display_tick=0,button_tick=0;
 #if OS_MOTOR_RUNTIME
@@ -470,7 +512,7 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=6;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=7;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
@@ -482,7 +524,7 @@ void os_target_main(void){
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
             /* ARM/CAL_START starts with inactive compares. Restore full-rate
              * feedback before releasing the serialized command. */
-            if(len&&out[6]==OS_OK&&(in[4]==OS_CAL_START||in[4]==OS_ARM)){failure[0]=0;current_backlog=0;}
+            if(len&&out[6]==OS_OK&&(in[4]==OS_CAL_START||in[4]==OS_ARM)){failure[0]=0;current_backlog=0;timing[0]=(os_timing_stat){0};}
             if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
             if(len)(void)os_uart_send(&uart,&io,out,len);
             /* Save pauses SysTick, so do not mix flash maintenance with command timing. */

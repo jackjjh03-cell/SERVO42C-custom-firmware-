@@ -120,3 +120,5 @@ See the [hardware reference](../docs/hardware.md), [protocol](../docs/protocol.m
 | Display sleep / stock interpolation | Not exposed as factory toggles; custom display and motion profiles |
 
 Factory menu current uses a raw value of menu index × 200, and factory PWM torque is a separate compare cap. These are not a verified amperes conversion for the custom feedback path. Studio deliberately exposes actual raw control limits, rather than implying a calibrated amp rating. Hardware current-sense scaling must be established before adding an amp-valued current selector.
+
+0.1.7 adds a passive full-rate BRINGUP startup benchmark and a nominal 50 us MOTOR current-loop deadline at 48 MHz (2400 cycles). FOC and closed-loop UART continue acquiring a calibrated encoder angle on every full-rate ADC interrupt; no intentional rate reduction. These are design targets, not measured performance guarantees.

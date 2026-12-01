@@ -25,6 +25,7 @@ READS = (
     ("ADC lifetime statistics",p.GET_ADC_STATS,("samples","low_scale_samples","slot1_rail_samples","slot2_rail_samples","scale_min","scale_max","slot1_min","slot1_max","slot2_min","slot2_max")),
     ("First BRINGUP acquisition anomaly",p.GET_BENCH_EVENT,("reason_mask","controller_tick_ms","dma_status","scale_raw","slot1_raw","slot2_raw","prior_samples")),
     ("PWM inhibit registers",p.GET_INHIBIT_REGS,("gate_a","gate_b","compare_a0","compare_a1","compare_b0","compare_b1","adc_sequence","dma_source")),
+    ("Passive full-rate benchmark",p.GET_FAST_BENCH,("window_ms","budget_cycles","irq_count","encoder_ok","math_ok","peak_cycles","deadline_misses","dma_backlogs","shadow_checksum")),
     ("Timing",p.GET_TIMING,("current_peak","current_overruns","position_peak","position_overruns","command_peak","command_overruns")),
 )
 
@@ -58,8 +59,14 @@ def collect_snapshot(client,current=0):
             inactive=not ((values[0]|values[1])&0x1000) and all((v&65535)==1200 for v in values[2:6])
             lines.append("PWM register check: "+("both gates clear, compares inactive" if inactive else "UNEXPECTED gate/compare readback; stop testing"))
             lines.append("Register readback only; not a physical output measurement.")
+        if opcode==p.GET_FAST_BENCH:
+            ms,budget,count,enc,math,peak,late,backlog,_=values
+            if ms==1000 and budget:
+                lines.append("Passive benchmark: {} ADC IRQ/s, {} successful encoder reads, {} shadow current calculations; peak {} / {} cycles, {} deadline misses, {} DMA backlogs.".format(count,enc,math,peak,budget,late,backlog))
+                lines.append("Output inhibited; this is a diagnostic workload, not energized FOC qualification.")
+            else:lines.append("Passive full-rate benchmark not complete or unavailable.")
         if opcode==p.GET_FAILURE:
-            reasons={0:'None captured',1:'DMA transfer error',2:'ADC result outside 12-bit range',3:'ADC scale below minimum',4:'Electrical current or PWM protection',5:'Encoder protection',6:'Current ISR exceeded 1 ms',7:'Sustained DMA completion backlog',8:'Calibration acquisition/tick freshness failure',9:'Calibration position, timing or output protection',10:'Position ISR exceeded 1 ms',11:'Command handler exceeded 1 ms',12:'Current feedback ADC saturated (rail reading)'}
+            reasons={0:'None captured',1:'DMA transfer error',2:'ADC result outside 12-bit range',3:'ADC scale below minimum',4:'Electrical current or PWM protection',5:'Encoder protection',6:'Current ISR exceeded its nominal 20 kHz deadline (0.1.7+; 1 ms on older builds)',7:'Sustained DMA completion backlog',8:'Calibration acquisition/tick freshness failure',9:'Calibration position, timing or output protection',10:'Position ISR exceeded 1 ms',11:'Command handler exceeded 1 ms',12:'Current feedback ADC saturated (rail reading)'}
             lines.append('First failure: '+reasons.get(values[0],'Unknown reason {}'.format(values[0])))
             if values[0]:lines.append('Failure sweep knot: {} | Wait ticks: {} | ADC completions since position tick: {}'.format(values[8]>>16,values[8]&65535,values[9]))
         if opcode==p.GET_BENCH:

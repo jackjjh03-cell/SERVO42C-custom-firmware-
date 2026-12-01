@@ -23,6 +23,7 @@ size_t os_adc_stats_reply(const os_adc_stats *s,const uint8_t *in,size_t n,uint8
 /* First anomalous completed or failed acquisition, retained until reset.
  * Raw words are meaningful only when DMA status is 5. */
 #define OS_GET_BENCH_EVENT 56u
+#define OS_GET_FAST_BENCH 57u
 typedef struct {uint32_t reason,tick,dma_status,scale,slot1,slot2,prior_samples;} os_bench_event;
 void os_bench_event_add(volatile os_bench_event *e,uint32_t tick,uint32_t status,uint32_t scale,uint32_t slot1,uint32_t slot2,uint32_t prior_samples);
 size_t os_bench_event_reply(const os_bench_event *e,const uint8_t *in,size_t n,uint8_t *out);

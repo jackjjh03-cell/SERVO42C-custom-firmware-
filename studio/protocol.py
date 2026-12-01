@@ -123,3 +123,6 @@ INHIBIT_REGS_DATA = struct.Struct('<8I')
 
 GET_BENCH_EVENT = 56
 BENCH_EVENT_DATA = struct.Struct('<7I')
+
+GET_FAST_BENCH = 57
+FAST_BENCH_DATA = struct.Struct('<9I') # passive full-rate startup timing, no PWM writes

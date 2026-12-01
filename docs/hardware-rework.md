@@ -46,3 +46,5 @@ Mode persistence adds a version-3 custom settings record for non-default modes. 
 ## Scope-assisted diagnostic testing
 
 See [BRINGUP scope and capture procedure](bringup-scope.md) for passive measurement comparisons and Studio exports. BRINGUP does not generate energized test PWM or write arbitrary registers.
+
+0.1.7 preserves the factory full-rate FOC SPI/angle/current loop, with direct target SPI transactions and parity/magnet checks. MOTOR now checks the nominal 20 kHz execution deadline instead of a 1 ms current ISR limit; position and command timing still use 1 ms. Full-rate timing resets on explicit arm/sweep. Equal-priority ISR and serialized command interference, actual rate and measured energized margin remain physical qualification requirements. BRINGUP startup benchmark never writes calculated compares.

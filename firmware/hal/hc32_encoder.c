@@ -18,3 +18,17 @@ static bool exchange(void *context,uint8_t tx,uint8_t *rx){
 }
 static void select(void *context,bool active){(void)context;SPI_SELECT=active?0u:1u;}
 os_encoder_bus os_hc32_encoder_bus(void){return (os_encoder_bus){0,exchange,select};}
+
+/* Avoid eight indirect bus callbacks per FOC sample. Keep the same command,
+ * dummy-byte, CS order, timeout bound and parity/magnet validation. */
+static inline bool pair(uint8_t command,uint8_t dummy,uint8_t *value){
+    uint8_t discard;
+    SPI_SELECT=0;
+    bool ok=exchange(0,command,&discard)&&exchange(0,dummy,value);
+    SPI_SELECT=1;return ok;
+}
+os_encoder_result os_hc32_encoder_read(uint16_t *angle){
+    uint8_t hi,lo;
+    if(!pair(0x83,0x55,&hi)||!pair(0x84,0xa0,&lo))return OS_ENC_TIMEOUT;
+    return os_mt6816_decode((uint16_t)(((uint16_t)hi<<8)|lo),angle);
+}

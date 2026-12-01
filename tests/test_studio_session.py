@@ -27,6 +27,7 @@ class SessionTests(unittest.TestCase):
     def test_read_only_handshake(self):
         c=Fake();self.assertEqual(probe(c),(None,(0,1,1,0),({'state':0},{'flags':0})))
         self.assertEqual(probe(Fake(version=(0,1,2,0)))[1],(0,1,2,0))
+        self.assertEqual(probe(Fake(version=(0,1,7,0)))[1],(0,1,7,0))
         with self.assertRaises(LinkError):probe(Fake(version=(2,0,0,0)))
     def test_diagnostic_image(self):
         c=Fake(version=(0,1,1,p.CAP_DIAGNOSTIC_ONLY))
