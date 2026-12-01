@@ -754,6 +754,7 @@ class Studio:
             port=serial.Serial(port=None,baudrate=115200,timeout=0.5,write_timeout=0.5)
             port.dtr=False;port.rts=False;port.port=device;port.open()
             client=FactoryClient(port)
+            client.identify()
             # The panel owns the serial handle until closed. Custom Studio
             # remains disconnected and cannot send commands to that port.
             def released():
@@ -761,7 +762,7 @@ class Studio:
                 self.connection_text.set("DISCONNECTED")
                 self.message.set("Factory-core session closed; motor state not inferred.")
             self.factory_window=gui(client,parent=self.root,on_close=released)
-            self.connection_text.set("FACTORY CORE — separate protocol")
+            self.connection_text.set("FACTORY CORE — "+client.interface)
         except Exception as exc:
             if port is not None:port.close()
             self.message.set("Factory-core connection failed: "+str(exc))
