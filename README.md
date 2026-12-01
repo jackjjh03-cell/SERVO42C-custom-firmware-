@@ -89,6 +89,8 @@ The [SERVO42C Bench Tester](tools/SERVO42C_Bench_Tester/) is a standalone Arduin
 
 Project-authored code and documentation are available under the [MIT license](LICENSE). This project is not affiliated with Makerbase. Factory firmware research is maintained separately in the [firmware reconstruction repository](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation); see [NOTICE](NOTICE.md).
 
-## Factory-core baseline (hardware-rework)
+## Factory-based development direction (hardware-rework)
 
-The [factory-core recovery baseline](tools/factory_core/README.md) retains the pinned R02 factory-derived motor, calibration and persistence implementation and has a separate legacy-protocol PC companion. The [factory-core application directory](firmware/factory-core/) is intentionally separate from the custom firmware images. Restore a verified same-board stock backup before changing layouts. Neither candidate is a hardware-qualified release.
+The [factory-core recovery baseline](tools/factory_core/README.md) is the motor-control foundation for the next development iteration. It retains the pinned R02 factory-derived motor, startup, calibration, timing and persistence implementation; only the Studio interface is extended. The normal Studio connection bar provides an explicit Factory core protocol choice. The existing independently implemented MOTOR/BRINGUP source and images remain available as experimental comparison and diagnostic builds, not the preferred basis for further motor-control changes.
+
+The [factory-core application directory](firmware/factory-core/) has a different flash layout from the custom MOTOR. Restore a verified same-board stock backup before changing layouts. The original factory PID uses Q9, while the previous custom implementation uses Q12. Do not copy raw values between them. Neither candidate is a hardware-qualified release. The factory-based application must be verified to calibrate, save, hold and move safely before additional controller-side motion features are released.
