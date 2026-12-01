@@ -23,6 +23,46 @@ int main(void){
     assert(os_acknowledge(&c));assert(c.position_lost);assert(!os_arm(&c));
     setup(&c,&s);s.critical=OS_F_ELECTRICAL;tick(&c,&s,1);assert(c.state==OS_FAULT);
     assert(c.faults&OS_F_ELECTRICAL);os_disable(&c);assert(c.state==OS_FAULT);
+    /* All protection policies: stall and following are independent, and
+     * travel violation remains a hard trip when limits are enabled. */
+    for(unsigned policy=OS_MONITOR;policy<=OS_PROTECT;policy++){
+        for(unsigned kind=0;kind<2;kind++){
+            setup(&c,&s);c.cfg.policy=(uint8_t)policy;
+            s.target=kind?5000:3000;s.load_permille=kind?0:950;
+            const uint32_t expected=kind?OS_F_FOLLOW:OS_F_STALL;
+            tick(&c,&s,c.cfg.dwell_ms-1);assert(!c.observed&&!c.faults&&c.state==OS_ACTIVE);
+            tick(&c,&s,1);assert(c.observed==expected);
+            assert(c.warnings==(policy==OS_MONITOR?0:expected));
+            assert(c.faults==(policy==OS_PROTECT?expected:0));
+            assert(c.state==(policy==OS_PROTECT?OS_FAULT:OS_ACTIVE));
+            if(policy==OS_PROTECT){
+                s=healthy();tick(&c,&s,100);assert(c.state==OS_FAULT&&!os_acknowledge(&c));
+                s.enable_input=false;tick(&c,&s,100);assert(os_acknowledge(&c));
+                assert(c.position_lost&&!os_arm(&c));
+            }
+        }
+        setup(&c,&s);c.cfg.policy=(uint8_t)policy;
+        c.limits=(os_limits){-100,100,true};s.reference_valid=true;s.actual=101;
+        tick(&c,&s,1);assert(c.faults==OS_F_TRAVEL&&c.state==OS_FAULT);
+        s=healthy();s.enable_input=false;tick(&c,&s,100);assert(os_acknowledge(&c));
+        assert(c.position_lost&&!os_arm(&c));
+    }
+    /* Critical bits trip regardless of monitor policy. Reference loss
+     * blocks position, velocity, jog, torque and open-loop motion. */
+    for(unsigned mode=OS_POSITION;mode<=OS_OPEN_LOOP;mode++){
+        os_init(&c);c.hal_validated=true;c.mode=(os_mode)mode;
+        s=healthy();s.reference_valid=true;tick(&c,&s,100);assert(os_arm(&c));
+        s.reference_valid=false;tick(&c,&s,1);assert(c.faults==OS_F_REFERENCE&&c.state==OS_FAULT);
+    }
+    for(unsigned bit=OS_F_ENCODER;bit<=OS_F_REFERENCE;bit<<=1){
+        setup(&c,&s);s.critical=(uint8_t)bit;tick(&c,&s,1);
+        assert(c.faults==bit&&c.state==OS_FAULT&&c.position_lost);
+        s.enable_input=false;tick(&c,&s,100);assert(!os_acknowledge(&c));
+        s.critical=0;tick(&c,&s,99);assert(!os_acknowledge(&c));
+        tick(&c,&s,1);assert(os_acknowledge(&c)&&!os_arm(&c));
+    }
+    setup(&c,&s);s.feedback_valid=false;s.critical=OS_F_ELECTRICAL|OS_F_TIMING;
+    tick(&c,&s,1);assert(c.faults==(OS_F_ENCODER|OS_F_ELECTRICAL|OS_F_TIMING));
     assert(os_crc16((const uint8_t*)"123456789",9)==0x29b1);
     uint8_t req[8]={0xa5,0x5a,1,42,OS_HELLO,0,0,0},out[OS_FRAME_MAX];
     uint16_t crc=os_crc16(req+2,4);req[6]=(uint8_t)crc;req[7]=(uint8_t)(crc>>8);

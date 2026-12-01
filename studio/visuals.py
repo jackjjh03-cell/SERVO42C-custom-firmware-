@@ -101,7 +101,7 @@ def storage_blockers(status,run,program=False):
 
 def next_action(status,run):
     if not run["flags"]&4:
-        return "Current feedback unavailable. Copy full report before attempting motion."
+        return "Current feedback unavailable: check motor supply and Diagnostics before attempting motion."
     if status["faults"]&~72 or run["pending_fault"]:
         return "Controller fault. Disable output and copy full report."
     if not run["flags"]&8 or status["faults"]&8:
