@@ -1659,7 +1659,7 @@ class Studio:
         try:
             current=int(self.cal_current.get()); sweep=Sweep(int(self.cal_hysteresis.get()))
             if not 1<=current<=(3000 if self.device_version and self.device_version[:3]>=(0,1,13) else 2047): raise ValueError("Enter a positive calibration current within the configured limit.")
-            if self.cal_ready_limit is not None and current>self.cal_ready_limit:raise ValueError("Calibration current exceeds last configured motor current. Read settings or choose Use motor current.")
+            # The worker rechecks the live limit; never block Start on a cached limit.
         except ValueError as exc:
             self.message.set(str(exc));return
         if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back at current command {} (not calibrated mA). Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available. With EN Hold selected, external EN is ignored.".format(current)):
