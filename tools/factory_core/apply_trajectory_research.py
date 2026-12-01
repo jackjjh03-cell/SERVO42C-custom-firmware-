@@ -131,4 +131,142 @@ uint32_t studio_prepare_move(uint32_t count,uint8_t rate){
  assert w.ram[latch]==1 and w.ram[0x13]==0 and word(0x10,2)==before
  print('PASS: experimental trapezoid/S-profile, exact finite pulses, active configuration refusal and stop-on-native-fault.')
 """)
+    # Calibrated travel-limit research, same volatile ownership as trajectories.
+    replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
+        """    if(index==0xfdu)return 0x00010005u;
+    if(index>=0xf5u && index<=0xf8u){
+        extern uint32_t studio_limit_read(uint32_t);
+        return studio_limit_read(index);
+    }""")
+    replace(root,src+"sysinfo.c",'text(rows[2],"Core ABI4");','text(rows[2],"Core ABI5");')
+    replace(root,src+"commands.c","extern uint32_t studio_prepare_move(uint32_t count, uint8_t rate);",
+        """extern uint32_t studio_prepare_move(uint32_t count, uint8_t rate);
+extern uint32_t studio_limit_command(uint32_t action);
+extern uint32_t studio_limit_allows_enable(void);""")
+    replace(root,src+"commands.c","        }else if(v==4 && studio_inhibit && !magnet_lock && !MOTION_MODE &&",
+        """        }else if(v>=5 && v<=8 && studio_owned && studio_inhibit &&
+                 !RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)) && !MOTION_MODE){
+            result=studio_limit_command(v);
+        }else if(v==4 && studio_limit_allows_enable() && studio_inhibit && !magnet_lock && !MOTION_MODE &&""")
+    replace(root,src+"control_flow.c","void factory_refresh_mode(void) {",
+        """extern uint32_t studio_limit_rebase(void);
+void factory_refresh_mode(void) {""")
+    replace(root,src+"control_flow.c","        set_timer_output_field();",
+        """        if(studio_limit_rebase()){
+        set_timer_output_field();""")
+    replace(root,src+"control_flow.c","        RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=1;\n    }\n    else {",
+        """        RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=1;
+        return;
+        }
+    }
+    {""")
+    replace(root,src+"motion_controller.c","static inline uint32_t round_q9(uint32_t raw) {",
+        """extern uint32_t studio_limit_check(uint32_t measured,uint32_t commanded);
+static inline uint32_t round_q9(uint32_t raw) {""")
+    replace(root,src+"motion_controller.c","        if ((int32_t)abs_word((uint32_t)(POSITION->encoder-POSITION->previous_encoder))<30",
+        """        if(!studio_limit_check((uint32_t)POSITION->encoder,(uint32_t)POSITION->interpolated_target)){
+            /* Use the original native stall shutdown sequence. Keep ADC DMA
+             * masked, stop command progression and latch the PC inhibit. */
+            pause_control_chain();
+            clear_timer_output_field();
+            reset_compare_values();
+            fault_indicator_write(1);
+            RAM32(0x40005814u)=0xfeu;
+            return;
+        }
+        if ((int32_t)abs_word((uint32_t)(POSITION->encoder-POSITION->previous_encoder))<30""")
+    replace(root,src+"encoder.c","extern uint32_t factory_read_encoder(void);",
+        """extern uint32_t factory_read_encoder(void);
+extern volatile uint32_t studio_limit_observations;""")
+    replace(root,src+"encoder.c","    RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_HIGH))=high;\n}",
+        """    RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_HIGH))=high;
+    ++studio_limit_observations;
+}""")
+    replace(root,src+"calibration_work.c","uint32_t factory_calibrate(uint32_t unused) {",
+        """extern uint32_t studio_limit_calibration_allowed(void);
+uint32_t factory_calibrate(uint32_t unused) {
+    if(!studio_limit_calibration_allowed())return 0;""")
+    (root/"factory/include/factory_limits.h").write_bytes((source/"factory_limits.h").read_bytes())
+    module=(source/"factory_limits.c").read_text(encoding="utf-8")
+    (root/"factory/src/factory_limits.c").write_text(module+"""
+#include "factory_layout.h"
+extern volatile uint8_t studio_inhibit;
+FactoryLimits studio_limits;
+volatile uint32_t studio_limit_observations;
+static uint32_t last_capture_observation;
+static uint32_t calibrated(void){
+    return LIVE->control_mode && !RAM8(WORK_RAM(WS_ENCODER_STATUS)) &&
+        RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) &&
+        RAM16(WORK_RAM(WS_CALIBRATION_KNOT_VALID))==1 &&
+        RAM16(WORK_RAM(WS_CALIBRATION_LUT_VALID))==1;
+}
+static void latch_limit(void){
+    studio_limits.flags|=FACTORY_LIMIT_FAULT;
+    studio_inhibit=1;
+    RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=0;
+    RAM8(WORK_RAM(WS_UART_MOTION_STATE))=0;
+    RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=0;
+}
+uint32_t studio_limit_read(uint32_t index){
+    if(index==0xf8u)return studio_limits.flags;
+    if(index==0xf7u)return studio_limits.lower;
+    if(index==0xf6u)return studio_limits.upper;
+    return studio_limit_observations;
+}
+uint32_t studio_limit_command(uint32_t action){
+    if(action!=8u){
+        if(!calibrated() || !studio_limit_observations ||
+           studio_limit_observations==last_capture_observation)return 0;
+        last_capture_observation=studio_limit_observations;
+    }
+    return factory_limits_capture(&studio_limits,(uint8_t)action,
+                                  RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW)));
+}
+uint32_t studio_limit_allows_enable(void){
+    if(studio_limits.flags&FACTORY_LIMIT_FAULT)return 0;
+    if(!(studio_limits.flags&FACTORY_LIMIT_ARMED))return 1;
+    return calibrated() && inside(&studio_limits,RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW)));
+}
+uint32_t studio_limit_rebase(void){
+    if(!(studio_limits.flags&FACTORY_LIMIT_ARMED))return !(studio_limits.flags&FACTORY_LIMIT_FAULT);
+    if(calibrated() && factory_limits_rebase(&studio_limits,RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW)),
+                (uint16_t)RAM32(WORK_RAM(WS_FEEDBACK_POSITION_LOW))))return 1;
+    latch_limit();return 0;
+}
+uint32_t studio_limit_check(uint32_t measured,uint32_t commanded){
+    if(factory_limits_check(&studio_limits,measured,commanded))return 1;
+    latch_limit();return 0;
+}
+uint32_t studio_limit_calibration_allowed(void){return !studio_limits.flags;}
+""",encoding="utf-8")
+    replace(root,"tools/test_sysinfo.py","  if idx==0xfd:want=0x00010004",
+        """  if idx==0xfd:want=0x00010005
+  if idx==0xf8:want=w.ram[syms['studio_limits']-BASE+12]
+  if idx in (0xf7,0xf6):
+   o=syms['studio_limits']-BASE+(0 if idx==0xf7 else 4)
+   want=int.from_bytes(w.ram[o:o+4],'little')
+  if idx==0xf5:
+   o=syms['studio_limit_observations']-BASE
+   want=int.from_bytes(w.ram[o:o+4],'little')""")
+    anchor=" print('PASS: experimental trapezoid/S-profile, exact finite pulses, active configuration refusal and stop-on-native-fault.')"
+    replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ # Native disabled capture, wrap-safe rebase and fault latch.
+ w.ram[owner]=w.ram[latch]=1;w.ram[0x5e2]=0;w.ram[0x13]=0;w.ram[0x649]=0
+ obs=syms['studio_limit_observations']-BASE
+ def observation(position):
+  put(w.ram,obs,word(obs)+1,4);put(w.ram,0x638,position&0xffffffff,4)
+ observation(0xffff0000)
+ assert command(0x8e,5)==1
+ assert command(0x8e,6)==0 # require a new encoder observation
+ observation(0x10000);assert command(0x8e,6)==1
+ observation(0xfffffff0);assert command(0x8e,7)==1
+ put(w.ram,0x690,16,4)
+ w.execute(addr('studio_limit_rebase'));assert w.r[0]==1
+ w.r[:2]=[16,0x10000];w.execute(addr('studio_limit_check'));assert w.r[0]==1
+ w.r[:2]=[16,0x10001];w.execute(addr('studio_limit_check'));assert w.r[0]==0
+ assert w.ram[latch]==1 and w.ram[0x5e2]==0
+ assert command(0x8e,4)==0 and command(0x8e,8)==1
+ print('PASS: experimental calibrated travel capture, rebase, target breach and latched inhibit.')
+""")
+
 if __name__=="__main__":apply_experimental(Path(sys.argv[1]))

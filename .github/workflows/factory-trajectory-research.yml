@@ -6,6 +6,7 @@ on:
       - '.github/workflows/factory-trajectory-research.yml'
       - 'tools/factory_core/apply_trajectory_research.py'
       - 'tools/factory_core/factory_profile.*'
+      - 'tools/factory_core/factory_limits.*'
       - 'tools/factory_core/research_lto.py'
   workflow_dispatch:
 jobs:

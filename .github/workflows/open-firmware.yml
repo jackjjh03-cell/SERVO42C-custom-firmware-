@@ -26,6 +26,12 @@ jobs:
           /tmp/factory-profile-test
           clang --target=arm-none-eabi -mcpu=cortex-m0plus -mthumb -Oz -ffreestanding -fno-builtin -Wall -Wextra -Werror -c tools/factory_core/factory_profile.c -o /tmp/factory-profile.o
           size /tmp/factory-profile.o
+      - name: Test native calibrated travel limits
+        run: |
+          clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=undefined,address tools/factory_core/factory_limits.c tools/factory_core/test_factory_limits.c -o /tmp/factory-limits-test
+          /tmp/factory-limits-test
+          clang --target=arm-none-eabi -mcpu=cortex-m0plus -mthumb -Oz -ffreestanding -fno-builtin -Wall -Wextra -Werror -c tools/factory_core/factory_limits.c -o /tmp/factory-limits.o
+          size /tmp/factory-limits.o
 
       - name: Check Cortex-M0+ memory budgets
         run: python3 tests/test_link_budget.py
