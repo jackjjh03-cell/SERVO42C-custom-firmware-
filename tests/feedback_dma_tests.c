@@ -9,17 +9,23 @@ static void write(void *p,uint32_t a,uint32_t v){fake *f=p;if(a==0x40021018u||a=
 int main(void){fake f={0};os_board_io io={&f,read,write,0,0};
     os_feedback_dma_start(&io,0x20000100u);
     assert(read(&f,0x40021018u)==0x40002490u&&read(&f,0x4002101cu)==0x20000100u);
-    assert(read(&f,0x40021010u)==0x92020000u&&read(&f,0x40021014u)==0x08e80001u);
+    assert(read(&f,0x40021010u)==0x92020000u&&read(&f,0x40021014u)==0x08f80001u);
     assert(read(&f,0x40000c20u)==0x81u&&read(&f,0x40000c0cu)==1u);
     assert(read(&f,0x400024bcu)&1u); /* JQR TIM0 trigger, not just the timer master signal */
     write(&f,0x40021014u,read(&f,0x40021014u)|0x50000u);
     assert(os_feedback_dma_complete(&io));assert(!os_feedback_dma_complete(&io));
-    os_feedback_dma_pause(&io);assert(!(read(&f,0x40021014u)&0x80000u));
+    for(unsigned status=1;status<=7;status++){
+        if(status==5)continue;
+        write(&f,0x40021014u,read(&f,0x40021014u)|(status<<16));
+        assert(!os_feedback_dma_complete(&io));
+        assert((read(&f,0x40021014u)&0x1f0000u)==0x180000u);
+    }
+    os_feedback_dma_pause(&io);assert(!(read(&f,0x40021014u)&0x180000u));
     assert(!(read(&f,0x400024bcu)&1u));assert(read(&f,0x40000c0cu)&1u);
-    os_feedback_dma_rearm(&io);assert(read(&f,0x40021014u)&0x80000u);assert(read(&f,0x400024bcu)&1u);
+    os_feedback_dma_rearm(&io);assert(read(&f,0x40021014u)&0x180000u);assert(read(&f,0x400024bcu)&1u);
     write(&f,0x40021014u,read(&f,0x40021014u)|0x50000u);
     os_feedback_dma_rearm(&io);assert(os_feedback_dma_complete(&io));
-    os_feedback_dma_stop(&io);assert(!(read(&f,0x40021010u)&0x80000000u));assert(!(read(&f,0x40021014u)&0x80000u));assert(!(read(&f,0x400024bcu)&1u));
+    os_feedback_dma_stop(&io);assert(!(read(&f,0x40021010u)&0x80000000u));assert(!(read(&f,0x40021014u)&0x180000u));assert(!(read(&f,0x400024bcu)&1u));
     os_feedback_dma_start(&io,0x20000100u);assert(read(&f,0x400024bcu)&1u);
     os_controller c;os_init(&c);os_bench b={.ms=0x12345678,.core_hz=48000000,.adc_samples=99,.raw_angle=16383,.offset1=2048,.offset2=2000,.flags=15};
     uint8_t in[8]={0xa5,0x5a,1,17,12,0,0,0},out[56];uint16_t crc=os_crc16(in+2,4);in[6]=(uint8_t)crc;in[7]=(uint8_t)(crc>>8);

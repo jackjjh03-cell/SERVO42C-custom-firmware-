@@ -14,7 +14,7 @@ void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool
     os_pair fb;os_pwm_compare p;
     bool healthy=os_run_feedback(r,io,enable,valid,scale,slot2,slot1,&fb);
     if(!raw_valid)r->drive.pending_fault|=OS_F_ENCODER;
-    if(!enable||(!r->gate.enabled&&(!healthy||s->wait<=OS_CAL_ALIGN_MS))||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
+    if(!enable||(!r->gate.enabled&&(!healthy||s->wait<=OS_CAL_GATE_OPEN_WAIT))||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
     if(!healthy){
         /* PWM blanked by shared admission. Discard any partial knot and
          * settle again before sampling after a recovered shallow dip. */
@@ -23,7 +23,7 @@ void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool
     }
     /* Priming is feedback-only. Do not run a nonzero command through the
      * regulator until the power stage is explicitly opened by os_cal_tick. */
-    if(!r->gate.enabled)return;
+    if(!r->gate.enabled||s->wait>OS_CAL_ALIGN_MS)return;
     /* Factory calibration selects Q11 gain 286. Never increase a lower
      * configured gain, current request, PWM limit or protection threshold. */
     uint16_t gain=r->drive.cfg.current_gain_q11>286u?286u:r->drive.cfg.current_gain_q11;
@@ -39,13 +39,14 @@ void os_cal_tick(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bo
     int32_t d=raw_delta(s->previous,raw);
     if(!raw_valid||d*4>(int32_t)r->drive.cfg.max_encoder_delta||d*4<-(int32_t)r->drive.cfg.max_encoder_delta)r->drive.pending_fault|=OS_F_ENCODER;
     s->last_tick=now;s->previous=raw;
-    if(!r->enable||(!r->gate.enabled&&s->wait<=OS_CAL_ALIGN_MS)||r->drive.pending_fault||r->drive.inhibit_requested||
+    if(!r->enable||(!r->gate.enabled&&s->wait<=OS_CAL_GATE_OPEN_WAIT)||r->drive.pending_fault||r->drive.inhibit_requested||
        (uint32_t)(now-s->deadline)<0x80000000u||now-s->contact>=500u){os_cal_stop(s,r,io,false);return;}
     if(!r->adc_good||(s->flags&OS_CAL_READY))return;
     if(s->wait){
         /* 500 healthy full-rate milliseconds with inactive compares and ongoing host contact before
-         * opening the power stage. No PWM update is permitted during priming. */
-        if(--s->wait==OS_CAL_ALIGN_MS&&!os_gate_open(&r->gate,io,true)){
+         * opening the power stage. Keep inactive compares for another 20 ms
+         * after gate enable, while validating every ADC acquisition. */
+        if(--s->wait==OS_CAL_GATE_OPEN_WAIT&&!os_gate_open(&r->gate,io,true)){
             r->drive.pending_fault|=OS_F_ELECTRICAL;os_cal_stop(s,r,io,false);
         }
         return;

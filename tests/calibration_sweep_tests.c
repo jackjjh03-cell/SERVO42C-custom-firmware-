@@ -55,6 +55,10 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
             ++t;if(i%100u==99u)assert(cmd(&s,&r,&io,t,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(&s,&r,&io,t,os_cal_window_fresh(&s,20),true,16380);
         }
         assert(r.gate.enabled);
+        for(unsigned i=0;i<OS_CAL_GATE_SETTLE_MS;i++){
+            for(unsigned j=0;j<20;j++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);for(unsigned k=2;k<6;k++)assert(m.regs[k]==1200u);}
+            ++t;assert(cmd(&s,&r,&io,t,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(&s,&r,&io,t,true,true,16380);
+        }
         os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);
         assert(m.regs[2]<1200u&&m.regs[3]==1200u&&m.regs[4]==1200u&&m.regs[5]==1200u);
         assert(cmd(&s,&r,&io,t,OS_CAL_STEP,0)==OS_REJECTED);
@@ -72,7 +76,7 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     }
     /* Circular trimmed mean removes one high and one low outlier. */
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
-    {uint32_t t0=0;for(unsigned i=0;i<1700u;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,16380);if(t0%100u==0)assert(cmd(&s,&r,&io,t0,OS_CAL_STATUS,0)==OS_OK);}
+    {uint32_t t0=0;for(unsigned i=0;i<OS_CAL_START_WAIT;i++){os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,16380);if(t0%100u==0)assert(cmd(&s,&r,&io,t0,OS_CAL_STATUS,0)==OS_OK);}
     for(unsigned i=0;i<102u;i++){uint16_t v=i==1u?4u:i==2u?16372u:16380u;os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);os_cal_tick(&s,&r,&io,++t0,true,true,v);if(t0%100u==0)assert(cmd(&s,&r,&io,t0,OS_CAL_STATUS,0)==OS_OK);}
     assert(s.flags==(OS_CAL_ACTIVE|OS_CAL_READY)&&s.raw==16380u);os_cal_stop(&s,&r,&io,false);}
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
@@ -111,10 +115,22 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     assert(r.gate.enabled&&r.adc_good);
     for(unsigned i=0;i<3;i++)os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
     assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.drive.pending_fault==OS_F_ELECTRICAL);
+    /* Gate-on qualification: the historical rail sample cannot be ignored,
+     * including when the gate has opened but no nonzero PWM was commanded. */
+    init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
+    for(unsigned i=1;i<=OS_CAL_PRIME_MS;i++){
+        for(unsigned j=0;j<20;j++)os_cal_adc(&s,&r,&io,true,true,true,1321,2048,2048);
+        if(i%100u==0)assert(cmd(&s,&r,&io,i,OS_CAL_STATUS,0)==OS_OK);
+        os_cal_tick(&s,&r,&io,i,true,true,16380);
+    }
+    assert(r.gate.enabled&&s.wait==OS_CAL_GATE_OPEN_WAIT);
+    for(unsigned j=2;j<6;j++)assert(m.regs[j]==1200u);
+    os_cal_adc(&s,&r,&io,true,true,true,1321,4095,4095);
+    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.drive.pending_fault==OS_F_ELECTRICAL);
     /* A recovered shallow dip while collecting a knot must discard the
      * partial sample window, not contaminate the calibration table. */
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
-    for(unsigned i=1;i<=1705;i++){
+    for(unsigned i=1;i<=OS_CAL_START_WAIT+5;i++){
         for(unsigned j=0;j<20;j++)os_cal_adc(&s,&r,&io,true,true,true,1321,2048,2048);
         if(i%100u==0)assert(cmd(&s,&r,&io,i,OS_CAL_STATUS,0)==OS_OK);
         os_cal_tick(&s,&r,&io,i,true,true,16380);

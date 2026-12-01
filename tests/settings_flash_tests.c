@@ -21,6 +21,9 @@ int main(void){mock m={0};os_flash f={&m,read_reg,write_reg,read_byte,erase_trig
     m.fail=true;assert(!io.program(io.ctx,0,2,0x1234)&&f.stage==8&&f.address==OS_SETTINGS_SLOT0+2&&f.expected==0x1234);assert(!io.erase(io.ctx,0)&&f.stage==6&&f.address==OS_SETTINGS_SLOT0);m.fail=false;
     os_controller c;os_init(&c);os_settings s={c.cfg,c.pid_cfg,c.motion_cfg,{-100,100,true},{16,1000,500,2048,300,25,false,600},0,0,0},out;uint32_t gen;unsigned slot;
     assert(os_settings_save(&io,&s));assert(os_settings_load(&io,&out,&gen,&slot)&&gen==1&&out.limits.minimum==-100);
+    /* Factory exits deep standby without changing WAIT. */
+    m.ctrl=0x204u;assert(os_flash_prepare_timing(&f,48000000u)&&m.ctrl==4u);
+    assert(io.erase(io.ctx,1)&&m.ctrl==4u);
     /* Reported CR=0x204: WAIT=1, OP=0, DPSTB_EN=1. Neither
      * the standby bit nor the wait-state field is an erase admission test. */
     m.ctrl=0x204u;m.standby_sticky=true;

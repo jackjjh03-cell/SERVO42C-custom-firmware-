@@ -12,7 +12,7 @@
  * configures IRQ 4 before starting, and leaves both power-stage gates closed. */
 void os_feedback_dma_start(const os_board_io *io,uint32_t destination){
     F(0x40000c30u,0x1000u,0);F(0x40000d30u,0x1000u,0);
-    F(0x40002404u,0x8000u,0);F(0x40021014u,0xf0000u,0);F(0x400024b4u,0x20u,0);
+    F(0x40002404u,0x8000u,0);F(0x40021014u,0x1f0000u,0);F(0x400024b4u,0x20u,0);
     /* JQR external trigger 1: TIM0. Factory adc_interrupt_mask(1,1).
      * Without this, a startup conversion can complete but periodic PWM-triggered
      * acquisitions never arrive. Enable only after DMA is configured. */
@@ -27,20 +27,21 @@ void os_feedback_dma_start(const os_board_io *io,uint32_t destination){
     W(0x40021018u,0x40002490u);W(0x4002101cu,destination);
     F(0x40021014u,0x70000u,0);F(0x40021000u,0x80000000u,0x80000000u);
     F(0x40021010u,0x80000000u,0x80000000u);
-    F(0x40021014u,0x80000u,0x80000u);F(0x400024bcu,1u,1u);F(0x40000c0cu,1u,1u);
+    F(0x40021014u,0x180000u,0x180000u);F(0x400024bcu,1u,1u);F(0x40000c0cu,1u,1u);
 }
-/* CONFB bit19 is FIS_IE (interrupt enable), not the DMA channel enable.
- * Stop new timer-triggered ADC sequences as well as masking completions. */
-void os_feedback_dma_pause(const os_board_io *io){F(0x400024bcu,1u,0);F(0x40021014u,0x80000u,0);}
+/* CONFB bits 19/20 are completion/error interrupt enables, not the DMA
+ * channel enable. Receive transfer errors immediately instead of waiting
+ * for the next position tick with stale PWM. Mask both during idle pause. */
+void os_feedback_dma_pause(const os_board_io *io){F(0x400024bcu,1u,0);F(0x40021014u,0x180000u,0);}
 void os_feedback_dma_rearm(const os_board_io *io){
-    if(!(R(0x40021014u)&0x80000u)){
+    if((R(0x40021014u)&0x180000u)!=0x180000u){
         F(0x40021014u,0x70000u,0);F(0x400024b4u,0x20u,0);
-        F(0x40021014u,0x80000u,0x80000u);F(0x400024bcu,1u,1u);
+        F(0x40021014u,0x180000u,0x180000u);F(0x400024bcu,1u,1u);
     }
 }
 void os_feedback_dma_stop(const os_board_io *io){
     F(0x400024bcu,1u,0);F(0x40021010u,0x80000000u,0);
-    F(0x40021014u,0x80000u,0);F(0x40021014u,0x70000u,0);F(0x400024b4u,0x20u,0);
+    F(0x40021014u,0x180000u,0);F(0x40021014u,0x70000u,0);F(0x400024b4u,0x20u,0);
 }
 bool os_feedback_dma_complete(const os_board_io *io){
     bool done=((R(0x40021014u)>>16)&7u)==5u;
