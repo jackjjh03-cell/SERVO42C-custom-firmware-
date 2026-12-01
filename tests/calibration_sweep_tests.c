@@ -23,8 +23,8 @@ static void init(os_cal_sweep *s,os_run *r,const os_board_io *io,uint8_t geometr
 }
 static void settle(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t *tick,uint16_t raw){
     for(unsigned i=0;i<2100u&&(s->flags&OS_CAL_ACTIVE)&&!(s->flags&OS_CAL_READY);i++){
-        os_cal_adc(s,r,io,true,true,true,2000,2048,2048);
-        ++*tick;if(*tick%100u==0)assert(cmd(s,r,io,*tick,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(s,r,io,*tick,true,true,raw);
+        for(unsigned sample=0;sample<20u;sample++)os_cal_adc(s,r,io,true,true,true,2000,2048,2048);
+        ++*tick;if(*tick%100u==0)assert(cmd(s,r,io,*tick,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(s,r,io,*tick,os_cal_window_fresh(s,20),true,raw);
     }
     assert(s->flags&OS_CAL_READY);
 }
@@ -48,7 +48,7 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
         assert(!os_cal_window_fresh(&s,0)&&!os_cal_window_fresh(&s,1)&&os_cal_window_fresh(&s,2));
         for(unsigned i=1;i<OS_CAL_PRIME_MS;i++){
             assert(!r.gate.enabled);
-            os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);
+            for(unsigned sample=0;sample<20u;sample++)os_cal_adc(&s,&r,&io,true,true,true,2000,2048,2048);
             assert(!r.gate.enabled);
             for(unsigned j=2;j<6;j++)assert(m.regs[j]==1200u);
             ++t;if(i%100u==99u)assert(cmd(&s,&r,&io,t,OS_CAL_STATUS,0)==OS_OK);os_cal_tick(&s,&r,&io,t,os_cal_window_fresh(&s,20),true,16380);

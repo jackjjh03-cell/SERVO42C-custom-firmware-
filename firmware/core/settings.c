@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "protocol.h"
+_Static_assert(sizeof(os_drive_config)==14u && offsetof(os_drive_config,geometry)==10u && offsetof(os_drive_config,reverse)==11u && offsetof(os_drive_config,trip_limit)==12u,"drive settings wire layout");
 #define MAGIC 0x3156534fu
 #define COMMIT 0xa55au
 static void w16(uint8_t **p,uint16_t x){os_wire_put16(*p,x);*p+=2;}
@@ -20,7 +21,7 @@ static unsigned encode(uint8_t *buf,const os_settings *s,uint32_t gen){
     os_wire_copy(p,&s->pid,OS_PID_WIRE_BYTES);p+=OS_PID_WIRE_BYTES;
     os_wire_copy(p,&s->motion,OS_MOTION_WIRE_BYTES);p+=OS_MOTION_WIRE_BYTES;
     w32(&p,(uint32_t)s->limits.minimum);w32(&p,(uint32_t)s->limits.maximum);*p++=(uint8_t)s->limits.enabled;
-    const os_drive_config *d=&s->drive;w16(&p,d->microsteps);w16(&p,d->max_encoder_delta);w16(&p,d->phase_limit);w16(&p,d->current_gain_q11);w16(&p,d->compare_limit);*p++=d->geometry;*p++=(uint8_t)d->reverse;w16(&p,d->trip_limit);*p++=s->enable_high;
+    os_wire_copy(p,&s->drive,sizeof s->drive);p+=sizeof s->drive;*p++=s->enable_high;
     if(len==OS_SETTINGS_BYTES){w32(&p,s->calibration_crc);*p++=s->calibration_state;*p++=s->mode;}
     w16(&p,os_crc16(buf,len-4u));w16(&p,COMMIT);return len;
 }
@@ -34,7 +35,8 @@ static bool decode(const uint8_t *buf,os_settings *s,uint32_t *gen){
     os_wire_copy(&s->pid,p,OS_PID_WIRE_BYTES);p+=OS_PID_WIRE_BYTES;
     os_wire_copy(&s->motion,p,OS_MOTION_WIRE_BYTES);p+=OS_MOTION_WIRE_BYTES;
     s->limits.minimum=(int32_t)r32(&p);s->limits.maximum=(int32_t)r32(&p);uint8_t enabled=*p++;if(enabled>1u)return false;s->limits.enabled=enabled!=0u;
-    os_drive_config *d=&s->drive;d->microsteps=r16(&p);d->max_encoder_delta=r16(&p);d->phase_limit=r16(&p);d->current_gain_q11=r16(&p);d->compare_limit=r16(&p);d->geometry=*p++;uint8_t reverse=*p++;if(reverse>1u)return false;d->reverse=reverse!=0u;d->trip_limit=r16(&p);s->enable_high=*p++;
+    if(p[11]>1u)return false;
+    os_wire_copy(&s->drive,p,sizeof s->drive);p+=sizeof s->drive;s->enable_high=*p++;
     s->calibration_state=OS_CAL_LEGACY;s->calibration_crc=0;s->mode=OS_STEP_DIR;
     if(version>=2u){s->calibration_crc=r32(&p);s->calibration_state=*p++;s->mode=*p;
         if(version==2u&&(s->mode!=OS_STEP_DIR||s->calibration_state==OS_CAL_LEGACY))return false;}

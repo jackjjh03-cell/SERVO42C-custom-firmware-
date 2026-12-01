@@ -79,8 +79,7 @@ uint16_t os_cal_blockers(const os_cal_sweep *s,const os_run *r,bool raw_valid){
         ((c->faults&~(uint32_t)(OS_F_ENCODER|OS_F_REFERENCE))?1024u:0u) |
         (r->drive.pending_fault?2048u:0u) | (r->drive.inhibit_requested?4096u:0u));
 }
-size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bool raw_valid,uint16_t raw,const uint8_t *in,size_t n,uint8_t *out){
-    if(!os_frame_valid(in,n))return 0;
+uint8_t os_cal_payload(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bool raw_valid,uint16_t raw,const uint8_t *in,uint8_t *out){
     out[6]=OS_OK;uint8_t len=1;
     os_controller *c=&r->drive.control;
     switch(in[4]){
@@ -110,5 +109,9 @@ size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t 
         if(in[5])out[6]=OS_BAD_LENGTH;else os_cal_stop(s,r,io,false);break;
     default:out[6]=OS_UNSUPPORTED;
     }
-    return os_frame_reply(in,out,len);
+    return len;
+}
+size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bool raw_valid,uint16_t raw,const uint8_t *in,size_t n,uint8_t *out){
+    if(!os_frame_valid(in,n))return 0;
+    return os_frame_reply(in,out,os_cal_payload(s,r,io,now,raw_valid,raw,in,out));
 }

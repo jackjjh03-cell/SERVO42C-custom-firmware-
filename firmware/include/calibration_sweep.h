@@ -22,5 +22,8 @@ uint16_t os_cal_blockers(const os_cal_sweep *s,const os_run *r,bool raw_valid);
 void os_cal_stop(os_cal_sweep *s,os_run *r,const os_board_io *io,bool completed);
 void os_cal_tick(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bool fresh,bool raw_valid,uint16_t raw);
 void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool raw_valid,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1);
+/* Only call for a CRC-validated frame. Returns payload length; framing/CRC
+ * and transport are deliberately outside the serialized motor-state section. */
+uint8_t os_cal_payload(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bool raw_valid,uint16_t raw,const uint8_t *in,uint8_t *out);
 size_t os_cal_dispatch(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bool raw_valid,uint16_t raw,const uint8_t *in,size_t n,uint8_t *out);
 #endif

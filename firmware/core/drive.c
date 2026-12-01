@@ -53,8 +53,12 @@ void os_drive_position(os_drive *d,uint16_t angle,bool angle_valid,uint16_t puls
     }else{
         d->previous_pulse=pulse;d->pulse_target=actual;d->remainder=0;
     }
+    /* Load is a 1 kHz telemetry/protection input, not a current-loop input.
+     * Keep per-sample rail and trip checks in the 20 kHz IRQ, but divide only
+     * once per position tick. This preserves the previous latest-sample value. */
+    uint16_t load=(uint16_t)(d->load_raw>=d->cfg.phase_limit?1000u:os_current_divide((uint32_t)d->load_raw*1000u,d->cfg.phase_limit));
     os_sample sample={.target=d->pulse_target,.actual=actual,.speed_counts_s=valid?(int32_t)(d->encoder.position-old)*1000:0,
-        .load_permille=d->load,.critical=critical,.reference_valid=reference,.travel_violation=travel,
+        .load_permille=load,.critical=critical,.reference_valid=reference,.travel_violation=travel,
         .enable_input=enable,.feedback_valid=valid};
     os_tick_1ms(&d->control,&sample);
     if(d->control.state==OS_ACTIVE&&d->control.mode==OS_OPEN_LOOP)d->control.demand=d->cfg.phase_limit;
@@ -80,7 +84,7 @@ bool os_drive_feedback(os_drive *d,bool adc_valid,uint16_t scale,uint16_t slot2,
     if(!d->configured||!adc_valid||scale<745u||scale>4095u||!slot1||!slot2||slot1>=4095u||slot2>=4095u||!os_current_feedback(&d->offsets,slot2,slot1,feedback))return false;
     uint32_t a=mag(feedback->a),b=mag(feedback->b),peak=a>b?a:b;
     if(peak>d->cfg.trip_limit)return false;
-    d->load=(uint16_t)(peak>=d->cfg.phase_limit?1000u:os_current_divide(peak*1000u,d->cfg.phase_limit));
+    d->load_raw=(uint16_t)peak;
     return true;
 }
 bool os_drive_current_checked(os_drive *d,bool enable,bool angle_valid,uint16_t angle,uint16_t scale,os_pair feedback,os_pwm_compare *p){

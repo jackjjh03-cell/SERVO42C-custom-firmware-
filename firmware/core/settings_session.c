@@ -1,4 +1,5 @@
 #include "settings_session.h"
+_Static_assert(sizeof(os_drive_config)==14u && offsetof(os_drive_config,geometry)==10u && offsetof(os_drive_config,reverse)==11u && offsetof(os_drive_config,trip_limit)==12u,"drive settings wire layout");
 bool os_settings_boot(os_settings_session *session,os_run *r,const os_board_io *board,const os_settings_io *store,const os_settings *fallback,const os_offsets *offsets,bool hardware_validated){
     os_settings s;unsigned slot;uint32_t generation=0;
     *session=(os_settings_session){0};
@@ -39,7 +40,7 @@ size_t os_storage_dispatch(os_settings_session *session,os_run *r,const os_setti
     if(in[4]==OS_SET_DRIVE){
         if(in[5]!=15u||in[17]>1u||in[20]>OS_EN_HOLD)out[6]=OS_BAD_LENGTH;
         else{
-            os_drive_config d={os_wire_get16(in+6),os_wire_get16(in+8),os_wire_get16(in+10),os_wire_get16(in+12),os_wire_get16(in+14),in[16],in[17]!=0u,os_wire_get16(in+18)};
+            os_drive_config d;os_wire_copy(&d,in+6,sizeof d);
             os_controller *c=&r->drive.control;
             os_settings s={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,d,in[20],session->calibration_state,session->calibration_crc,(uint8_t)c->mode};
             if(r->gate.enabled||r->enable||r->teaching||!os_setup_allowed(c)||r->drive.pending_fault||!os_settings_valid(&s))out[6]=OS_REJECTED;
@@ -60,8 +61,7 @@ size_t os_storage_dispatch(os_settings_session *session,os_run *r,const os_setti
     }else if(in[5])out[6]=OS_BAD_LENGTH;
     else if(in[4]==OS_GET_DRIVE){
         const os_drive_config *d=&r->drive.cfg;uint8_t *p=out+7;
-        os_wire_put16(p,d->microsteps);os_wire_put16(p+2,d->max_encoder_delta);os_wire_put16(p+4,d->phase_limit);os_wire_put16(p+6,d->current_gain_q11);os_wire_put16(p+8,d->compare_limit);
-        p[10]=d->geometry;p[11]=(uint8_t)d->reverse;os_wire_put16(p+12,d->trip_limit);p[14]=session->enable_high;len=16;
+        os_wire_copy(p,d,sizeof *d);p[14]=session->enable_high;len=16;
     }else if(in[4]==OS_GET_STORAGE){
         out[7]=(uint8_t)session->loaded;out[8]=session->enable_high;
         for(unsigned i=0;i<4;i++)out[9+i]=(uint8_t)(session->generation>>(i*8u));

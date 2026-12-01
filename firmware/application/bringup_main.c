@@ -385,7 +385,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=18;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=19;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -476,12 +476,17 @@ void os_target_main(void){
         m=lock();size_t n=os_uart_take(&uart,in);unlock(m);
         if(n){size_t len;
 #if OS_MOTOR_RUNTIME
+            /* The request is private to foreground. Never checksum it with
+             * DMA and motor IRQs masked. Calibration replies likewise frame
+             * outside the motor owner lock. */
+            bool cal_command=!upload.active&&((in[4]>=OS_CAL_START&&in[4]<=OS_CAL_STOP)||in[4]==OS_CAL_READINESS);
+            if(cal_command&&!os_frame_valid(in,n))continue;
             m=lock();
             uint32_t start=timing_start();
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
 #endif
 #if OS_MOTOR_RUNTIME
-            if(!upload.active&&((in[4]>=OS_CAL_START&&in[4]<=OS_CAL_STOP)||in[4]==OS_CAL_READINESS))len=os_cal_dispatch(&sweep,&run,&io,ticks,(bench.flags&2u)!=0u,bench.raw_angle,in,n,out);
+            if(cal_command)len=os_cal_payload(&sweep,&run,&io,ticks,(bench.flags&2u)!=0u,bench.raw_angle,in,out);
             else if((sweep.flags&OS_CAL_ACTIVE)&&in[4]!=OS_GET_BENCH){
                 if(os_frame_valid(in,n)){
                     if(in[4]==OS_DISABLE&&!in[5]){os_cal_stop(&sweep,&run,&io,false);out[6]=OS_OK;}
@@ -515,7 +520,7 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=18;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=19;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
@@ -529,11 +534,12 @@ void os_target_main(void){
              * feedback before releasing the serialized command. */
             if(len&&out[6]==OS_OK&&(in[4]==OS_CAL_START||in[4]==OS_ARM)){failure[0]=0;current_backlog=0;timing[0]=(os_timing_stat){0};}
             if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
-            if(len)(void)os_uart_send(&uart,&io,out,len);
             /* Save pauses SysTick, so do not mix flash maintenance with command timing. */
             if(in[4]!=OS_SAVE_SETTINGS&&!(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH)&&timing_end(2,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){timing_trip(11u);os_cal_stop(&sweep,&run,&io,false);}
             if(trace.running&&(!run.gate.enabled||run.drive.pending_fault||run.drive.control.live_pid))trace.unqualified=true;
             unlock(m);
+            if(cal_command)len=os_frame_reply(in,out,(uint8_t)len);
+            if(len){m=lock();(void)os_uart_send(&uart,&io,out,len);unlock(m);}
 #else
             if(len){m=lock();(void)os_uart_send(&uart,&io,out,len);unlock(m);}
 #endif

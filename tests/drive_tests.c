@@ -109,6 +109,15 @@ int main(void){
     os_pair measured;
     assert(os_drive_feedback(&d,true,1351,1448,2048,&measured));
     assert(!os_drive_feedback(&d,true,1351,1447,2048,&measured));
+    /* The 20 kHz path retains the newest measured peak; the 1 kHz
+     * consumer computes the exact same percentage. Trip remains per sample. */
+    assert(os_drive_init(&d,&cfg,&offsets));
+    for(unsigned peak=0;peak<=600;peak++){
+        assert(os_drive_feedback(&d,true,1321,(uint16_t)(2048-peak),2048,&measured));
+        os_drive_position(&d,0,true,0,false,false,false);
+        assert(d.control.latest.load_permille==(peak>=500?1000:peak*1000/500));
+    }
+    assert(!os_drive_feedback(&d,true,1321,4095,4095,&measured));
     range.phase_limit=3001;assert(!os_drive_config_valid(&range));
     range.phase_limit=1200;range.trip_limit=0;assert(!os_drive_config_valid(&range));
     puts("drive integration passed");return 0;

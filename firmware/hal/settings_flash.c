@@ -7,13 +7,18 @@
 #define W(a,v) f->write_reg(f->ctx,(a),(v))
 static uint32_t base(unsigned slot){return OS_SETTINGS_SLOT0+slot*OS_SETTINGS_PAGE;}
 static bool idle(os_flash *f){for(unsigned i=0;i<100000u;i++)if(!(R(CTRL)&16u))return true;return false;}
-static bool mode(os_flash *f,uint32_t m){
+/* Each rejected protected register write needs a fresh key sequence.
+ * The vendor retry/readback rule applies to SLOCK as well as OP. */
+static __attribute__((noinline)) bool set_protected(os_flash *f,uint32_t a,uint32_t mask,uint32_t value){
     for(unsigned i=0;i<255u;i++){
-        if((R(CTRL)&3u)==m)return true;
-        W(CTRL,(R(CTRL)&~3u)|m);
+        uint32_t old=R(a);
+        if((old&mask)==value)return true;
+        W(a,(old&~mask)|value);
     }
-    return (R(CTRL)&3u)==m;
+    return (R(a)&mask)==value;
 }
+#define mode(f,m) set_protected((f),CTRL,3u,(m))
+#define lock_mask(f,m) set_protected((f),SLOCK,UINT32_MAX,(m))
 static bool permitted(os_flash *f){return f->write_permitted&&!(R(0x40000c30u)&0x1000u)&&!(R(0x40000d30u)&0x1000u);}
 static bool read_page(void *ctx,unsigned slot,uint8_t *out,unsigned n){
     os_flash *f=ctx;if(slot>1u||n>OS_SETTINGS_PAGE||!out||!idle(f))return false;
@@ -31,23 +36,26 @@ static bool begin(os_flash *f,uint32_t m,uint32_t a){
     if(!permitted(f)||!idle(f))return fail(f,2,a,0,R(CTRL));
     if(m==1&&!mode(f,m))return fail(f,3,a,m,R(CTRL));
     uint32_t mask=1u<<(a>>11);
-    W(SLOCK,mask);
-    if(R(SLOCK)!=mask){
-        (void)fail(f,11,a,mask,R(SLOCK));W(SLOCK,0);(void)mode(f,0);return false;
+    if(!lock_mask(f,mask)){
+        (void)fail(f,11,a,mask,R(SLOCK));(void)lock_mask(f,0);(void)mode(f,0);return false;
     }
     if(m==2&&!mode(f,m)){
-        (void)fail(f,3,a,m,R(CTRL));W(SLOCK,0);(void)mode(f,0);return false;
+        (void)fail(f,3,a,m,R(CTRL));(void)lock_mask(f,0);(void)mode(f,0);return false;
     }
     W(ICLR,~3u);
     if(permitted(f))return true;
-    (void)fail(f,2,a,0,R(CTRL));W(SLOCK,0);(void)mode(f,0);return false;
+    (void)fail(f,2,a,0,R(CTRL));(void)lock_mask(f,0);(void)mode(f,0);return false;
 }
 static bool finish(os_flash *f,uint32_t a){
     if(!idle(f))return fail(f,4,a,0,R(CTRL));
     /* Snapshot flags before the next transaction can clear them. */
     f->ifr=R(IFR);f->slock=R(SLOCK);
-    W(SLOCK,0);
-    return (mode(f,0)&&R(SLOCK)==0u)||fail(f,5,a,0,R(CTRL));
+    bool locked=lock_mask(f,0);
+    if(!mode(f,0)||!locked)return fail(f,5,a,0,R(CTRL));
+    /* IF0: PC-address protection alarm; IF1: sector protection alarm.
+     * A blank/unchanged target is not proof that the operation succeeded. */
+    if(f->ifr&3u){f->stage=12;f->address=a;f->expected=0;f->actual=f->ifr;return false;}
+    return true;
 }
 static bool erase_addr(os_flash *f,uint32_t a){
     if(!begin(f,2,a))return false;
@@ -93,8 +101,7 @@ bool os_flash_prepare_timing(os_flash *f,uint32_t core_hz){
      * Preserve the live standby setting; verify timing, OP and actual writes. */
     for(unsigned i=0;i<8;i++){
         uint32_t a=0x40020000u+4u*i,v=i==1u?255u:12u*coefficients[i];
-        unsigned tries=255;
-        while(R(a)!=v){if(!tries--)return fail(f,1,a,v,R(a));W(a,v);}
+        if(!set_protected(f,a,UINT32_MAX,v))return fail(f,1,a,v,R(a));
     }
     return true;
 }
