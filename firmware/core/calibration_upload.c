@@ -30,7 +30,7 @@ size_t os_lut_dispatch(os_lut_upload *u,os_settings_session *session,os_flash *f
             if(!u->active||u->next!=OS_LUT_ENTRIES)break;
             u->active=false;
             {os_calibration_check c=os_check_managed_calibration(lut,OS_CAL_VERIFIED,u->crc,0,0);
-            if(c.flags!=(OS_CAL_MARKERS|OS_CAL_WINDING)||(c.forward&&c.reverse)||
+            if(c.flags!=(OS_CAL_MARKERS|OS_CAL_WINDING)||
                !os_settings_load(store,&s,&gen,&slot)||s.calibration_state!=OS_CAL_DIRTY)break;}
             s.calibration_state=OS_CAL_VERIFIED;s.calibration_crc=u->crc;
             if(!os_settings_save(store,&s)||!os_settings_load(store,&s,&gen,&slot)||s.calibration_state!=OS_CAL_VERIFIED||s.calibration_crc!=u->crc)break;

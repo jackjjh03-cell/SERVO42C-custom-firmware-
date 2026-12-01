@@ -9,7 +9,8 @@ void os_hc32_inhibit(void){
     __asm volatile("mrs %0, primask\ncpsid i" : "=r"(mask) :: "memory");
     REG(0x40000c30u)&=~0x1000u;
     REG(0x40000d30u)&=~0x1000u;
-    REG(0x40021014u)&=~0x80000u;
+    REG(0x400024bcu)&=~1u;
+    REG(0x40021014u)&=~0x180000u;
     REG(0x40021014u)&=~0x70000u;
     REG(0x400024b4u)&=~0x20u;
     REG(0x40000c3cu)=(REG(0x40000c3cu)&0xffff0000u)|1200u;

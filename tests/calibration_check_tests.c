@@ -15,6 +15,13 @@ int main(void){
     assert(!os_check_managed_calibration(lut,OS_CAL_DIRTY,crc,1,1).flags);
     lut[42]++;assert(!os_check_managed_calibration(lut,OS_CAL_VERIFIED,crc,1,1).flags);lut[42]--;
     assert(os_check_managed_calibration(lut,OS_CAL_LEGACY,0,1,1).flags==3);
+    /* A local reversal can preserve the net winding of a corrupt legacy
+     * LUT. Reject it at boot rather than faulting only after shaft motion. */
+    uint16_t saved=lut[10];lut[10]=(uint16_t)(lut[9]-1u);
+    c=os_check_calibration(lut,1,1);
+    assert(c.winding==65536&&c.reverse==1u&&c.flags==OS_CAL_MARKERS);
+    assert(os_check_managed_calibration(lut,OS_CAL_VERIFIED,os_calibration_crc(lut),0,0).flags==OS_CAL_MARKERS);
+    lut[10]=saved;
     for(unsigned i=0;i<OS_LUT_ENTRIES;i++)lut[i]=(uint16_t)(12345u-i*4u);
     c=os_check_calibration(lut,1,1);assert(c.flags==3&&c.winding==-65536&&c.reverse==16384);
     lut[10]=(uint16_t)(lut[9]+32768u);c=os_check_calibration(lut,1,1);assert(c.flags&OS_CAL_AMBIGUOUS);

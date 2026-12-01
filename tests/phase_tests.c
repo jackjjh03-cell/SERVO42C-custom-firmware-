@@ -20,6 +20,14 @@ int main(void){
         assert(os_sine_q14((uint16_t)(i+512))==-os_sine_q14((uint16_t)i));
         assert(os_sine_q14((uint16_t)(i+1024))==os_sine_q14((uint16_t)i));
     }
+    /* Digest the exact 1280 original V1.1.3 Q14 entries (flash 0x5e16).
+     * No per-board settings, calibration or identity are embedded. */
+    uint32_t hash=2166136261u;
+    for(unsigned i=0;i<1280u;i++){
+        uint16_t sample=(uint16_t)os_sine_q14((uint16_t)i);
+        hash=(hash^(sample&255u))*16777619u;hash=(hash^(sample>>8))*16777619u;
+    }
+    assert(hash==0x65f8c59bu);
     /* Recovered factory predict_phase equation, both geometries. */
     const int32_t demands[]={-8000,-6208,-2047,-64,-63,0,63,64,2047,6208,8000};
     const int32_t steps[]={-32768,-1000,-16,-1,0,1,16,1000,32767};

@@ -45,5 +45,11 @@ int main(void){mock m={0};os_flash f={&m,read_reg,write_reg,read_byte,erase_trig
     m.protection_alarm=true;
     assert(!io.erase(io.ctx,0)&&f.stage==12&&f.actual==2&&f.ifr==2&&m.slock==0&&m.ctrl==0x204u);
     m.protection_alarm=false;
-    m.ctrl=16;assert(!io.erase(io.ctx,0)&&!io.read(io.ctx,0,buf,2));puts("flash adapter tests passed");return 0;
+    /* Failed cleanup can be recovered without touching any flash byte;
+     * keep the operation error and do not recover with live output. */
+    m.ctrl=2;m.slock=1u<<14;m.gates=0x1000u;
+    assert(!os_flash_idle(&f)&&m.ctrl==2&&m.slock==(1u<<14));
+    m.gates=0;uint32_t saved_stage=f.stage;unsigned n=m.erases+m.programs;
+    assert(os_flash_idle(&f)&&m.slock==0&&(m.ctrl&3u)==0&&f.stage==saved_stage&&m.erases+m.programs==n);
+    m.ctrl=16;assert(!os_flash_idle(&f));assert(!io.erase(io.ctx,0)&&!io.read(io.ctx,0,buf,2));puts("flash adapter tests passed");return 0;
 }

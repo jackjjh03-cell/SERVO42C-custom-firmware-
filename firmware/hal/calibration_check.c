@@ -15,7 +15,7 @@ os_calibration_check os_check_calibration(const uint16_t *lut,uint16_t knots,uin
         if(d>0)c.forward++;else if(d<0)c.reverse++;else c.flat++;
         c.winding+=d;
     }
-    if(c.winding==65536||c.winding==-65536)c.flags|=OS_CAL_WINDING;
+    if((c.winding==65536&&!c.reverse)||(c.winding==-65536&&!c.forward))c.flags|=OS_CAL_WINDING;
     return c;
 }
 uint32_t os_calibration_crc(const uint16_t *lut){

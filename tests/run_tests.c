@@ -154,23 +154,16 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     r.adc_good=false;assert(!os_run_ack(&r));r.adc_good=true;
     r.drive.pending_fault=OS_F_TIMING;assert(!os_run_ack(&r));r.drive.pending_fault=0;
     assert(os_run_ack(&r)&&r.drive.control.position_lost);closed(&r,&m);
-    /* Cortex-M SysTick COUNTFLAG marks reaching zero. Check the exact
-     * boundary and every start/end combination in a scaled-down period. */
-    for(uint32_t start=0;start<64;start++)for(uint32_t elapsed=0;elapsed<128;elapsed++){
-        uint32_t end=(start+128u-elapsed)%64u;
-        bool wrapped=elapsed>=(start?start:64u);
+    /* Independent timer survives wrap and nested, out-of-order reads. */
+    for(unsigned shift=0;shift<4;shift++)for(uint32_t start=UINT32_MAX-64u;start!=32u;start++)for(uint32_t elapsed=0;elapsed<80u;elapsed++){
         os_timing_stat sample={0};
-        bool late=os_timing_record_limit(&sample,64,12,start,end,wrapped);
-        /* Multiple wraps cannot be counted by COUNTFLAG; one-period
-         * lower bound is sufficient to test the observable interval. */
-        if(elapsed<(start?start:64u)+64u){
-            assert(sample.peak==elapsed&&late==(elapsed>=12u));
-        }
+        bool late=os_timing_record_limit(&sample,240,start,start+elapsed,shift);
+        assert(sample.peak==(elapsed<<shift)&&late==((elapsed<<shift)>=240u));
     }
-    os_timing_stat boundary={0};
-    assert(!os_timing_record_limit(&boundary,48000,2400,100,0,true)&&boundary.peak==100);
-    assert(!os_timing_record_limit(&boundary,48000,2400,0,47999,false));
-    assert(os_timing_record_limit(&boundary,48000,2400,2400,0,true));
+    os_timing_stat outer={0},inner={0};
+    assert(!os_timing_record_limit(&inner,2400,UINT32_MAX-50u,50u,0));
+    assert(os_timing_record_limit(&outer,48000,UINT32_MAX-100u,48000u,0));
+    assert(inner.peak==101u&&outer.peak==48101u);
     /* Every valid raw supply code at idle and during active regulation.
      * This is not a calibrated voltage conversion or hardware test. */
     assert(os_run_init(&r,&io,&cfg,&offsets));
@@ -193,17 +186,14 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     }
     os_run_disable(&r,&io);closed(&r,&m);
     os_timing_stat fast_stats={0};
-    assert(!os_timing_record_limit(&fast_stats,48000,2400,4000,1601,false));
-    assert(os_timing_record_limit(&fast_stats,48000,2400,4000,1600,false));
-    assert(!os_timing_record_limit(&fast_stats,48000,2400,100,45800,true));
-    assert(os_timing_record_limit(&fast_stats,48000,2400,100,45700,true));
+    assert(!os_timing_record_limit(&fast_stats,2400,4000,6399,0));
+    assert(os_timing_record_limit(&fast_stats,2400,4000,6400,0));
+    assert(!os_timing_record_limit(&fast_stats,2400,UINT32_MAX-100u,2298u,0));
+    assert(os_timing_record_limit(&fast_stats,2400,UINT32_MAX-100u,2299u,0));
     assert(fast_stats.peak==2400&&fast_stats.overruns==2);
-    os_timing_stat stats={0};
-    assert(!os_timing_record(&stats,48000,2000,1000,false)&&stats.peak==1000);
-    assert(!os_timing_record(&stats,48000,100,47900,true)&&stats.peak==1000);
-    assert(os_timing_record(&stats,48000,2000,1000,true)&&stats.peak==49000&&stats.overruns==1);
-    assert(!os_timing_record(&stats,48000,100,47900,false)&&stats.overruns==1);
-    stats.overruns=UINT32_MAX;assert(os_timing_record(&stats,48000,1000,1000,true)&&stats.overruns==UINT32_MAX);
+    os_timing_stat stats={.overruns=UINT32_MAX};
+    assert(os_timing_record_limit(&stats,48000,0,UINT32_MAX,3));
+    assert(stats.peak==UINT32_MAX&&stats.overruns==UINT32_MAX);
     assert(os_run_init(&r,&io,&cfg,&offsets));
     uint8_t jog=OS_JOG,rate[]={232,3,0,0,50,0};
     assert(command(&r,&io,OS_SELECT_MODE,&jog,1)==OS_OK);

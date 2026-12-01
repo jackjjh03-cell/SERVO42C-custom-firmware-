@@ -91,7 +91,15 @@ bool os_flash_lut_write(os_flash *f,uint16_t offset,const uint8_t *data){
 }
 os_settings_io os_flash_settings_io(os_flash *f){return (os_settings_io){f,read_page,erase,program};}
 
-bool os_flash_idle(os_flash *f){return idle(f)&&(R(CTRL)&3u)==0u&&R(SLOCK)==0u;}
+bool os_flash_idle(os_flash *f){
+    if(!idle(f))return false;
+    if((R(CTRL)&3u)==0u&&R(SLOCK)==0u)return true;
+    /* Retry cleanup only, never an erase/program trigger. Retain the
+     * original failure snapshot. A locked read-mode failure still panics. */
+    if((R(0x40000c30u)|R(0x40000d30u))&0x1000u)return false;
+    bool locked=lock_mask(f,0);
+    return mode(f,0)&&locked;
+}
 bool os_flash_prepare_timing(os_flash *f,uint32_t core_hz){
     /* Recovered factory scale 12 at 48 MHz; do not extrapolate other clocks. */
     static const uint32_t coefficients[]={32,23,27,18000,140000,24,240,1000};

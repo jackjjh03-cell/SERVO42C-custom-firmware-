@@ -2,9 +2,10 @@
 #include <assert.h>
 #include <stdio.h>
 typedef struct {uint32_t addr,val;} cell;
-typedef struct {cell regs[256];unsigned n,conversions;bool lock,adc,button,bad_offset;} fake;
+typedef struct {cell regs[256];unsigned n,conversions;bool lock,adc,button,bad_offset,timer_stuck;} fake;
 static uint32_t read(void *ctx,uint32_t addr){fake *f=ctx;
     if(addr==0x4000203cu&&f->lock){for(unsigned i=0;i<f->n;i++)if(f->regs[i].addr==addr)return f->regs[i].val|0x40000u;return 0x40000u;}
+    if(addr==0x40000e08u&&!f->timer_stuck){for(unsigned i=0;i<f->n;i++)if(f->regs[i].addr==addr)return ++f->regs[i].val;}
     if(addr==0x400024b0u)return f->adc?0x20u:0;
     if(addr==0x40002498u)return f->bad_offset?1000u:2048u;
     if(addr==0x40002494u)return 2000u;
@@ -23,6 +24,7 @@ static uint16_t trim(void *ctx,uint32_t addr){(void)ctx;return (uint16_t)addr;}
 static void delay(void *ctx,uint32_t us){(void)ctx;assert(us<=5000u);}
 int main(void){fake f={.lock=true,.adc=true,.button=true};os_board_io io={&f,read,write,trim,delay};os_offsets o;
     assert(os_board_prepare(&io,&o)==OS_BOARD_OK);assert(o.slot2==2048&&o.slot1==2000&&f.conversions==18);
+    assert(read(&f,0x40000e0cu)==1u&&read(&f,0x40000e30u)==0);
     assert((read(&f,0x40000c3cu)&65535u)==1200);assert((read(&f,0x40000d40u)&65535u)==1200);
     assert((read(&f,0x4000244cu)&0x7fffu)==(8u|(9u<<5)|(18u<<10)));
     assert(read(&f,0x40002004u)&256u);
@@ -37,6 +39,7 @@ int main(void){fake f={.lock=true,.adc=true,.button=true};os_board_io io={&f,rea
     assert(!os_board_enable_irq_take(&io));
     write(&f,0x40020e40u,128u);assert(os_board_enable_irq_take(&io));
     f=(fake){0};assert(os_board_prepare(&io,&o)==OS_BOARD_CLOCK);
+    f=(fake){.lock=true,.timer_stuck=true,.adc=true,.button=true};assert(os_board_prepare(&io,&o)==OS_BOARD_TIMER);
     f=(fake){.lock=true};assert(os_board_prepare(&io,&o)==OS_BOARD_BUTTON);
     f=(fake){.lock=true,.button=true};assert(os_board_prepare(&io,&o)==OS_BOARD_ADC);
     f=(fake){.lock=true,.button=true,.adc=true,.bad_offset=true};assert(os_board_prepare(&io,&o)==OS_BOARD_OFFSET);

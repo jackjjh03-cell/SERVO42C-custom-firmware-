@@ -1625,7 +1625,7 @@ class Studio:
         def show(data):
             bench,timing,storage,lut,cal,stats,inhibit=data
             b=dict(zip(p.BENCH_FIELDS,bench));hz=b["core_hz"]
-            board={0:"OK",1:"Clock failed",2:"Startup button held",3:"ADC conversion failed",4:"Current offset out of range"}.get(b["board_status"],"Unknown")
+            board={0:"OK",1:"Clock failed",2:"Startup button held",3:"ADC conversion failed",4:"Current offset out of range",5:"Timing counter unavailable"}.get(b["board_status"],"Unknown")
             enc={0:"OK",1:"SPI timeout",2:"Parity error",3:"Weak magnetic field"}.get(b["encoder_status"],"Unknown")
             raw_ok=bool(b["flags"]&2);cal_ok=bool(b["flags"]&1)
             adc_ok=bool(b["flags"]&8)

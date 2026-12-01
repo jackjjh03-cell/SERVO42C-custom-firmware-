@@ -65,7 +65,7 @@ int main(int argc,char **argv){
         }
         if(valid){
             if(studio&&n==16&&in[4]==OS_HELLO&&os_frame_valid(in,n/2)){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=13;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=27;out[10]=0;len=os_frame_reply(in,out,5);
             }
             else if(argc>1&&n>=16&&in[4]==OS_CAL_READINESS)len=os_cal_dispatch(&sweep,&run,&io,0,false,0,in,n/2,out);
             else if(argc>1&&n>=16&&in[4]==OS_GET_BENCH){os_bench b={0};len=os_bench_dispatch(&run.drive.control,&b,in,n/2,out);}

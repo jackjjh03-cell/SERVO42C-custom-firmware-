@@ -11,7 +11,7 @@ typedef struct {
     uint16_t (*trim)(void *,uint32_t);
     void (*delay_us)(void *,uint32_t);
 } os_board_io;
-typedef enum { OS_BOARD_OK,OS_BOARD_CLOCK,OS_BOARD_BUTTON,OS_BOARD_ADC,OS_BOARD_OFFSET } os_board_result;
+typedef enum { OS_BOARD_OK,OS_BOARD_CLOCK,OS_BOARD_BUTTON,OS_BOARD_ADC,OS_BOARD_OFFSET,OS_BOARD_TIMER } os_board_result;
 os_board_result os_board_prepare(const os_board_io *io,os_offsets *offsets);
 void os_board_step_init(const os_board_io *io,bool reverse);
 /* Both edges of PB7, using the original factory GPIO IRQ fields. */

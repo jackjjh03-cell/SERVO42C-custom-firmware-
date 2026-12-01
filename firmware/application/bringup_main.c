@@ -60,6 +60,8 @@ static size_t calibration_reply(const uint8_t *in,size_t n,uint8_t *out){
     return snapshot_reply(in,n,out,&calibration,13u);
 }
 static uint32_t fast_budget;
+static uint8_t timing_shift;
+static uint32_t timing_start(void){return REG(0x40000e08u);}
 static bool input_enabled(void){return os_effective_enable(&run,os_enable_permission(session.enable_high,(REG(0x40020d44u)&128u)!=0u));}
 static void publish_encoder(uint16_t raw,os_encoder_result er){
     uint16_t angle=0;
@@ -81,14 +83,9 @@ static os_trace trace;
 static os_cal_sweep sweep;
 static os_lut_upload upload;
 static os_timing_stat timing[3]; /* current, position, foreground commands */
-/* Read VAL before clearing COUNTFLAG. The opposite order can consume a
- * preceding wrap as though it occurred within the measured ISR. */
-static uint32_t timing_start(void){uint32_t start=REG(0xe000e018u);(void)REG(0xe000e010u);return start;}
 static bool timing_end(unsigned index,uint32_t start){
-    bool wrapped=(REG(0xe000e010u)&0x10000u)!=0u;
-    uint32_t end=REG(0xe000e018u);
-    uint32_t period=REG(0xe000e014u)+1u;
-    return os_timing_record_limit(&timing[index],period,index?period:fast_budget,start,end,wrapped);
+    return os_timing_record_limit(&timing[index],index?REG(0xe000e014u)+1u:fast_budget,
+                                  start,timing_start(),timing_shift);
 }
 static size_t timing_reply(const uint8_t *in,size_t n,uint8_t *out){
     _Static_assert(sizeof(os_timing_stat)==8 && offsetof(os_timing_stat,overruns)==4,"timing wire layout");
@@ -154,11 +151,7 @@ static uint32_t clock_hz(void){
     return 0;
 }
 void current_irq(void){
-#if OS_MOTOR_RUNTIME
     uint32_t start=timing_start();
-#else
-    uint32_t start=REG(0xe000e018u);(void)REG(0xe000e010u);
-#endif
     /* An NVIC request can remain pending after a completion was cleared.
      * STAT=0 means no new DMA completion, not an electrical failure.
      * Real DMA errors still fail feedback; missing samples trip freshness. */
@@ -167,10 +160,10 @@ void current_irq(void){
 #if OS_MOTOR_RUNTIME
     bool gate_before=run.gate.enabled;
     bool fast=gate_before||(sweep.flags&OS_CAL_ACTIVE);
- #else
+#else
     bool fast=fast_window();
-#endif
     if(!fast)os_feedback_dma_pause(&io);
+#endif
     /* Read the completed DMA words before acknowledging completion. */
     if(status==5u){
         __asm volatile("dmb":::"memory");
@@ -223,7 +216,6 @@ void current_irq(void){
         if(late||current_backlog>=3u){timing_trip(late?6u:7u);os_cal_stop(&sweep,&run,&io,false);}
     }else current_backlog=0;
     if(trace.running&&(!run.gate.enabled||run.drive.pending_fault))trace.unqualified=true;
-    fast=run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE);
 #else
     if(fast){
         ++fast_reads;
@@ -245,12 +237,10 @@ void current_irq(void){
             }
         }
         if(((REG(0x40021014u)>>16)&7u)!=0u)++fast_backlogs;
-        bool wrapped=(REG(0xe000e010u)&0x10000u)!=0u;
-        uint32_t end=REG(0xe000e018u);
-        (void)os_timing_record_limit(&fast_timing,REG(0xe000e014u)+1u,fast_budget,start,end,wrapped);
+        (void)os_timing_record_limit(&fast_timing,fast_budget,start,timing_start(),timing_shift);
     }
-#endif
     if(!fast){os_feedback_dma_pause(&io);REG(0xe000e280u)=1u<<4;}
+#endif
 }
 void systick_irq(void){
     ticks++;
@@ -283,13 +273,13 @@ void systick_irq(void){
     /* Sweep SPI reads do not contend with ADC: the fast loop uses the
      * commanded electrical phase, not the encoder bus. ADC can stop the
      * sweep while SPI is in progress; never commit a stale active decision. */
+    uint32_t start=timing_start();
     bool separate=(REG(0xe000ed20u)&0x80000000u)!=0u;
     uint32_t m=0;
     if(separate){
         uint16_t raw=0;os_encoder_result er=os_hc32_encoder_read(&raw);
         m=lock();publish_encoder(raw,er);
     }
-    uint32_t start=timing_start();
     service_enable_edge();
     uint32_t completed=run.adc_count-position_adc;position_adc=run.adc_count;
     bool fresh=completed!=0u;
@@ -311,7 +301,7 @@ void systick_irq(void){
     else {
         /* ADC freshness is checked independently by os_run_tick. */
         os_run_tick(&run,&io,ticks,bench.cal_angle,(bench.flags&1u)!=0u,bench.pulse,input_enabled(),false,false);
-        if(os_run_boot_hold(&run,&io))os_feedback_dma_rearm(&io);
+        (void)os_run_boot_hold(&run,&io);
     }
     bench.missed_ticks=run.missed_ticks;
     bool recording=trace.running;
@@ -322,7 +312,6 @@ void systick_irq(void){
         timing_trip(10u);os_cal_stop(&sweep,&run,&io,false);
         if(recording)trace.unqualified=true;
     }
-    if(!run.gate.enabled&&!(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
     if(separate){if(!(sweep.flags&OS_CAL_ACTIVE))sweep_irq_priority(false);unlock(m);}
 #endif
 }
@@ -398,7 +387,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=26;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=27;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -460,9 +449,11 @@ void os_target_main(void){
     board_ready=true;os_hc32_inhibit();
     uint32_t hz=clock_hz();bench.core_hz=hz;
     if(hz<1000000u||hz>48000000u)os_target_panic();
-    if(!os_uart_init(&uart,&io,hz>>((REG(0x40002000u)>>11)&3u),115200u))os_target_panic();
+    timing_shift=(uint8_t)((REG(0x40002000u)>>11)&3u);
+    uint32_t peripheral_hz=hz>>timing_shift;
+    if(!os_uart_init(&uart,&io,peripheral_hz,115200u))os_target_panic();
     fast_budget=hz/20000u;
-    bool oled=os_oled_init(&io,hz>>((REG(0x40002000u)>>11)&3u));
+    bool oled=os_oled_init(&io,peripheral_hz);
     os_oled_buttons buttons={0};unsigned page=0;uint32_t display_tick=0,button_tick=0;
 #if OS_MOTOR_RUNTIME
     os_oled_view view={0};
@@ -531,7 +522,7 @@ void os_target_main(void){
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO){
                 payload=true;len=1;out[6]=OS_BAD_LENGTH;
-                if(!in[5]){out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=26;out[10]=0;len=5;}
+                if(!in[5]){out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=27;out[10]=0;len=5;}
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else{
@@ -545,10 +536,9 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
-            /* ARM/CAL_START starts with inactive compares. Restore full-rate
-             * feedback before releasing the serialized command. */
+            /* ARM/CAL_START starts with inactive compares. Feedback remains
+             * full-rate at all times outside flash maintenance, as on stock. */
             if(len&&out[6]==OS_OK&&(in[4]==OS_CAL_START||in[4]==OS_ARM)){failure[0]=0;current_backlog=0;timing[0]=(os_timing_stat){0};sweep_irq_priority(in[4]==OS_CAL_START);}
-            if(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))os_feedback_dma_rearm(&io);
             /* Save pauses SysTick, so do not mix flash maintenance with command timing. */
             if(in[4]!=OS_SAVE_SETTINGS&&!(in[4]>=OS_LUT_BEGIN&&in[4]<=OS_LUT_FINISH)&&timing_end(2,start)&&(run.gate.enabled||(sweep.flags&OS_CAL_ACTIVE))){timing_trip(11u);os_cal_stop(&sweep,&run,&io,false);}
             if(trace.running&&(!run.gate.enabled||run.drive.pending_fault||run.drive.control.live_pid))trace.unqualified=true;
