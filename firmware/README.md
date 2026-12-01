@@ -103,3 +103,20 @@ The exporter rejects addresses outside the application area and refuses to overw
 | target | Startup, linker and ARM runtime |
 
 See the [hardware reference](../docs/hardware.md), [protocol](../docs/protocol.md), [memory and timing](../docs/memory-and-timing.md) and [known electrical issue](../docs/energized-feedback-audit.md) for implementation details.
+
+## Stock control settings and equivalents
+
+| Factory setting | Studio equivalent |
+|---|---|
+| CR_OPEN / CR_vFOC / CR_UART | Operating mode OPEN / FOC / UART (position, velocity, jog, torque) |
+| EN L/H/Hold | Configuration / Drive / Enable input mode |
+| Microsteps and direction | Drive / Microsteps and Direction |
+| Motor step angle | Drive / Motor step angle (1.8 or 0.9 degrees) |
+| Current and torque | Drive / Phase current raw, Trip current raw, PWM compare limit; PID output limit |
+| Protection | Protection policy and fault limits |
+| Origin | Explicit reference and travel limits (automatic factory origin return not implemented) |
+| Calibration | Studio sweep, inspection, Save & program calibration |
+| UART baud/address | Fixed 115200, framed custom protocol; not legacy E0 addressing |
+| Display sleep / stock interpolation | Not exposed as factory toggles; custom display and motion profiles |
+
+Factory menu current uses a raw value of menu index × 200, and factory PWM torque is a separate compare cap. These are not a verified amperes conversion for the custom feedback path. Studio deliberately exposes actual raw control limits, rather than implying a calibrated amp rating. Hardware current-sense scaling must be established before adding an amp-valued current selector.

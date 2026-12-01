@@ -43,12 +43,18 @@ void os_cal_tick(os_cal_sweep *s,os_run *r,const os_board_io *io,uint32_t now,bo
     }
     if(s->remaining){
         s->phase=(uint16_t)(s->phase+(s->index<=200u?128u:65408u));
-        s->remaining--;s->wait=49;return;
+        s->remaining--;s->wait=(uint16_t)(s->index==400u&&!s->remaining?1199u:49u);return;
     }
-    if(!s->samples)s->base=raw;
-    s->sum+=raw_delta(s->base,raw);
-    if(++s->samples==32u){
-        s->raw=(uint16_t)(((int32_t)s->base+s->sum/32)&16383);
+    /* Factory takes 102 readings and discards the highest and lowest.
+     * Spread them across position ticks so ADC interrupts stay bounded.
+     * Use a wrap-safe local delta rather than the stock negative-mean quirk. */
+    if(!s->samples){s->base=raw;s->min_delta=0;s->max_delta=0;}
+    int16_t delta=(int16_t)raw_delta(s->base,raw);
+    if(delta<s->min_delta)s->min_delta=delta;
+    if(delta>s->max_delta)s->max_delta=delta;
+    s->sum+=delta;
+    if(++s->samples==102u){
+        s->raw=(uint16_t)(((int32_t)s->base+(s->sum-s->min_delta-s->max_delta)/100)&16383);
         s->flags|=OS_CAL_READY;
         if(s->index==400u)os_cal_stop(s,r,io,true);
     }

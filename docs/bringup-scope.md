@@ -33,3 +33,7 @@ The report retains ADC extrema and counts, PWM inhibit readback and the first un
 For each scope photo record stock/BRINGUP image, controller revision, identified signal, ground reference, coupling, probe attenuation (scope setting matches probe), volts/div, time/div, trigger and whether the shaft or inputs were moving. Include report and CSV from the same session; do not reboot before collecting anomaly information. A zero anomaly count cannot prove energized operation is safe.
 
 Stop if unexpected output, heat, current, rail readings or communication loss occurs. No PWM test pulses, new GPIO assignments or power-stage enable are introduced by this diagnostic feature.
+
+## 0.1.6 acquisition scheduling
+
+The previous diagnostic foreground loop missed approximately 5% of encoder/position ticks during blocking OLED page writes (ADC interrupt acquisition remained at 1 kHz). The new diagnostic position snapshot is owned by SysTick, with ADC completion at equal priority and foreground consumers taking bounded serialized snapshots. Missing conversions or an already pending next tick increment the diagnostic missed-window counter. This counter is not a cycle-accurate profiler; verify the rate and missed-window count on hardware. MOTOR continues using interrupt-owned position/current processing. No motor output is authorized by BRINGUP.

@@ -36,6 +36,16 @@ class CommissioningTests(unittest.TestCase):
         c.release(d)
         self.assertEqual(d.flags&3,2)
         self.assertNotIn(p.ARM,[op for op,_ in d.writes])
+    def test_release_waits_for_effective_enable(self):
+        d=Controller(flags=192,faults=0)
+        original=d.run_status
+        calls=[0]
+        def delayed():
+            calls[0]+=1
+            return dict(flags=128,pending_fault=0) if calls[0] in (2,3) else original()
+        d.run_status=delayed
+        self.assertEqual(c.release(d)["flags"]&3,2)
+        self.assertEqual(d.writes,[(p.SET_ENABLE_HOLD,(0,))])
     def test_physical_stop(self):
         d=Controller(flags=192);d.physical=False
         with self.assertRaises(ValueError):c.release(d)

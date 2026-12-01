@@ -816,6 +816,10 @@ class Studio:
             values=profiles.validate_group(name,values)
         except (ValueError,TypeError,StopIteration) as exc:
             self.message.set("Check settings: "+str(exc));return
+        if opcode==p.SET_DRIVE and values[-1]==2:
+            if not self.device_version or self.device_version[:3]<(0,1,5):
+                self.message.set("Hold requires matching MOTOR firmware 0.1.5 or newer.");return
+            if not messagebox.askyesno("Confirm EN Hold","External EN cannot disable the motor in Hold. Explicit Arm and an independent power cutoff are required. Continue?"):return
         if not messagebox.askyesno("Apply and save "+name,"Apply the displayed settings, verify them and save to controller flash? Motor output must already be off. No motion will start."):return
         def work(c):
             commissioning.configure(c,opcode,*values)
@@ -1300,7 +1304,7 @@ class Studio:
             self.message.set(str(exc));return
         if not self.cal_checks or not all(ok for _,ok,_ in commissioning.sweep_checks(self.cal_checks,self.snapshot[1] if self.snapshot else {"flags":0})):
             self.check_calibration();return
-        if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available."):
+        if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available. With EN Hold selected, external EN is ignored."):
             return
         self.cal_sweep=sweep;self.cal_sweep_drive=None
         self.cancel_calibration.clear()

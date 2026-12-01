@@ -71,9 +71,14 @@ def prepare_lut(client,expected_drive,cancelled=lambda:False):
 def release(client):
     run=client.run_status()
     if run["flags"]&p.RUN_SOFTWARE_HOLD:client.write(p.SET_ENABLE_HOLD,0)
-    run=client.run_status()
-    if run["flags"]&3!=2:raise ValueError("Selected EN mode does not permit motion. Check polarity/input or setup inhibit; output remains off.")
-    return run
+    # SET_ENABLE_HOLD acknowledgement precedes the next position sample.
+    # Wait for effective permission, without sending ARM or motion.
+    for _ in range(12):
+        time.sleep(.025)
+        run=client.run_status()
+        if run["flags"]&3==2 and not run["flags"]&p.RUN_SOFTWARE_HOLD:
+            return run
+    raise ValueError("Selected EN mode does not permit motion. Check L/H/Hold and the input state; output remains off.")
 
 def sweep_checks(checks,run):
     # Effective EN is intentionally held while setting up. This is the sole

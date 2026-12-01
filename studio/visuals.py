@@ -34,7 +34,7 @@ BLOCKERS=(
     ("Sweep idle","Stop the current calibration sweep."),
     ("Output disabled","Disable motor output first."),
     ("Teaching inactive","Finish or cancel travel teaching."),
-    ("External enable","Studio releases setup inhibit when you start; physical EN must permit motion."),
+    ("External enable","Studio releases setup inhibit at Start. Select L/H for the physical signal or Hold to ignore it. Hold requires independent power stop."),
     ("Current feedback","ADC feedback is stale or invalid; investigate before moving."),
     ("Raw encoder","No valid raw encoder sample."),
     ("Control tick","Wait for a fresh position control tick."),

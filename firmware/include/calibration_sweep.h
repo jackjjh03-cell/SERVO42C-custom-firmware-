@@ -7,6 +7,7 @@ enum {OS_CAL_ACTIVE=1,OS_CAL_READY=2,OS_CAL_DONE=4,OS_CAL_ABORTED=8};
 typedef struct {
     uint32_t last_tick,deadline;
     int32_t sum;
+    int16_t min_delta,max_delta;
     uint16_t index,raw,base,previous,phase,current,wait;
     uint8_t flags,remaining,samples;
 } os_cal_sweep;

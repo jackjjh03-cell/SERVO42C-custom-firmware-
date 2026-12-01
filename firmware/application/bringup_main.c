@@ -217,9 +217,29 @@ void current_irq(void){
 void systick_irq(void){
     ticks++;
 #if !OS_MOTOR_RUNTIME
-    if(run.drive.configured)os_feedback_dma_rearm(&io);
-#endif
-#if OS_MOTOR_RUNTIME
+    /* Single interrupt-owned 1 kHz acquisition/position snapshot. OLED and
+     * serial foreground transfers cannot skip encoder ticks. DMA IRQ and
+     * SysTick share priority: sample is stable until this handler returns. */
+    if(!run.drive.configured)return;
+    static uint32_t last_adc,last_error;
+    bool fresh=adc_samples!=last_adc&&adc_errors==last_error&&adc_valid;
+    bool failed=adc_errors!=last_error;
+    last_adc=adc_samples;last_error=adc_errors;
+    bench.ms=ticks;bench.adc_samples=adc_samples;bench.adc_errors=adc_errors;
+    bench.uart_dropped=uart.dropped;bench.scale=(uint16_t)sample.scale;
+    bench.slot1=(uint16_t)sample.slot1;bench.slot2=(uint16_t)sample.slot2;
+    bench.flags=(uint8_t)(fresh?8u:0u);
+    read_encoder();bench.pulse=(uint16_t)REG(0x40003000u);
+    if(REG(0x40020d44u)&128u)bench.flags|=4u;
+    bool en=input_enabled();
+    if(fresh||failed)os_run_adc(&run,&io,en,(bench.flags&1u)!=0u,bench.cal_angle,!failed&&adc_valid,bench.scale,bench.slot2,bench.slot1);
+    os_run_tick(&run,&io,ticks,bench.cal_angle,fresh&&(bench.flags&1u)!=0u,bench.pulse,en,false,false);
+    /* A missing conversion or a pending next tick indicates a lost
+     * acquisition window; never silently clear the diagnostic counter. */
+    if(!fresh||(REG(0xe000ed04u)&(1u<<26)))count(&bench.missed_ticks);
+    os_hc32_indicator((bench.flags&11u)!=11u);
+    os_feedback_dma_rearm(&io);
+#else
     if(!run.drive.configured)return;
     uint32_t start=timing_start();
     service_enable_edge();
@@ -329,7 +349,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=2;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=6;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -407,37 +427,12 @@ void os_target_main(void){
         if(OS_MOTOR_RUNTIME){os_board_enable_irq_init(&io);irq_enable(1,0);}
         irq_enable(4,0);os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);
     }
-    irq_enable(6,2);REG(0xe000ed20u)=(REG(0xe000ed20u)&0x00ffffffu)|(OS_MOTOR_RUNTIME?0u:0xc0000000u);
+    irq_enable(6,2);REG(0xe000ed20u)&=0x00ffffffu;
     REG(0xe000e014u)=hz/1000u-1u;REG(0xe000e018u)=0;REG(0xe000e010u)=7u;
     __asm volatile("cpsie i":::"memory");
-#if !OS_MOTOR_RUNTIME
-    uint32_t last=0,last_adc=0,last_error=0;
-#endif
     uint8_t in[OS_FRAME_MAX],out[OS_FRAME_MAX];
     for(;;){
         uint32_t m;
-#if !OS_MOTOR_RUNTIME
-        m=lock();uint32_t now=ticks;
-        if(now!=last){
-            uint32_t elapsed=now-last;last=now;
-            if(elapsed>1u){uint32_t lost=elapsed-1u;bench.missed_ticks=UINT32_MAX-bench.missed_ticks<lost?UINT32_MAX:bench.missed_ticks+lost;}
-            bench.ms=now;bench.adc_samples=adc_samples;bench.adc_errors=adc_errors;bench.uart_dropped=uart.dropped;
-            bench.scale=(uint16_t)sample.scale;bench.slot1=(uint16_t)sample.slot1;bench.slot2=(uint16_t)sample.slot2;
-            bench.flags=(adc_valid&&adc_samples!=last_adc&&adc_errors==last_error)?8u:0u;
-            bool adc_failed=adc_errors!=last_error;last_adc=adc_samples;last_error=adc_errors;
-            unlock(m);
-            if(status==OS_BOARD_OK){
-                read_encoder();
-                bench.pulse=(uint16_t)REG(0x40003000u);
-                if(REG(0x40020d44u)&128u)bench.flags|=4u;
-                bool en=input_enabled();
-                if(adc_failed||(bench.flags&8u))os_run_adc(&run,&io,en,(bench.flags&1u)!=0u,bench.cal_angle,!adc_failed,bench.scale,bench.slot2,bench.slot1);
-                os_run_tick(&run,&io,now,bench.cal_angle,(bench.flags&1u)!=0u,bench.pulse,en,false,false);
-            }
-            /* Motor authorization remains false in this acquisition application. */
-            os_hc32_indicator(status!=OS_BOARD_OK || (bench.flags&11u)!=11u);
-        }else unlock(m);
-#endif
         m=lock();size_t n=os_uart_take(&uart,in);unlock(m);
         if(n){size_t len;
 #if OS_MOTOR_RUNTIME
@@ -475,13 +470,13 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=5;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=6;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
             else len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);
 #else
-            len=diagnostic_request(status,in,n,out);
+            m=lock();len=diagnostic_request(status,in,n,out);unlock(m);
 #endif
 #if OS_MOTOR_RUNTIME
             if(status==OS_BOARD_OK){service_enable_edge();os_run_enable(&run,&io,input_enabled());}
@@ -529,7 +524,7 @@ void os_target_main(void){
             if(buttons.screen==OS_OLED_SETUP)os_oled_menu_render(buttons.selected,false,page,pixels);
             else os_oled_render(&view,buttons.screen,page,pixels);
 #else
-            if(!page){display_bench=bench;display_faults=run.drive.control.faults;}
+            if(!page){m=lock();display_bench=bench;display_faults=run.drive.control.faults;unlock(m);}
             uint8_t pixels[72];
             if(buttons.screen==OS_BENCH_MENU)os_oled_menu_render(buttons.selected,true,page,pixels);
             else os_oled_bench_render(&display_bench,calibration.flags,display_faults,buttons.screen,page,pixels);
