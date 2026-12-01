@@ -258,6 +258,51 @@ uint32_t studio_trial_restore(void){
  print('PASS: native RAM-only tuning, enabled write refusal, persistent-write refusal and disable rollback.')
 """)
     if not include_limits:
+        # A native stall has already disabled the power stage in the motion
+        # ISR. Latch Studio inhibit and reconcile the state before the native
+        # acknowledgement loop. Preserve the factory OLED fault message.
+        replace(root,src+"application_ui.c","volatile uint8_t magnet_lock;",
+            """volatile uint8_t magnet_lock;
+extern volatile uint8_t studio_owned,studio_inhibit;
+extern void factory_stop(void);
+extern uint32_t studio_trial_restore(void);""")
+        replace(root,src+"application_ui.c","    if (!magnet_lock && LIVE->protection==1 && RAM8(STATE+1)) {",
+            """    if (!magnet_lock && LIVE->protection==1 && RAM8(STATE+1)) {
+        if(studio_owned){
+            studio_inhibit=1;
+            if(LIVE->control_mode==2)factory_stop();
+            RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=0;
+            factory_refresh_mode();
+            studio_trial_restore();
+        }""")
+        # Preserve the original acknowledgement sequence; read_enable_state
+        # now remains false even when an external EN pin is still asserted.
+        replace(root,"tools/test_sysinfo.py"," vm.callbacks=saved_cb;put(vm.ram,0x62c,BASE+0x358,4);keys[:]=[0,0];put(vm.ram,0x5dd,0,1)",
+            """ # Repeat the actual foreground stall/ack path with Studio ownership.
+ owner_offset=syms['studio_owned']-BASE;latch_offset=syms['studio_inhibit']-BASE
+ trial_offset=syms['studio_trial_active']-BASE;saved_offset=syms['studio_trial_saved']-BASE
+ vm.ram[owner_offset]=1;vm.ram[latch_offset]=0;vm.ram[trial_offset]=1
+ for i in range(3):
+  put(vm.ram,saved_offset+2*i,100+i,2);put(vm.ram,0x5ea+2*i,200+i,2)
+ vm.ram[0x735]=2;vm.ram[0x649]=1;vm.ram[0x5e2]=1;vm.ram[0x607]=1;vm.ram[0x13]=2
+ events=[]
+ def fault_stop(v):
+  assert v.ram[latch_offset]==1
+  v.ram[0x13]=0;events.append('stop')
+ def fault_refresh(v):
+  assert v.ram[latch_offset]==1 and v.ram[0x607]==0
+  v.ram[0x5e2]=0;events.append('disabled')
+ vm.callbacks[addr('factory_stop')]=('stop',fault_stop)
+ vm.callbacks[addr('factory_refresh_mode')]=('refresh',fault_refresh)
+ keys[:]=[0,1];vm.execute(addr('factory_foreground_ui'))
+ assert events==['stop','disabled','disabled'],events
+ assert vm.ram[latch_offset]==1 and vm.ram[0x5e2]==0 and vm.ram[0x13]==0 and vm.ram[trial_offset]==0
+ assert [int.from_bytes(vm.ram[0x5ea+2*i:0x5ec+2*i],'little') for i in range(3)]==[100,101,102]
+ assert ['Wrong',' Protect!','Enter..'] in display
+ vm.execute(addr('read_enable_state'));assert vm.r[0]==0
+ vm.ram[owner_offset]=vm.ram[latch_offset]=0
+ print('PASS: Studio-owned stall acknowledgement retains native warning, cancels motion, restores gains and stays inhibited.')
+ vm.callbacks=saved_cb;put(vm.ram,0x62c,BASE+0x358,4);keys[:]=[0,0];put(vm.ram,0x5dd,0,1)""")
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
     replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
