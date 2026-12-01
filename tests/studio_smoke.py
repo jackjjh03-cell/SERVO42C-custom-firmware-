@@ -69,6 +69,20 @@ def main():
             assert app.settings_review.current["Drive"][2]==400
             app.navigate_workspace("Travel limits")
             assert app.workspace_book.select()==str(app.diagnostics_page[1])
+            app.navigate_workspace("Diagnostics");root.update()
+            assert app.console_panel.winfo_ismapped()
+            app.console_panel.command.set("GET_DRIVE")
+            app.console_panel.send()
+            until(lambda:"Console GET_DRIVE:" in app.console_panel.command_result.get())
+            assert "400" in app.console_panel.command_result.get()
+            app.console_panel.view.set("Console");app.console_panel.hex.set(True)
+            app.console_panel.refresh()
+            assert "GET_DRIVE" in app.console_panel.text.get("1.0","end")
+            assert "HEX A5 5A" in app.console_panel.text.get("1.0","end")
+            assert not app.send_console("SET_RATE 0 0",False)
+            app.open_console();root.update()
+            assert app.console_window.winfo_exists()
+            app.console_window.destroy();root.update()
             app.navigate_workspace("Dashboard")
             # Exercise diagnostic-only navigation without issuing any writes.
             saved=app.recovery

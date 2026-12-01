@@ -6,7 +6,7 @@ from . import traffic,console
 class ConsolePanel(ttk.Frame):
     def __init__(self,parent,app,popup=False):
         super().__init__(parent,padding=5)
-        self.app=app;self.log=app.traffic;self.last=-1;self.job=None
+        self.app=app;self.log=app.traffic;self.last=-1;self.job=None;self.visible_ids=()
         self.view=tk.StringVar(value="Important");self.search=tk.StringVar()
         self.hex=tk.BooleanVar(value=False);self.paused=tk.BooleanVar(value=False)
         self.follow=tk.BooleanVar(value=True);self.command=tk.StringVar(value="GET_DRIVE")
@@ -40,6 +40,8 @@ class ConsolePanel(ttk.Frame):
         ttk.Checkbutton(command,text="Allow writes",variable=self.allow_write).pack(side="left",padx=3)
         ttk.Label(self,textvariable=self.note,wraplength=720).pack(anchor="w")
         ttk.Label(self,text="Examples: STATUS  |  GET_FAILURE  |  0x1c  |  SET_RATE 0 0. Native integer units; managed operations use their own controls.",wraplength=720).pack(anchor="w")
+        self.command_result=tk.StringVar(value="")
+        ttk.Label(self,textvariable=self.command_result,wraplength=720).pack(anchor="w")
         for v in (self.view,self.search,self.hex,self.paused):v.trace_add("write",self.changed)
         self.bind("<Destroy>",self.destroyed,add="+")
         self.tick()
@@ -47,27 +49,37 @@ class ConsolePanel(ttk.Frame):
         if event.widget is self and self.job is not None:
             self.after_cancel(self.job);self.job=None
     def changed(self,*_):
-        self.last=-1
+        self.last=-1;self.visible_ids=()
         if not self.paused.get():self.refresh()
     def refresh(self):
         rows,evicted,important_evicted,version=self.log.snapshot()
         if version==self.last:return
         self.last=version
         selected=list(traffic.select(rows,self.view.get(),self.search.get()))
-        previous=self.text.yview()[0];horizontal=self.text.xview()[0]
-        self.text.configure(state="normal");self.text.delete("1.0","end")
-        for e in selected[-400:]:
-            self.text.insert("end",traffic.describe(e,self.hex.get())+"\n","ERROR" if e.error else e.kind)
-        self.text.configure(state="disabled")
-        if self.follow.get():self.text.see("end")
-        else:self.text.yview_moveto(previous);self.text.xview_moveto(horizontal)
+        visible=selected[-400:];ids=tuple(e.index for e in visible)
+        if ids!=self.visible_ids:
+            self.visible_ids=ids
+            previous=self.text.yview()[0];horizontal=self.text.xview()[0]
+            self.text.configure(state="normal");self.text.delete("1.0","end")
+            for e in visible:
+                self.text.insert("end",traffic.describe(e,self.hex.get())+"\n","ERROR" if e.error else e.kind)
+            self.text.configure(state="disabled")
+            if self.follow.get():self.text.see("end")
+            else:self.text.yview_moveto(previous);self.text.xview_moveto(horizontal)
+        elif not ids:
+            self.text.configure(state="normal");self.text.delete("1.0","end");self.text.configure(state="disabled")
         self.note.set("Showing {} of {} matching | retained {} | ring evictions {} / {}. Save all includes raw bytes.".format(min(400,len(selected)),len(selected),len(rows),evicted,important_evicted))
     def tick(self):
         if self.winfo_ismapped() and not self.paused.get():self.refresh()
         ready=self.app.connected and not self.app.link_uncertain and not getattr(self.app,"cal_active",False) and not getattr(self.app,"lut_active",False)
         self.send_button.configure(state="normal" if ready else "disabled")
         self.job=self.after(500,self.tick)
-    def send(self):self.app.send_console(self.command.get(),self.allow_write.get())
+    def send(self):
+        if self.app.send_console(self.command.get(),self.allow_write.get(),self.result):
+            self.command_result.set("Command queued/sent; inspect response.")
+        else:self.command_result.set(self.app.message.get())
+    def result(self,value):
+        if self.winfo_exists():self.command_result.set(value)
     def copy(self):
         text=traffic.export(self.log,self.view.get(),self.search.get(),hex_data=self.hex.get())
         self.clipboard_clear();self.clipboard_append(text);self.app.message.set("Filtered serial log copied.")

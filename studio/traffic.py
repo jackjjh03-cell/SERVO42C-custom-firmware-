@@ -3,6 +3,7 @@ from collections import deque
 from dataclasses import dataclass
 from threading import Lock
 from datetime import datetime
+from functools import lru_cache
 from . import protocol as p
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class TrafficLog:
         with self.lock:
             self.recent.clear();self.important.clear();self.recent_evicted=0;self.important_evicted=0;self.index+=1
 
+@lru_cache(maxsize=1)
 def command_names():
     from .client import READ_FORMATS,WRITE_FORMATS,NO_PAYLOAD
     codes=set(READ_FORMATS)|set(WRITE_FORMATS)|NO_PAYLOAD|{p.TEACH_CAPTURE,p.TRACE_READ}
@@ -49,9 +51,13 @@ def command_names():
 
 NAMES=command_names
 
+@lru_cache(maxsize=1)
+def field_names():
+    from .diagnostics import READS
+    return {code:fields for _,code,fields in READS}
+
 def describe(record,hex_data=True):
     from .client import READ_FORMATS,WRITE_FORMATS
-    from .diagnostics import READS
     name=NAMES().get(record.opcode&127,"OP_"+str(record.opcode&127)) if record.opcode else "-"
     seq=" seq={:03d}".format(record.sequence) if record.sequence>=0 else ""
     head="{} #{:06d} {:<8} {:<5} {}{}".format(record.stamp,record.index,record.source,record.kind,name,seq)
@@ -64,7 +70,7 @@ def describe(record,hex_data=True):
                 text="status={} ({})".format(status,{0:"OK",1:"bad length",2:"rejected",3:"unsupported"}.get(status,"unknown"))
                 fmt=READ_FORMATS.get(op&127)
                 if not status and fmt and len(body)==fmt.size:
-                    fields=next((fields for _,code,fields in READS if code==(op&127)),())
+                    fields=field_names().get(op&127,())
                     values=fmt.unpack(body)
                     text+=" "+(" ".join("{}={}".format(k,v) for k,v in zip(fields,values)) if len(fields)==len(values) else repr(values))
                 elif body:text+=" payload="+body.hex(" ").upper()

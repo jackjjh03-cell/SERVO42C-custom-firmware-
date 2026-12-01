@@ -1324,7 +1324,7 @@ class Studio:
         self.console_window=window
         ConsolePanel(window,self,popup=True).pack(fill="both",expand=True)
 
-    def send_console(self,text,allow_write=False):
+    def send_console(self,text,allow_write=False,callback=None):
         try:op,values=console.parse(text)
         except ValueError as exc:
             self.message.set(str(exc));self.traffic.event("Console input rejected: "+str(exc),True);return False
@@ -1338,7 +1338,10 @@ class Studio:
             if not messagebox.askyesno("Confirm console write","Send {} {}? This is a native controller command. It may change settings or energize/move the motor. Confirm clearance and independent hardware stop. No write will be retried.".format(NAMES().get(op,op),values)):return False
         def done(result):
             value,monitor,group,error=result
-            if error:self.last_diagnostic_error=error;self.message.set(error);return
+            if error:
+                self.last_diagnostic_error=error;self.message.set(error)
+                if callback:callback(error)
+                return
             if group:
                 name,before,actual=group
                 self.observe_settings(name,before);self.observe_settings(name,actual,True)
@@ -1347,7 +1350,9 @@ class Studio:
                     family,submode=mode_selection(monitor[0]["mode"]);self.mode_family.set(family);self.uart_mode.set(submode)
                 self.update_monitor(monitor)
                 self.reset_readiness("Console changed controller state — refresh checks.")
-            self.message.set("Console {}: {}".format(NAMES().get(op,op),value))
+            result="Console {}: {}".format(NAMES().get(op,op),value)
+            self.message.set(result)
+            if callback:callback(result)
         return self.submit(lambda c:console.execute(c,op,values),done,urgent=op==p.DISABLE,internal=bool(self.recovery and reading))
 
     def open_diagnostic_guide(self):
