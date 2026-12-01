@@ -147,11 +147,15 @@ UART_DECL_NEW = UART_DECL_OLD + "\nextern volatile uint8_t studio_owned;"
 UART_OLD = "if (RAM8(WORK_RAM(WS_UART_MOTION_STATE))==2 && (UART->rx[1]==0xFD || UART->rx[1]==0xF6))"
 UART_NEW = "if (!studio_owned && RAM8(WORK_RAM(WS_UART_MOTION_STATE))==2 && (UART->rx[1]==0xFD || UART->rx[1]==0xF6))"
 
+CREDITS_OLD = "        if(!page){text(rows[0],\"Open\");text(rows[1],\"SERVO42C\");text(rows[2],\"Firmware\");}\n        else{text(rows[0],\"Decomp.\");\n#ifdef SYSINFO_PROFILE\n            text(rows[1],\"ProfileR02\");\n#else\n            text(rows[1],\"Custom R02\");\n#endif\n            text(rows[2],\"V1.1.3\");}"
+CREDITS_NEW = "        text(rows[0],\"Open\");\n        text(rows[1],\"SERVO42C\");\n        text(rows[2],\"Core ABI3\");"
+
 def apply(root):
     changes = (
         (root / "factory/src/sysinfo.c", SOURCE_OLD, SOURCE_NEW),
         (root / "factory/src/sysinfo.c", OLED_OLD, OLED_NEW),
         (root / "factory/src/sysinfo.c", HARDWARE_OLD, HARDWARE_NEW),
+        (root / "factory/src/sysinfo.c", CREDITS_OLD, CREDITS_NEW),
         (root / "tools/test_sysinfo.py", TEST_OLD, TEST_NEW),
         (root / "tools/test_sysinfo.py", CONTROL_TEST_OLD, CONTROL_TEST_NEW),
         (root / "factory/src/remaining_helpers.c", HELPER_OLD, HELPER_NEW),
