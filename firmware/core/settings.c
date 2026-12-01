@@ -9,7 +9,7 @@ static uint32_t r32(const uint8_t **p){uint32_t x=os_wire_get32(*p);*p+=4;return
 bool os_settings_valid(const os_settings *s){
     const os_drive_config *d=&s->drive;
     return os_config_valid(&s->protection)&&os_pid_config_valid(&s->pid)&&os_motion_config_valid(&s->motion)&&
-        s->limits.minimum<s->limits.maximum&&s->enable_high<=1u&&
+        s->limits.minimum<s->limits.maximum&&s->enable_high<=OS_EN_HOLD&&
         os_drive_config_valid(d)&&s->calibration_state<=OS_CAL_VERIFIED&&s->mode<=OS_OPEN_LOOP&&
         (s->calibration_state==OS_CAL_VERIFIED||s->calibration_crc==0u);
 }

@@ -9,6 +9,7 @@ bool os_settings_boot(os_settings_session *session,os_run *r,const os_board_io *
     c->cfg=s.protection;c->pid_cfg=s.pid;c->motion_cfg=s.motion;c->limits=s.limits;c->mode=(os_mode)s.mode;
     c->hal_validated=hardware_validated&&loaded;
     session->generation=generation;session->loaded=loaded;session->enable_high=s.enable_high;
+    if(s.enable_high==OS_EN_HOLD)r->software_hold=true;
     session->calibration_state=s.calibration_state;session->calibration_crc=s.calibration_crc;
     return true;
 }
@@ -32,7 +33,7 @@ size_t os_storage_dispatch(os_settings_session *session,os_run *r,const os_setti
     if(!os_frame_valid(in,n))return 0;
     uint8_t len=1u;out[6]=OS_OK;
     if(in[4]==OS_SET_DRIVE){
-        if(in[5]!=15u||in[17]>1u||in[20]>1u)out[6]=OS_BAD_LENGTH;
+        if(in[5]!=15u||in[17]>1u||in[20]>OS_EN_HOLD)out[6]=OS_BAD_LENGTH;
         else{
             os_drive_config d={os_wire_get16(in+6),os_wire_get16(in+8),os_wire_get16(in+10),os_wire_get16(in+12),os_wire_get16(in+14),in[16],in[17]!=0u,os_wire_get16(in+18)};
             os_controller *c=&r->drive.control;
@@ -46,6 +47,7 @@ size_t os_storage_dispatch(os_settings_session *session,os_run *r,const os_setti
                     session->calibration_state=OS_CAL_DIRTY;session->calibration_crc=0;
                 }
                 r->drive.cfg=d;session->enable_high=s.enable_high;
+                if(s.enable_high==OS_EN_HOLD)r->software_hold=true;
                 c->hal_validated=false;c->healthy_ms=0;r->adc_good=false;
                 r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;
                 r->drive.remainder=0;r->drive.fast_phase_valid=false;

@@ -1,4 +1,4 @@
-"""Verified configuration transactions. Never force a physical enable input."""
+"""Verified configuration transactions using the selected EN mode."""
 import time
 from . import protocol as p, visuals
 from .client import DeviceRejected
@@ -72,7 +72,7 @@ def release(client):
     run=client.run_status()
     if run["flags"]&p.RUN_SOFTWARE_HOLD:client.write(p.SET_ENABLE_HOLD,0)
     run=client.run_status()
-    if run["flags"]&3!=2:raise ValueError("Physical EN does not permit motion. Check polarity/input; output remains off.")
+    if run["flags"]&3!=2:raise ValueError("Selected EN mode does not permit motion. Check polarity/input or setup inhibit; output remains off.")
     return run
 
 def sweep_checks(checks,run):

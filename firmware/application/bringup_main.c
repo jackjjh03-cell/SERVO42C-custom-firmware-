@@ -54,7 +54,7 @@ static size_t calibration_reply(const uint8_t *in,size_t n,uint8_t *out){
     out[19]=calibration.flags;return os_frame_reply(in,out,14);
 }
 static os_encoder_bus encoder;
-static bool input_enabled(void){return os_effective_enable(&run,((REG(0x40020d44u)&128u)!=0u)==(session.enable_high!=0u));}
+static bool input_enabled(void){return os_effective_enable(&run,os_enable_permission(session.enable_high,(REG(0x40020d44u)&128u)!=0u));}
 static void read_encoder(void){
     uint16_t raw=0,angle=0;os_encoder_result er=os_mt6816_read(&encoder,&raw);
     bench.flags=(uint8_t)(bench.flags&~3u);bench.encoder_status=(uint8_t)er;
@@ -90,7 +90,7 @@ static size_t timing_reply(const uint8_t *in,size_t n,uint8_t *out){
     return os_frame_reply(in,out,25);
 }
 static void service_enable_edge(void){
-    if(os_board_enable_irq_take(&io)){
+    if(os_board_enable_irq_take(&io)&&session.enable_high!=OS_EN_HOLD){
         os_trace_invalidate(&trace);
         os_run_enable_edge(&run,&io,input_enabled());
         if(sweep.flags&OS_CAL_ACTIVE)run.drive.inhibit_requested=true;
@@ -475,7 +475,7 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=4;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=5;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);

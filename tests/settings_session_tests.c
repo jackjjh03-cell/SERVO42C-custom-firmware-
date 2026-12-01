@@ -46,4 +46,16 @@ int main(void){mock m={0};memset(m.pages,255,sizeof m.pages);os_board_io b={&m,r
     set[16]=50;set[17]=0;crc=os_crc16(set+2,19);set[21]=(uint8_t)crc;set[22]=(uint8_t)(crc>>8);
     assert(os_storage_dispatch(&s,&r,&io,false,set,23,reply)==9&&reply[6]==OS_OK);
     assert(s.calibration_state==OS_CAL_DIRTY&&s.calibration_crc==0&&!r.drive.control.hal_validated);
+    assert(os_enable_permission(OS_EN_LOW,false)&&!os_enable_permission(OS_EN_LOW,true));
+    assert(os_enable_permission(OS_EN_HIGH,true)&&!os_enable_permission(OS_EN_HIGH,false));
+    assert(os_enable_permission(OS_EN_HOLD,true)&&os_enable_permission(OS_EN_HOLD,false));
+    assert(!os_enable_permission(3u,true)&&!os_enable_permission(3u,false));
+    set[20]=OS_EN_HOLD;crc=os_crc16(set+2,19);set[21]=(uint8_t)crc;set[22]=(uint8_t)(crc>>8);
+    assert(os_storage_dispatch(&s,&r,&io,false,set,23,reply)==9&&reply[6]==OS_OK);
+    assert(s.enable_high==OS_EN_HOLD&&r.software_hold&&!r.gate.enabled&&!os_effective_enable(&r,true));
+    assert(os_settings_commit(&s,&r,&io,true));
+    assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true));
+    assert(s.enable_high==OS_EN_HOLD&&r.software_hold&&!r.gate.enabled&&!os_run_arm(&r,&b));
+    set[20]=3;crc=os_crc16(set+2,19);set[21]=(uint8_t)crc;set[22]=(uint8_t)(crc>>8);
+    assert(os_storage_dispatch(&s,&r,&io,false,set,23,reply)==9&&reply[6]==OS_BAD_LENGTH);
     puts("settings session passed");return 0;}

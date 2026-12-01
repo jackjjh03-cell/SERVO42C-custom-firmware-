@@ -39,7 +39,9 @@ Select and save modes in Studio with output disabled. The current development bu
 
 The firmware uses 65,536 calibrated counts per motor revolution (raw encoder: 16,384 positions). Studio converts position and speed to familiar units. Current and load values are raw ADC counts and normalized percentages, not calibrated amperes.
 
-Position moves support trapezoidal and quintic S-curve profiles. PID gains use Q12 scaling, with integral limiting, anti-windup and derivative on measurement. Drive settings include motor geometry, microsteps, direction, enable polarity and current/compare limits.
+Position moves support trapezoidal and quintic S-curve profiles. PID gains use Q12 scaling, with integral limiting, anti-windup and derivative on measurement. Drive settings include motor geometry, microsteps, direction, enable mode and current/compare limits.
+
+EN mode in Studio: **L (0)** = active-low internal input, **H (1)** = active-high internal input, **Hold (2)** = ignore external EN. Hold starts inhibited after selection or reboot; explicit Studio Arm is still required. Studio Disable closes the gate, but Arduino EN cannot stop a motor in Hold. Use an independent power cutoff. BRINGUP remains read-only and motor-inhibited; it reports the raw EN pin and saved mode without enabling output.
 
 Protection covers following error, stall, encoder, electrical, timing and travel faults. Monitor/warn/protect applies to configurable noncritical faults, not critical interlocks. Travel limits need a known physical reference. Software limits and serial disable are not substitutes for independent hardware stops.
 

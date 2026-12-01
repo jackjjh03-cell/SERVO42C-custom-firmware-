@@ -32,8 +32,8 @@ def validate_group(name, values):
         if not (0<v[0]<=1000000 and 0<v[1]<=100000000 and 0<v[2]<=100000000 and 0<v[3]<=1000000000 and v[4]<=1):
             raise ValueError('Motion: speed 1–1000000, acceleration/deceleration 1–100000000, jerk 1–1000000000, curve 0 or 1')
     elif name == 'Drive':
-        if not (0<v[0]<=256 and 0<v[1]<32768 and 0<v[2]<=2047 and v[3]>0 and 0<v[4]<=1080 and v[5] in (25,50) and v[6]<=1 and v[2]<v[7]<=4095 and v[8]<=1):
-            raise ValueError('Drive: microsteps 1–256, encoder delta 1–32767, current 1–2047, gain positive, PWM 1–1080, geometry 25/50, flags 0/1; trip current must exceed phase current and be at most 4095')
+        if not (0<v[0]<=256 and 0<v[1]<32768 and 0<v[2]<=2047 and v[3]>0 and 0<v[4]<=1080 and v[5] in (25,50) and v[6]<=1 and v[2]<v[7]<=4095 and v[8]<=2):
+            raise ValueError('Drive: microsteps 1–256, encoder delta 1–32767, current 1–2047, gain positive, PWM 1–1080, geometry 25/50, reverse 0/1, EN mode 0/1/2; trip current must exceed phase current and be at most 4095')
     elif name == 'Travel':
         if not (v[0]<v[1] and v[2]<=1):
             raise ValueError('Travel: minimum must be below maximum; enabled must be 0 or 1')

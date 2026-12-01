@@ -26,7 +26,7 @@ GROUPS = (
     ("Protection", p.GET_CONFIG, p.SET_CONFIG, ("Following error (counts)", "Stall error (counts)", "Stall speed (counts/s)", "Stall load (permille)", "Fault dwell (ms)", "Clear dwell (ms)", "Policy (0 monitor, 1 warn, 2 protect)")),
     ("PID", p.GET_PID, p.SET_PID, ("Kp (Q12)", "Ki (Q12)", "Kd (Q12)", "Deadband (counts)", "Output limit")),
     ("Motion", p.GET_MOTION, p.SET_MOTION, ("Speed (counts/s)", "Acceleration (counts/s²)", "Deceleration (counts/s²)", "Jerk (counts/s³)", "Curve (0 trapezoid, 1 S)")),
-    ("Drive", p.GET_DRIVE, p.SET_DRIVE, ("Microsteps", "Max encoder delta", "Phase current (raw)", "Current gain (Q11)", "PWM compare limit", "Geometry (25 or 50)", "Reverse (0 or 1)", "Trip current (raw)", "Enable active high (0 or 1)")),
+    ("Drive", p.GET_DRIVE, p.SET_DRIVE, ("Microsteps", "Max encoder delta", "Phase current (raw)", "Current gain (Q11)", "PWM compare limit", "Geometry (25 or 50)", "Reverse (0 or 1)", "Trip current (raw)", "Enable mode (0 low, 1 high, 2 hold)")),
     ("Travel", p.GET_LIMITS, p.SET_LIMITS, ("Minimum (counts)", "Maximum (counts)", "Enabled (0 or 1)")),
 )
 FAULTS = ("Stall", "Following error", "Travel", "Encoder", "Electrical", "Timing", "Reference")
@@ -211,7 +211,7 @@ class Studio:
         self.relative_distance=self.field(motion,8,"Relative distance (selected units)","")
         ttk.Button(motion,text="Move by distance",command=self.move_relative,style="Primary.TButton").grid(row=8,column=2,sticky="w")
         ttk.Button(motion,text="Set current position to zero",command=self.zero_position).grid(row=9,column=0,sticky="w",pady=8)
-        ttk.Label(motion,text="Apply the mode with output off. Physical EN must permit motion. An independent hardware stop is required.",wraplength=680).grid(row=10,column=0,columnspan=3,sticky="w",pady=8)
+        ttk.Label(motion,text="Apply the mode with output off. L/H require physical EN. Hold ignores EN; explicit Arm and independent hardware stop are required.",wraplength=680).grid(row=10,column=0,columnspan=3,sticky="w",pady=8)
         self.motion_rows={i:tuple(motion.grid_slaves(row=i)) for i in range(2,9)}
         self.refresh_mode_controls()
         settings = ttk.Frame(tabs, padding=12); tabs.insert(1,settings,text="Motor setup")
@@ -225,9 +225,9 @@ class Studio:
                 for i,label in enumerate(labels):
                     if i in (5,6,8):
                         var=tk.StringVar(value="");variables.append(var)
-                        choices={5:("1.8° (200 steps/rev)","0.9° (400 steps/rev)"),6:("Normal","Reversed"),8:("Active low","Active high")}[i]
-                        codes={5:("25","50"),6:("0","1"),8:("0","1")}[i]
-                        ttk.Label(panel,text={5:"Motor step angle",6:"Direction",8:"Enable input polarity"}[i]).grid(row=i,column=0,sticky="w",padx=4,pady=3)
+                        choices={5:("1.8° (200 steps/rev)","0.9° (400 steps/rev)"),6:("Normal","Reversed"),8:("L - Active low","H - Active high","Hold - ignore EN")}[i]
+                        codes={5:("25","50"),6:("0","1"),8:("0","1","2")}[i]
+                        ttk.Label(panel,text={5:"Motor step angle",6:"Direction",8:"Enable input mode"}[i]).grid(row=i,column=0,sticky="w",padx=4,pady=3)
                         display=tk.StringVar()
                         menu=ttk.Combobox(panel,textvariable=display,values=choices,state="readonly",width=22)
                         menu.grid(row=i,column=1,sticky="w",padx=5)
@@ -529,7 +529,7 @@ class Studio:
             return c.status(),c.run_status()
         def done(monitor):
             self.update_monitor(monitor);self.reset_readiness("EN hold changed — refresh checks.")
-            self.message.set("EN held inactive. Save settings, program calibration or confirm reference." if hold else "EN hold released. Physical EN still controls permission; no motion started.")
+            self.message.set("EN held inactive. Save settings, program calibration or confirm reference." if hold else "Setup inhibit released. Selected EN mode controls permission; no motion started.")
         self.submit(change,done)
 
     def reset_captures(self, _):
@@ -720,6 +720,11 @@ class Studio:
         except (ValueError, TypeError, OverflowError, struct.error) as exc:
             self.message.set("Check command values: "+str(exc))
             return False
+        if opcode==p.SET_DRIVE and values[-1]==2:
+            if not self.device_version or self.device_version[:3]<(0,1,5):
+                self.message.set("Hold requires matching MOTOR firmware 0.1.5 or newer.");return False
+            if not messagebox.askyesno("Confirm EN Hold", "Hold ignores the external EN pin, including the Arduino enable/disable signal. Output still requires explicit Arm. Use an independent power cutoff. Apply this setting?"):
+                return False
         if opcode in commissioning.SETUP_COMMANDS:
             return self.submit(lambda c:commissioning.configure(c,opcode,*values),self.update_monitor)
         return self.submit(lambda c: c.write(opcode,*values))
@@ -797,7 +802,7 @@ class Studio:
     def arm(self):
         if not self.snapshot or mode_id(self.mode_family.get(),self.uart_mode.get())!=self.snapshot[0]["mode"]:
             self.message.set("Apply the selected mode and verify readback before enabling.");return
-        if messagebox.askyesno("Arm motor", "Confirm safe clearance, current settings and independent stop. Enable motor output?"):
+        if messagebox.askyesno("Arm motor", "Confirm safe clearance, current settings and independent stop. In EN Hold mode the external EN pin cannot stop the motor. Enable motor output?"):
             def start(c):
                 commissioning.release(c)
                 c.write(p.ARM)
@@ -942,7 +947,7 @@ class Studio:
         elif r["flags"]&1:
             self.setup_state.set("Motor energized");self.setup_detail.set("Use Disable output to stop; hardware stop remains independent.")
         elif r["flags"]&p.RUN_SOFTWARE_HOLD:
-            self.setup_state.set("Safe setup — output inhibited");self.setup_detail.set("Edit and save settings. Explicit Arm releases inhibit only if physical EN permits.")
+            self.setup_state.set("Safe setup — output inhibited");self.setup_detail.set("Edit and save settings. Explicit Arm releases inhibit subject to the selected EN mode.")
         else:
             self.setup_state.set("Output disabled");self.setup_detail.set("Review reference and travel limits before arming.")
         self.update_units()
@@ -1127,7 +1132,7 @@ class Studio:
                     peak,overruns=timing[2*i:2*i+2]
                     lines.append("{}: {} cycles peak{} | {} observed overruns".format(name,peak," ({:.1f} us)".format(peak*1000000/hz) if hz else "",overruns))
             if storage is not None:
-                lines.append("Settings: {} | Generation: {} | EN polarity: {}".format("loaded" if storage[0] else "defaults",storage[2],"high" if storage[1] else "low"))
+                lines.append("Settings: {} | Generation: {} | EN mode: {}".format("loaded" if storage[0] else "defaults",storage[2],{0:"L (low)",1:"H (high)",2:"Hold (external EN ignored)"}.get(storage[1],"unknown")))
             if lut is not None:
                 lines.append("Calibration journal: {} | Upload active: {} | Written halfwords: {}".format({0:"legacy",1:"dirty",2:"verified"}.get(lut[2],"unknown"),bool(lut[1]),lut[0]))
             if recovery=="Diagnostic firmware":

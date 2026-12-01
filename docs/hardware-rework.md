@@ -15,7 +15,7 @@ Reference: reconstructed SERVO42C V1.1.3 firmware, OpenSERVO42C-Firmware-Decompi
 | Interrupts | Dedicated current/position timing; differing priorities and explicit SPI/DMA exclusion | Reduce avoidable SPI reads in OPEN and shorten protocol CRC; real current-loop deadline margin still needs measurement |
 | Calibration | Bidirectional mechanical sweep and board-specific encoder LUT | Preserve board-specific data, validate structure and invalidate on geometry change; do not transplant another unit's LUT |
 | Position PID | Factory coefficients and scaling tied to its control timing | Do not copy raw gains into a different Q format and loop period; qualify stability before tuning |
-| Operating modes | FOC, OPEN, UART | Three primary selections; UART position, velocity, jog, torque submodes. OPEN still requires valid encoder calibration/reference for protection; physical EN remains a veto in every mode |
+| Operating modes | FOC, OPEN, UART | Three primary selections; UART position, velocity, jog, torque submodes. OPEN still requires valid encoder calibration/reference for protection; L/H use external EN; optional Hold ignores EN but requires explicit arm and an independent power stop |
 | Power-on | Automatic holding according to mode/enable | Temporarily disabled in this branch. Restore only after measured safe behavior |
 
 ## Replacement controller: first use stock firmware
