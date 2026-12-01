@@ -35,8 +35,8 @@ jobs:
           clang --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
           ld.lld --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
       - name: Build unchanged factory-derived R02 core and run its tests
-        working-directory: factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source
         run: |
+          cd 'factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
           cmake -S . -B build/custom -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake
           cmake --build build/custom
           cmake --build build/custom --target verify
