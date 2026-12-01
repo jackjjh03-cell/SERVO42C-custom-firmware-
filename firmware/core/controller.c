@@ -95,7 +95,7 @@ bool os_set_rate(os_controller *c,int32_t rate,uint16_t lease_ms){
         if(rate&&!position_jog(c)&&(c->latest.speed_counts_s||distance(c->command,c->latest.actual)>c->pid_cfg.deadband))return false;
     }
     c->requested_rate=rate;c->jog_ms=rate?lease_ms:0;
-    if(c->mode==OS_POSITION&&(rate||c->rate_milli))c->moving=true;
+    if(c->mode==OS_POSITION)c->moving=rate!=0||c->rate_milli!=0;
     return true;
 }
 /* Trapezoidal rate ramp; milli-count/s retains sub-count acceleration.
