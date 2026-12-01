@@ -131,6 +131,27 @@ uint32_t studio_prepare_move(uint32_t count,uint8_t rate){
  assert w.ram[latch]==1 and w.ram[0x13]==0 and word(0x10,2)==before
  print('PASS: experimental trapezoid/S-profile, exact finite pulses, active configuration refusal and stop-on-native-fault.')
 """)
+    # Prevent local motion-producing commands from running while the PC
+    # inhibit blocks the native drive. Unowned standalone behavior is unchanged.
+    replace(root,src+"calibration_work.c","extern volatile uint8_t magnet_lock;\nuint32_t factory_calibrate(uint32_t unused) {\n    if(magnet_lock)return 0;",
+        """extern volatile uint8_t magnet_lock,studio_inhibit;
+uint32_t factory_calibrate(uint32_t unused) {
+    if(magnet_lock||studio_inhibit)return 0;""")
+    replace(root,src+"control_flow.c","extern volatile uint8_t magnet_lock;",
+        "extern volatile uint8_t magnet_lock,studio_inhibit;")
+    replace(root,src+"control_flow.c","uint32_t factory_menu_goto_origin(uint32_t unused) {\n    if(magnet_lock)return 0;",
+        """uint32_t factory_menu_goto_origin(uint32_t unused) {
+    if(magnet_lock||studio_inhibit)return 0;""")
+    replace(root,src+"commands.c","case 0x94: if (LIVE->control_mode&&ORIGIN->mode&&ORIGIN->position!=0xFFFF)",
+        "case 0x94: if (!studio_inhibit&&LIVE->control_mode&&ORIGIN->mode&&ORIGIN->position!=0xFFFF)")
+    anchor=" print('PASS: experimental trapezoid/S-profile, exact finite pulses, active configuration refusal and stop-on-native-fault.')"
+    replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ # Real local calibration/origin entry points refuse an inhibited drive.
+ assert w.ram[latch]==1
+ w.r[0]=0;w.execute(addr('factory_calibrate'));assert w.r[0]==0
+ w.r[0]=0;w.execute(addr('factory_menu_goto_origin'));assert w.r[0]==0
+ print('PASS: local calibration and return-to-origin blocked while PC output inhibit is active.')
+""")
     if not include_limits:
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
