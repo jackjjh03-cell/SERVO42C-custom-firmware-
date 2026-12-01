@@ -84,8 +84,16 @@ class FactoryClient:
         self.port.reset_input_buffer()
         if self.port.write(f)!=len(f):raise IOError("Partial factory write; outcome unknown. No automatic retry.")
         self.port.flush()
-        if self.echo and self.port.read(len(f))!=f:raise IOError("Serial echo mismatch")
-        return parse_reply(self.port.read(n+2),self.address,n)
+        # Native menu changes can include a 1.2 s OLED delay.
+        # Allow one bounded response window; never retransmit a write.
+        slow=(op==0x8e and args and args[0] in (1,2,3)) or op in (0x83,0x84,0x85,0x86,0x88,0x89,0xa1,0xa2,0xa3,0xa4,0xa5)
+        timeout=self.port.timeout
+        try:
+            if slow and timeout is not None and timeout<3:self.port.timeout=3
+            if self.echo and self.port.read(len(f))!=f:raise IOError("Serial echo mismatch")
+            return parse_reply(self.port.read(n+2),self.address,n)
+        finally:
+            if self.port.timeout!=timeout:self.port.timeout=timeout
     def query(self,index):
         if not 0<=index<len(FIELDS):raise ValueError("Unknown field")
         return self.exchange(0x8d,[index],4)
@@ -151,8 +159,15 @@ class FactoryClient:
                 return
             time.sleep(.05)
         raise IOError("Stall acknowledgement not confirmed; inspect controller")
+    def calibration_fault(self):
+        if getattr(self,'abi',0)!=0x00010004:return None
+        raw=self.exchange(0x8d,[0xf3],4)
+        if raw==0xffffffff:return None
+        if raw not in (0,1):raise IOError('Invalid calibration fault readback')
+        return bool(raw)
     def release_inhibit(self,cancel=None):
         if not self.pc_inhibited():raise ValueError("Assert PC inhibit before explicit enable")
+        if self.calibration_fault():raise ValueError("Calibration sweep failed. Correct the cause and recalibrate locally before enabling.")
         if cancel is not None and cancel.is_set():raise ValueError("Enable cancelled before transmission")
         if self.exchange(0x8e,[4],1)!=1:raise ValueError("Enable rejected by factory-core interlock")
         if self.pc_inhibited():raise IOError("Inhibit release not confirmed")
@@ -632,10 +647,10 @@ def gui(c, parent=None, on_close=None):
         inhibited=c.exchange(0x8d,[0xfc],4) if c.abi in (0x00010002,0x00010003,0x00010004,0x00010005) else None
         if data[0] not in (0,1,2) or data[24] not in (0,1) or inhibited not in (None,0,1):
             raise IOError("Invalid controller monitor state")
-        return data,inhibited,c.encoder_sample(data[0]),c.limit_state(),c.trial_supported()
+        return data,inhibited,c.encoder_sample(data[0]),c.limit_state(),c.trial_supported(),c.calibration_fault()
     def monitor_done(result):
         nonlocal motion_ready,limits_ready,limit_mode,tuning_supported,tune_ready,fault_ready
-        data,inhibited,sample,limits,tuning_supported=result
+        data,inhibited,sample,limits,tuning_supported,cal_fault=result
         fault_ready=bool(inhibited and data[26] and not data[24] and not data[25])
         tune_ready=(tuning_supported and inhibited and data[0]==2 and data[24]==0 and data[25]==0 and data[26]==0)
         render_fields(data);record_trace(sample,data)
@@ -643,7 +658,10 @@ def gui(c, parent=None, on_close=None):
         elif limits is not None and str(limit_tab) in tabs.tabs():tabs.add(limit_tab,text="Travel limits")
         show_limits(limits);limit_mode=data[0];limits_ready=(c.abi==0x00010005 and inhibited and data[24]==0 and data[25]==0)
         motion_ready=(c.abi in (0x00010003,0x00010004,0x00010005) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0 and all(data[i]==v for i,v in ((7,1),(19,65535),(31,1),(34,0),(35,1),(36,1),(37,1),(39,0))))
-        if data[25]:move_state.set("Native motion active")
+        if cal_fault:
+            motion_ready=tune_ready=False
+            move_state.set("Calibration sweep failed — output blocked; recalibrate locally")
+        elif data[25]:move_state.set("Native motion active")
         elif move_state.get()=="Native motion active" or move_state.get().startswith("Move accepted:"):move_state.set("Native motion idle — physical position not independently verified")
         mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
     def copy():
