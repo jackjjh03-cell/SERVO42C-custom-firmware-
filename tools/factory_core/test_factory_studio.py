@@ -7,7 +7,7 @@ class Fake(FactoryClient):
         self.data=[0]*len(FIELDS);self.data[0]=2;self.data[2]=0xe0;self.data[3]=16;self.address=0xe0
         self.writes=[]
     def exchange(self,op,args,n):
-        if op==0x8d:return self.data[args[0]]
+        if op==0x8d:return self.data[args[0]] if args[0]<len(self.data) else 0xffffffff
         if op==0x3a:return 2 if self.data[24]==0 else 1
         self.writes.append((op,args))
         if op==0xf3:self.data[24]=0;self.data[31]=args[0]
@@ -41,6 +41,11 @@ class Test(unittest.TestCase):
             c=Fake();c.data[i]=v
             with self.assertRaises(ValueError):c.write_setting("EN (0=L, 1=H, 2=Hold)",2)
             self.assertEqual(c.writes,[])
+    def test_identification(self):
+        c=Fake();self.assertEqual(c.identify(),2)
+        c.data[2]=0xe1
+        with self.assertRaises(IOError):c.identify()
+        self.assertEqual(c.writes,[])
     def test_hex(self):
         b=bytes((i&255 for i in range(LIMIT)));h=encode(b)
         self.assertEqual(decode(h),b)
