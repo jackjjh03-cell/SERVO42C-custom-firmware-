@@ -110,10 +110,10 @@ class Studio:
         self.port_picker=ttk.Combobox(bar,textvariable=self.port,width=18)
         self.port_picker.pack(side="left",padx=5)
         ttk.Button(bar,text="Refresh ports",command=self.refresh_ports).pack(side="left",padx=4)
-        ttk.Button(bar, text="Connect / reconnect", command=self.connect, style="Primary.TButton").pack(side="left")
-        ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
         self.factory_window=None
-        ttk.Button(bar, text="Factory core", command=self.open_factory_core).pack(side="left", padx=4)
+        ttk.Button(bar, text="Connect controller", command=self.open_factory_core, style="Primary.TButton").pack(side="left")
+        ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
+        ttk.Button(bar, text="Bring-up / legacy", command=self.connect).pack(side="left", padx=4)
         ttk.Button(bar, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
         ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
@@ -745,7 +745,7 @@ class Studio:
         device=self.port.get().strip()
         if not device:
             self.message.set("Select a serial port first.");return
-        if not messagebox.askyesno("Factory core","Use only the factory-derived R02 image with UART set to 115200, address E0. Do not change firmware layouts without restoring the verified same-board backup. No motion starts on connection. Continue?"):
+        if not messagebox.askyesno("Connect controller","Connect to the factory-derived OpenSERVO42C firmware (115200, E0). Connection does not command motion. Existing factory enable/startup behavior still applies. Continue?"):
             return
         port=None
         try:
