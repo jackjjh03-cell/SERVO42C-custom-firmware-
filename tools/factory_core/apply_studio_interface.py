@@ -116,9 +116,18 @@ CONTROL_TEST_NEW = """ # Execute compiled PC inhibit/mode/release dispatch again
  print('PASS: factory-core PC mode inhibit, disabled gate, motion/calibration rejection and guarded release.')
 """ + CONTROL_TEST_OLD
 
+# Keep the stock OLED menu and live motor/settings pages. Move duplicate
+# custom static build/CPU information off the MCU to recover flash.
+OLED_OLD = "    }else if(category==6){\n#ifdef SYSINFO_PROFILE\n        text(rows[0],\"Flash 64K\");text(rows[1],\"RAM 8K\");\n#else\n        if(!page){text(rows[0],\"Flash 64K\");number(rows[1],\"App\",(uint32_t)(uintptr_t)&__app_flash_end,0);number(rows[2],\"Free\",0x7a00u-(uint32_t)(uintptr_t)&__app_flash_end,0);}\n        else{text(rows[0],\"RAM 8K\");number(rows[1],\"Stk\",(uint32_t)(uintptr_t)&__stack_budget,0);number(rows[2],\"Work\",WS_TOTAL_BYTES,0);}\n#endif\n    }else if(category==7){\n        number(rows[0],\"Part\",(RAM32(0xe000ed00u)>>4)&0xfffu,0);number(rows[1],\"Div\",1u<<((RAM32(0x40002000u)>>8)&7u),0);number(rows[2],\"Src\",(RAM32(0x40002000u)>>5)&7u,0);\n"
+OLED_NEW = "    }else if(category==6||category==7){\n        text(rows[0],\"See Studio\");\n        text(rows[1],\"Build info\");\n"
+HARDWARE_OLD = "        text(rows[0],\"HC32L130\");text(rows[1],\"Cortex M0+\");number(rows[2],\"MHz\",factory_divide(RAM32(WORK_RAM(0)),1000000u),0);"
+HARDWARE_NEW = "        text(rows[0],\"HC32L130\");text(rows[1],\"Cortex M0+\");text(rows[2],\"See Studio\");"
+
 def apply(root):
     changes = (
         (root / "factory/src/sysinfo.c", SOURCE_OLD, SOURCE_NEW),
+        (root / "factory/src/sysinfo.c", OLED_OLD, OLED_NEW),
+        (root / "factory/src/sysinfo.c", HARDWARE_OLD, HARDWARE_NEW),
         (root / "tools/test_sysinfo.py", TEST_OLD, TEST_NEW),
         (root / "tools/test_sysinfo.py", CONTROL_TEST_OLD, CONTROL_TEST_NEW),
         (root / "factory/src/remaining_helpers.c", HELPER_OLD, HELPER_NEW),
