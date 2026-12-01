@@ -4,8 +4,8 @@ import argparse
 import time
 
 FIELDS=("Control mode","UART baud","UART address","Microsteps","Current raw","Direction",
-"Enable mode","Protection","Interpolation","Display sleep","Alternate microsteps","Motor geometry",
-"Current-loop gain raw","PWM limit raw","Position error limit","Origin mode","Origin speed",
+"Enable mode","Protection","Interpolation","Auto display sleep","Alternate microsteps","Motor geometry",
+"Factory ACC raw (0xA4)","PWM limit raw","Position error limit","Origin mode","Origin speed",
 "Origin direction","Origin position","Saved motion","Acceleration index","Kp raw","Ki raw","Kd raw",
 "Drive enabled","UART motion state","Stall","Position error","Pulse position","Target","UART speed",
 "UART enable request","Control output","Encoder angle","Encoder status","LUT ready","Knot valid",
@@ -24,7 +24,7 @@ SETTINGS={
     "Interpolation (0=off, 1=on)":(0x89,0,1,8,lambda x:x),
 }
 TUNING={"Kp raw":(0xa1,21),"Ki raw":(0xa2,22),"Kd raw":(0xa3,23),
-        "Current-loop gain raw":(0xa4,12),"PWM limit raw":(0xa5,13)}
+        "Factory ACC raw (0xA4)":(0xa4,12),"PWM limit raw":(0xa5,13)}
 
 def packet(address,op,*args):
     b=bytes((address,op,*args))
@@ -41,13 +41,25 @@ class FactoryClient:
     def exchange(self,op,args,n):
         f=packet(self.address,op,*args)
         self.port.reset_input_buffer()
-        self.port.write(f);self.port.flush()
+        if self.port.write(f)!=len(f):raise IOError("Partial factory write; outcome unknown. No automatic retry.")
+        self.port.flush()
         if self.echo and self.port.read(len(f))!=f:raise IOError("Serial echo mismatch")
         return parse_reply(self.port.read(n+2),self.address,n)
     def query(self,index):
         if not 0<=index<len(FIELDS):raise ValueError("Unknown field")
         return self.exchange(0x8d,[index],4)
+    def identify(self):
+        # Legacy R02 returns 0xffffffff for every unsupported selector.
+        # This distinguishes it from ordinary short/unsupported replies, but
+        # is not a cryptographic firmware identity or a physical safety check.
+        if self.exchange(0x8d,[0xff],4)!=0xffffffff:
+            raise IOError("Factory-core diagnostic signature not recognized")
+        mode=self.query(0);address=self.query(2)
+        if mode not in (0,1,2) or address!=self.address:
+            raise IOError("Factory-core mode/address readback invalid")
+        return mode
     def report(self):
+        self.identify()
         data=[self.query(i) for i in range(len(FIELDS))]
         if data[0] not in (0,1,2) or data[2]!=self.address or data[6] not in (0,1,2):
             raise IOError("Not a verified R02 diagnostic response")
@@ -55,10 +67,10 @@ class FactoryClient:
     def disabled(self):
         # Factory refresh can re-enable after menu changes outside CR_UART.
         # Require the actual UART mode, not the EN label alone.
-        if self.query(0)!=2 or any(self.query(i)!=0 for i in (24,25,31)) or self.exchange(0x3a,[],1)!=2:
+        if self.identify()!=2 or any(self.query(i)!=0 for i in (24,25,31)) or self.exchange(0x3a,[],1)!=2:
             raise ValueError("Refused: select CR_UART, stop motion and disable the drive at the controller.")
     def stop_disable(self):
-        if self.query(0)!=2:raise ValueError("Software stop is available in CR_UART only; use independent hardware stop in other modes.")
+        if self.identify()!=2:raise ValueError("Software stop is available in CR_UART only; use independent hardware stop in other modes.")
         # Disable first rather than waiting for a motion stop acknowledgement.
         # No enable command is available here. A serial failure cannot prove
         # output is disabled; the operator's independent stop is mandatory.
@@ -98,10 +110,11 @@ def show(i,v):
 def report_text(data):
     return "Factory-core R02 diagnostic report\n"+time.strftime("%Y-%m-%d %H:%M:%S")+"\n"+"\n".join("%s: %s"%(name,show(i,data[i])) for i,name in enumerate(FIELDS))
 
-def gui(c):
+def gui(c, parent=None, on_close=None):
     import tkinter as tk
     from tkinter import ttk,messagebox
-    root=tk.Tk();root.title("OpenSERVO42C Factory-core Studio");root.geometry("750x660")
+    root=tk.Toplevel(parent) if parent is not None else tk.Tk()
+    root.title("OpenSERVO42C Studio — Factory core");root.geometry("750x660")
     root.configure(bg="#202124")
     style=ttk.Style(root);style.theme_use("clam")
     style.configure(".",background="#202124",foreground="#e6e6e6",fieldbackground="#303238")
@@ -148,6 +161,14 @@ def gui(c):
             refresh();status.set("Readback matched: {}. Power-cycle persistence not yet verified.".format(result))
         except Exception as e:status.set(str(e));messagebox.showerror("Write failed",str(e))
     ttk.Button(edit,text="Apply & read back",command=apply).pack(side="left")
+    if parent is not None:
+        def close():
+            try:c.port.close()
+            finally:
+                root.destroy()
+                if on_close:on_close()
+        root.protocol("WM_DELETE_WINDOW",close)
+        return root
     root.mainloop()
 
 def main():
