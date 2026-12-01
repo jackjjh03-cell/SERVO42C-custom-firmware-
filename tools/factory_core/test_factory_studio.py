@@ -169,6 +169,37 @@ class Test(unittest.TestCase):
         self.assertEqual(len(c.writes),2)
         with self.assertRaises(ValueError):c.configure_profile(1,13)
         self.assertEqual(len(c.writes),2)
+    def test_experimental_limits(self):
+        class V5(Fake):
+            def __init__(self):
+                super().__init__();self.flags=0;self.low=0;self.high=0;self.obs=0;self.pos=100
+                self.data[24]=0;self.data[25]=0;self.data[35]=self.data[36]=self.data[37]=1
+            def exchange(self,op,args,n):
+                if op==0x8d and args==[0xfe]:return 0x4f533432
+                if op==0x8d and args==[0xfd]:return 0x00010005
+                if op==0x8d and args==[0xfc]:return 1
+                if op==0x8d and args==[0xfb]:return 1
+                if op==0x8d and args==[0xf8]:return self.flags
+                if op==0x8d and args==[0xf7]:return self.low
+                if op==0x8d and args==[0xf6]:return self.high
+                if op==0x8d and args==[0xf5]:self.obs+=1;return self.obs
+                if op==0x30:return self.pos
+                if op==0x8e:
+                    self.writes.append((op,args))
+                    if args==[5]:self.low=self.pos;self.flags=1
+                    if args==[6]:self.high=self.pos;self.flags=3
+                    if args==[7]:self.flags=7
+                    if args==[8]:self.flags=0
+                    return 1
+                return super().exchange(op,args,n)
+        c=V5();self.assertEqual(c.limit_action(5)[0],1)
+        c.pos=200;self.assertEqual(c.limit_action(6)[0],3)
+        c.pos=150;self.assertEqual(c.limit_action(7)[0],7)
+        self.assertEqual(c.limit_action(8)[0],0)
+        self.assertEqual(c.writes,[(0x8e,[5]),(0x8e,[6]),(0x8e,[7]),(0x8e,[8])])
+        c.data[24]=1
+        with self.assertRaises(ValueError):c.limit_action(5)
+        self.assertEqual(len(c.writes),4)
     def test_hex(self):
         b=bytes((i&255 for i in range(LIMIT)));h=encode(b)
         self.assertEqual(decode(h),b)
