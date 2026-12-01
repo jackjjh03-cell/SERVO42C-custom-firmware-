@@ -1,0 +1,74 @@
+name: Factory core size research
+on:
+  push:
+    branches: [hardware-rework]
+    paths:
+      - '.github/workflows/factory-size-research.yml'
+      - 'tools/factory_core/apply_studio_interface.py'
+  workflow_dispatch:
+jobs:
+  size:
+    runs-on: ubuntu-24.04
+    container: swift:6.2.1-noble
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: reference
+            flags: ""
+          - variant: merge-constants
+            flags: "-fmerge-all-constants -fno-unwind-tables -fno-asynchronous-unwind-tables"
+          - variant: lto
+            flags: "-flto"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation
+          ref: 8b8e51611a0a497b6cec638fbcdfb0de16a47391
+          path: factory-upstream
+          persist-credentials: false
+      - name: Install pinned build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build python3
+          clang --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
+          ld.lld --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
+      - name: Build and compare (research only)
+        env:
+          VARIANT: ${{ matrix.variant }}
+          SIZE_FLAGS: ${{ matrix.flags }}
+        run: |
+          set -eu
+          src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
+          python3 tools/factory_core/apply_studio_interface.py "$src"
+          mkdir -p size-research
+          report="$PWD/size-research"
+          cd "$src"
+          printf 'variant=%s\nflags=%s\n' "$VARIANT" "$SIZE_FLAGS" > "$report/result.txt"
+          if cmake -S . -B build/size -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS="$SIZE_FLAGS" > "$report/configure.log" 2>&1 &&
+             cmake --build build/size > "$report/build.log" 2>&1; then
+            cp build/size/build_report.json build/size/servo42c.map "$report/"
+            if cmake --build build/size --target verify > "$report/verify.log" 2>&1; then
+              echo 'model_tests=passed' >> "$report/result.txt"
+            else
+              echo 'model_tests=failed' >> "$report/result.txt"
+            fi
+          else
+            echo 'build=failed' >> "$report/result.txt"
+          fi
+          cat "$report/result.txt"
+          test ! -f "$report/build_report.json" || cat "$report/build_report.json"
+          test ! -f "$report/verify.log" || tail -20 "$report/verify.log"
+          # No HEX or ELF is uploaded. A smaller build is not a qualified motor image.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-research-${{ matrix.variant }}
+          path: size-research/
+          if-no-files-found: error
+          retention-days: 14
