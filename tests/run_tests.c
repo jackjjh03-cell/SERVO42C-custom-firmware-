@@ -154,6 +154,44 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     r.adc_good=false;assert(!os_run_ack(&r));r.adc_good=true;
     r.drive.pending_fault=OS_F_TIMING;assert(!os_run_ack(&r));r.drive.pending_fault=0;
     assert(os_run_ack(&r)&&r.drive.control.position_lost);closed(&r,&m);
+    /* Cortex-M SysTick COUNTFLAG marks reaching zero. Check the exact
+     * boundary and every start/end combination in a scaled-down period. */
+    for(uint32_t start=0;start<64;start++)for(uint32_t elapsed=0;elapsed<128;elapsed++){
+        uint32_t end=(start+128u-elapsed)%64u;
+        bool wrapped=elapsed>=(start?start:64u);
+        os_timing_stat sample={0};
+        bool late=os_timing_record_limit(&sample,64,12,start,end,wrapped);
+        /* Multiple wraps cannot be counted by COUNTFLAG; one-period
+         * lower bound is sufficient to test the observable interval. */
+        if(elapsed<(start?start:64u)+64u){
+            assert(sample.peak==elapsed&&late==(elapsed>=12u));
+        }
+    }
+    os_timing_stat boundary={0};
+    assert(!os_timing_record_limit(&boundary,48000,2400,100,0,true)&&boundary.peak==100);
+    assert(!os_timing_record_limit(&boundary,48000,2400,0,47999,false));
+    assert(os_timing_record_limit(&boundary,48000,2400,2400,0,true));
+    /* Every valid raw supply code at idle and during active regulation.
+     * This is not a calibrated voltage conversion or hardware test. */
+    assert(os_run_init(&r,&io,&cfg,&offsets));
+    for(unsigned scale=745;scale<=4095;scale++){
+        os_run_adc(&r,&io,true,true,0,true,(uint16_t)scale,2048,2048);
+        os_run_tick(&r,&io,scale,0,true,0,true,false,false);
+        assert(r.adc_good&&!r.drive.pending_fault&&!r.drive.control.faults&&!r.gate.enabled);
+    }
+    /* Explicitly start at the factory minimum, not only after a ramp. */
+    assert(os_run_init(&r,&io,&cfg,&offsets));
+    for(unsigned i=0;i<100;i++){
+        os_run_adc(&r,&io,true,true,0,true,745,2048,2048);
+        os_run_tick(&r,&io,i,0,true,0,true,false,false);
+    }
+    assert(os_run_arm(&r,&io));
+    for(unsigned scale=745;scale<=4095;scale++){
+        os_run_adc(&r,&io,true,true,0,true,(uint16_t)scale,2048,2048);
+        os_run_tick(&r,&io,100u+scale-745u,0,true,0,true,false,false);
+        assert(r.adc_good&&r.gate.enabled&&!r.drive.pending_fault&&!r.drive.control.faults);
+    }
+    os_run_disable(&r,&io);closed(&r,&m);
     os_timing_stat fast_stats={0};
     assert(!os_timing_record_limit(&fast_stats,48000,2400,4000,1601,false));
     assert(os_timing_record_limit(&fast_stats,48000,2400,4000,1600,false));

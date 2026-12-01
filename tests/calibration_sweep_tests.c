@@ -89,6 +89,25 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled);
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     assert(cmd(&s,&r,&io,1,OS_CAL_STOP,0)==OS_OK&&!r.gate.enabled&&s.flags==OS_CAL_ABORTED);
+    /* A supply loss before excitation cancels safely without inventing a
+     * hardware failure; bad current feedback at low supply still faults. */
+    init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
+    os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
+    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&!r.drive.pending_fault&&!r.adc_good);
+    init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
+    os_cal_adc(&s,&r,&io,true,true,true,744,4095,4095);
+    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.drive.pending_fault==OS_F_ELECTRICAL);
+    init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
+    for(unsigned i=1;i<=500;i++){
+        os_cal_adc(&s,&r,&io,true,true,true,745,2048,2048);
+        if(i%100u==0)assert(cmd(&s,&r,&io,i,OS_CAL_STATUS,0)==OS_OK);
+        os_cal_tick(&s,&r,&io,i,true,true,16380);
+    }
+    assert(r.gate.enabled);os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
+    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.drive.pending_fault==OS_F_ELECTRICAL);
+    init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
+    os_cal_adc(&s,&r,&io,true,false,true,744,2048,2048);
+    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.drive.pending_fault==OS_F_ENCODER);
     /* Incident replay: accepted START, then host stops communicating.
      * Stop at 500ms even though the initial alignment is not finished.
      * Rail samples are still faults, never ignored after gate closure. */

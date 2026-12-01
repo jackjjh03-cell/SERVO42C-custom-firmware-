@@ -13,10 +13,15 @@ void os_cal_stop(os_cal_sweep *s,os_run *r,const os_board_io *io,bool completed)
 void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool raw_valid,bool valid,uint16_t scale,uint16_t slot2,uint16_t slot1){
     os_pair fb;os_pwm_compare p;
     r->adc_count++;r->adc_seen=true;os_run_enable(r,io,enable);
-    r->adc_good=os_drive_feedback(&r->drive,valid,scale,slot2,slot1,&fb);
-    if(!r->adc_good)r->drive.pending_fault|=OS_F_ELECTRICAL;
+    /* A supply drop before excitation is an aborted commissioning attempt,
+     * not a latched electrical fault, if both current channels remain valid.
+     * Never relax the supply or feedback checks once the gate is open. */
+    bool supply=scale>=745u;
+    bool feedback=os_drive_feedback(&r->drive,valid,supply?scale:745u,slot2,slot1,&fb);
+    r->adc_good=feedback&&supply;
+    if(!feedback||(!supply&&(r->gate.enabled||s->wait<=OS_CAL_ALIGN_MS)))r->drive.pending_fault|=OS_F_ELECTRICAL;
     if(!raw_valid)r->drive.pending_fault|=OS_F_ENCODER;
-    if(!enable||(!r->gate.enabled&&s->wait<=OS_CAL_ALIGN_MS)||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
+    if(!r->adc_good||!enable||(!r->gate.enabled&&s->wait<=OS_CAL_ALIGN_MS)||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
     /* Priming is feedback-only. Do not run a nonzero command through the
      * regulator until the power stage is explicitly opened by os_cal_tick. */
     if(!r->gate.enabled)return;

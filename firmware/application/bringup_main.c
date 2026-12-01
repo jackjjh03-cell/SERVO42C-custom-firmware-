@@ -78,7 +78,9 @@ static os_trace trace;
 static os_cal_sweep sweep;
 static os_lut_upload upload;
 static os_timing_stat timing[3]; /* current, position, foreground commands */
-static uint32_t timing_start(void){(void)REG(0xe000e010u);return REG(0xe000e018u);}
+/* Read VAL before clearing COUNTFLAG. The opposite order can consume a
+ * preceding wrap as though it occurred within the measured ISR. */
+static uint32_t timing_start(void){uint32_t start=REG(0xe000e018u);(void)REG(0xe000e010u);return start;}
 static bool timing_end(unsigned index,uint32_t start){
     bool wrapped=(REG(0xe000e010u)&0x10000u)!=0u;
     uint32_t end=REG(0xe000e018u);
@@ -159,7 +161,7 @@ void current_irq(void){
 #if OS_MOTOR_RUNTIME
     uint32_t start=timing_start();
 #else
-    (void)REG(0xe000e010u);uint32_t start=REG(0xe000e018u);
+    uint32_t start=REG(0xe000e018u);(void)REG(0xe000e010u);
 #endif
     /* An NVIC request can remain pending after a completion was cleared.
      * STAT=0 means no new DMA completion, not an electrical failure.
@@ -398,7 +400,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=22;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=23;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -533,7 +535,7 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=22;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=23;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);
