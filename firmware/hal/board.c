@@ -39,6 +39,7 @@ static bool clock_init(const os_board_io *io){
     const uint32_t trims[4]={0x00100c08u,0x00100c06u,0x00100c04u,0x00100c00u};
     for(unsigned i=0;i<4;i++)W(SYS+0xc,io->trim(io->ctx,trims[i]));
     key(io,SYS+8);F(SYS,0x700u,0);
+    B(SYS+0x20,31,1); /* FLASH register clock; do not depend on reset state. */
     key(io,0x4002002cu);F(0x40020020u,12u,4u);
     F(SYS+0x3c,0x6000u,0x6000u);F(SYS+0x3c,0x1cu,0x10u);
     F(SYS+0x3c,0x1e0u,0x40u);F(SYS+0x3c,3u,3u);F(SYS+0x3c,0x38000u,0x38000u);

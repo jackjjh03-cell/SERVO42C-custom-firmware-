@@ -56,7 +56,8 @@ bool os_select_mode(os_controller *c, os_mode m);
 bool os_arm(os_controller *c);
 void os_disable(os_controller *c);
 bool os_start_move(os_controller *c,int32_t end);
-/* Signed encoder counts/s. Jog requires a renewable nonzero lease. */
+/* Signed encoder counts/s. Jog requires a renewable nonzero lease.
+ * Position mode also supports a bounded <=500 ms lease, never during a finite move. */
 bool os_set_rate(os_controller *c,int32_t rate,uint16_t lease_ms);
 enum { OS_TORQUE_TIMEOUT=1u, OS_TORQUE_SPEED=2u, OS_TORQUE_LIMIT=4u };
 /* Signed quadrature current demand in raw ADC counts, not Nm. */

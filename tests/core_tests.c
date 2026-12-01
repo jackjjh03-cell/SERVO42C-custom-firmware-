@@ -38,5 +38,22 @@ int main(void){
         tick(&c,&s,1);assert(c.observed&OS_F_FOLLOW);
         s.target+=i?-1:1;tick(&c,&s,1);assert(!(c.observed&OS_F_FOLLOW));
     }
+    /* One armed UART Position session supports finite moves and leased jog.
+     * Follow commanded position to isolate the command generator. */
+    os_init(&c);c.hal_validated=true;c.mode=OS_POSITION;
+    s=healthy();s.reference_valid=true;tick(&c,&s,100);assert(os_arm(&c));
+    assert(!os_set_rate(&c,1000,0));assert(!os_set_rate(&c,1000,501));
+    assert(os_set_rate(&c,1000,50));assert(!os_start_move(&c,100));
+    for(unsigned i=0;i<250;i++){s.actual=c.command;tick(&c,&s,1);}
+    assert(c.command>0&&!c.moving&&!c.requested_rate&&!c.rate_milli);
+    s.actual=c.command;tick(&c,&s,1);
+    assert(os_start_move(&c,c.command+100));assert(!os_set_rate(&c,1000,50));
+    for(unsigned i=0;i<1000;i++){s.actual=c.command;tick(&c,&s,1);}
+    assert(!c.moving);s.actual=c.command;tick(&c,&s,1);
+    assert(os_set_rate(&c,-1000,100));tick(&c,&s,5);
+    assert(os_set_rate(&c,0,0));for(unsigned i=0;i<250;i++){s.actual=c.command;tick(&c,&s,1);}
+    assert(!c.moving&&!c.requested_rate&&!c.rate_milli);
+    assert(os_set_rate(&c,1000,100));s.critical=OS_F_ELECTRICAL;tick(&c,&s,1);
+    assert(c.state==OS_FAULT&&(c.faults&OS_F_ELECTRICAL)&&!c.requested_rate&&!c.jog_ms);
     return 0;
 }

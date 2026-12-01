@@ -257,15 +257,16 @@ def zero_reference(client):
     time.sleep(dwell/1000+.025)
     return configure(client,p.CONFIRM_REFERENCE,0)
 
-def enable_pc_control(client,allow_local_zero=False):
-    """Explicit handover to bounded UART Jog; no write on failed preflight."""
+def enable_pc_control(client,allow_local_zero=False,mode=3):
+    """Explicit handover to UART motion; no write on failed preflight."""
+    if mode not in (1,3):raise ValueError('Invalid PC control mode.')
     status,run=client.status(),client.run_status()
     if status["faults"] or run["pending_fault"] or not run["flags"]&12==12:
         raise ValueError("Cannot enable PC control: fault {} / pending {}. Calibration and current feedback must be valid. Use Calibration or Diagnostics.".format(status["faults"],run["pending_fault"]))
     if not client.read(p.GET_STORAGE)[0]:
         raise ValueError("Cannot enable PC control: settings are not stored. Save settings and reboot.")
     if run["flags"]&1 or status["state"]==2:
-        if status["mode"]!=3:raise ValueError("Disable the active motor before switching to PC control.")
+        if status["mode"]!=mode:raise ValueError("Disable the active motor before switching to PC control.")
         return status,run
     # Do not silently replace a machine reference, especially with limits.
     if status["position_lost"] or not run["flags"]&p.RUN_REFERENCE_VALID:
@@ -274,7 +275,28 @@ def enable_pc_control(client,allow_local_zero=False):
         status,run=zero_reference(client)
         if status["position_lost"] or not run["flags"]&p.RUN_REFERENCE_VALID:
             raise ValueError("Local zero did not verify; motor remains disabled.")
-    if status["mode"]!=3:
-        status,run=configure(client,p.SELECT_MODE,3)
-        if status["mode"]!=3:raise ValueError("PC control mode did not verify.")
+    if status["mode"]!=mode:
+        status,run=configure(client,p.SELECT_MODE,mode)
+        if status["mode"]!=mode:raise ValueError("PC control mode did not verify.")
     return arm_motor(client)
+
+
+def step_increment(client,steps,direction):
+    """Full motor steps, converted to encoder counts using verified geometry."""
+    if steps not in (1,5,10,25,50,100,200) or direction not in (-1,1):
+        raise ValueError("Invalid step increment.")
+    geometry=client.read(p.GET_DRIVE)[5]
+    if geometry not in (25,50):raise ValueError("Unknown motor geometry.")
+    divisor=geometry*8
+    counts=(steps*65536+divisor//2)//divisor
+    return directional_motion(client,1,direction*counts)
+
+
+def hold_jog(client,rate,cancelled):
+    """Renewable firmware lease; cancelled queued actions never start motion."""
+    if cancelled():return
+    status,run=client.status(),client.run_status()
+    if status["mode"]!=1 or status["state"]!=2 or run["flags"]&47!=47 or status["faults"] or run["pending_fault"] or status["position_lost"]:
+        raise ValueError("PC jog unavailable: resolve faults and enable PC control.")
+    if abs(rate)>client.read(p.GET_MOTION)[0]:raise ValueError("Jog RPM exceeds configured speed.")
+    if not cancelled():client.write(p.SET_RATE,rate,500)

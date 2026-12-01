@@ -144,6 +144,8 @@ class Studio:
         self.lease=tk.StringVar(value="250")
         self.torque=tk.StringVar(value="0")
         self.dashboard_rpm=self.rate;self.dashboard_duration=self.lease
+        self.step_increment=tk.StringVar(value="10")
+        self.jog_press=None;self.jog_held=False;self.jog_timer=None
         self.dashboard_motion=ttk.LabelFrame(monitor,text="Motor control",padding=8)
         self.dashboard_motion.pack(fill="x",pady=(0,6))
         modebar=ttk.Frame(self.dashboard_motion);modebar.pack(fill="x")
@@ -154,7 +156,7 @@ class Studio:
         self.apply_mode_button.pack(side="left")
         self.save_mode_button=ttk.Button(modebar,text="Save mode",command=lambda:self.apply_operating_mode(True))
         self.save_mode_button.pack(side="left",padx=4)
-        self.dashboard_enable=ttk.Button(modebar,text="PC jog",command=self.enable_pc_control)
+        self.dashboard_enable=ttk.Button(modebar,text="Enable PC control",command=self.enable_pc_control)
         self.dashboard_enable.pack(side="right")
         buttons=ttk.Frame(self.dashboard_motion);buttons.pack(fill="x",pady=(6,4))
         self.arm_button=ttk.Button(buttons,text="Enable / hold",command=self.arm,style="Primary.TButton")
@@ -166,13 +168,24 @@ class Studio:
         self.dashboard_stop=ttk.Button(buttons,text="STOP / Disable",command=self.disable,style="Stop.TButton")
         self.dashboard_stop.grid(row=0,column=3,sticky="ew",padx=(3,0))
         for i in range(4):buttons.columnconfigure(i,weight=1)
+        jogrow=ttk.Frame(self.dashboard_motion);jogrow.pack(fill="x",pady=(0,5))
+        ttk.Label(jogrow,text="Increment (full steps)").pack(side="left")
+        ttk.Combobox(jogrow,textvariable=self.step_increment,values=("1","5","10","25","50","100","200"),state="readonly",width=6).pack(side="left",padx=4)
+        ttk.Label(jogrow,text="Hold speed (RPM)").pack(side="left",padx=(8,2))
+        ttk.Entry(jogrow,textvariable=self.rate,width=7).pack(side="left")
+        ttk.Label(jogrow,text="Tap: step   Hold: jog").pack(side="left",padx=8)
+        for button,direction in ((self.dashboard_reverse,-1),(self.dashboard_forward,1)):
+            button.bind("<ButtonPress-1>",lambda event,d=direction:self.start_dashboard_press(event,d))
+            button.bind("<ButtonRelease-1>",self.end_dashboard_press)
+            button.bind("<Leave>",self.cancel_dashboard_press)
+            button.bind("<FocusOut>",self.cancel_dashboard_press)
         inputs=ttk.Frame(self.dashboard_motion);inputs.pack(fill="x")
         self.motion_panels={};self.motion_buttons={}
         for mode in range(6):
             panel=ttk.Frame(inputs);panel.grid(row=0,column=0,sticky="w");panel.grid_remove()
             self.motion_panels[mode]=panel;self.motion_buttons[mode]=[]
         for mode in (0,5):
-            ttk.Label(self.motion_panels[mode],text="External STEP/DIR. PC jog switches to timed UART motion.").pack(side="left")
+            ttk.Label(self.motion_panels[mode],text="External STEP/DIR. Enable PC control to temporarily hand over to UART.").pack(side="left")
         pos=self.motion_panels[1]
         ttk.Label(pos,text="Distance").pack(side="left")
         ttk.Entry(pos,textvariable=self.relative_distance,width=7).pack(side="left",padx=3)
@@ -571,6 +584,7 @@ class Studio:
         self.refresh_ports()
 
     def navigate_workspace(self,name):
+        self.cancel_dashboard_press()
         if self.recovery=="Diagnostic firmware" and name!="Diagnostics":return
         book,page,subbook,subpage=self.workspace_routes[name]
         book.select(page)
@@ -676,6 +690,7 @@ class Studio:
         return True
 
     def disable(self):
+        self.cancel_dashboard_press()
         self.cancel_calibration.set()
         self.cal_active=False;self.cal_need_step=False;self.lut_active=False
         self.reset_readiness("Disable requested — check controller status.")
@@ -826,6 +841,7 @@ class Studio:
             self.message.set("Connected. Settings loaded automatically; no writes sent.")
 
     def disconnect(self):
+        self.cancel_dashboard_press()
         if self.lut_active:
             self.abort_lut();return
         if self.cal_active:
@@ -1125,7 +1141,7 @@ class Studio:
         active=bool(r["flags"]&1)
         ready=available and not s.get("faults") and not r["pending_fault"] and r["flags"]&12==12
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())
-        serial_motion=ready and active and s.get("mode")==selected and selected in (1,2,3) and r["flags"]&47==47
+        serial_motion=ready and active and s.get("mode")==1 and r["flags"]&47==47
         self.dashboard_enable.configure(state="normal" if ready and not active else "disabled")
         for button in (self.dashboard_reverse,self.dashboard_forward):button.configure(state="normal" if serial_motion else "disabled")
         self.dashboard_stop.configure(state="normal" if self.connected else "disabled")
@@ -1134,26 +1150,63 @@ class Studio:
             hint="Fault {} / pending {} — ".format(s["faults"],r["pending_fault"])
             hint+=("calibration required." if s["faults"]==8 and not r["flags"]&8 else "open Diagnostics.")
         elif not ready:hint="Calibration or current feedback unavailable."
-        elif active:hint="Output ON — "+("direction buttons ready." if serial_motion else "external STEP/DIR or selected torque control.")
-        elif selected!=s.get("mode"):hint="Apply mode, then Enable / hold; or use PC jog."
-        else:hint="Output OFF — EN permission is not holding torque. Enable / hold, or PC jog for serial rotation."
+        elif active:hint="Output ON — "+("tap direction buttons for steps; hold for jog." if serial_motion else "external STEP/DIR or selected torque control.")
+        elif selected!=s.get("mode"):hint="Apply mode, then Enable / hold; or Enable PC control."
+        else:hint="Output OFF — EN permission is not holding torque. Enable / hold, or Enable PC control for serial rotation."
         self.dashboard_hint.set(hint)
 
     def enable_pc_control(self):
         needs_zero=bool(self.snapshot and (self.snapshot[0]["position_lost"] or not self.snapshot[1]["flags"]&32))
         extra="\n\nConfirm the motor is stationary and uncoupled and its present shaft position may be set to local zero. This is not allowed with travel limits." if needs_zero else ""
-        if not messagebox.askyesno("PC jog","Enable bounded PC jogging (no rotation yet). Confirm clearance, appropriate current and independent hardware stop. External EN may be ignored in Hold."+extra):return
+        if not messagebox.askyesno("Enable PC control","Temporarily select UART Position and enable dashboard step/jog (no rotation yet). Confirm clearance, appropriate current and independent hardware stop. External EN may be ignored in Hold."+extra):return
         def done(monitor):
             family,submode=mode_selection(monitor[0]["mode"]);self.mode_family.set(family);self.uart_mode.set(submode)
             self.update_monitor(monitor);self.message.set("PC control enabled. Use Dashboard direction buttons.")
-        self.submit(lambda c:commissioning.enable_pc_control(c,needs_zero),done)
+        self.submit(lambda c:commissioning.enable_pc_control(c,needs_zero,mode=1),done)
 
     def dashboard_jog(self,direction):
-        if not self.snapshot:return
-        mode=self.snapshot[0]["mode"]
-        if mode not in (1,2,3):
-            self.message.set("Use PC jog for software rotation.");return
-        self.quick_motion(mode,direction)
+        if not self.snapshot or self.snapshot[0]["mode"]!=1:return
+        steps=int(self.step_increment.get())
+        self.submit(lambda c:commissioning.step_increment(c,steps,direction),lambda result:self.message.set(result))
+
+    def start_dashboard_press(self,event,direction):
+        if str(event.widget.cget("state"))=="disabled" or self.jog_press is not None:return "break"
+        self.jog_press=(Event(),direction);self.jog_held=False
+        self.jog_timer=self.root.after(300,self.renew_dashboard_jog)
+        return "break"
+
+    def renew_dashboard_jog(self):
+        self.jog_timer=None
+        if self.jog_press is None:return
+        token,direction=self.jog_press
+        self.jog_held=True
+        if not self.device_version or self.device_version[:3]<(0,1,17):
+            self.message.set("Hold-to-jog requires matching 0.1.17 MOTOR firmware.");return
+        if self.link_uncertain or not self.connected or not self.snapshot or self.snapshot[0]["faults"] or not self.snapshot[1]["flags"]&1:
+            self.cancel_dashboard_press();return
+        try:rate=commissioning.rpm_counts(self.rate.get())*direction
+        except ValueError as exc:self.message.set(str(exc));self.cancel_dashboard_press();return
+        # Never queue a renewal behind another serial action; a missed renewal
+        # stops motion at the firmware lease deadline instead.
+        if self.future is None:self.submit(lambda c:commissioning.hold_jog(c,rate,token.is_set),quiet=True)
+        self.jog_timer=self.root.after(150,self.renew_dashboard_jog)
+
+    def end_dashboard_press(self,event=None):
+        if self.jog_press is not None:
+            _,direction=self.jog_press
+            tap=not self.jog_held
+            self.cancel_dashboard_press()
+            if tap:self.dashboard_jog(direction)
+        return "break"
+
+    def cancel_dashboard_press(self,event=None):
+        if self.jog_timer is not None:self.root.after_cancel(self.jog_timer);self.jog_timer=None
+        if self.jog_press is None:return
+        token,_=self.jog_press;token.set();self.jog_press=None
+        held=self.jog_held;self.jog_held=False
+        if held and self.connected and not self.link_uncertain and self.device_version and self.device_version[:3]>=(0,1,17):
+            if self.pending is None or not self.pending[2]:
+                self.submit(lambda c:c.write(p.SET_RATE,0,0),urgent=True)
 
     def quick_motion(self,mode,direction):
         # Explicit directional actions; never switch modes or arm implicitly.
@@ -2130,6 +2183,7 @@ class Studio:
             except OSError as exc: self.message.set(str(exc))
 
     def close(self):
+        self.cancel_dashboard_press()
         if self.connected and not messagebox.askyesno("Exit", "Exiting does not stop ordinary motor motion. Continue?"):
             return
         if self.cal_active:self.stop_calibration()

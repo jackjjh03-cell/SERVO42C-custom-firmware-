@@ -84,11 +84,19 @@ bool os_start_move(os_controller *c,int32_t end){
     c->moving=c->motion.total_ms!=0;return true;
 }
 static bool rate_mode(const os_controller *c){return c->mode==OS_VELOCITY||c->mode==OS_JOG;}
+static bool position_jog(const os_controller *c){return c->mode==OS_POSITION&&(c->jog_ms||c->requested_rate||c->rate_milli);}
 bool os_set_rate(os_controller *c,int32_t rate,uint16_t lease_ms){
-    if(c->state!=OS_ACTIVE||!rate_mode(c)||!c->latest.reference_valid||!c->latest.feedback_valid||
+    if(c->state!=OS_ACTIVE||(!rate_mode(c)&&c->mode!=OS_POSITION)||!c->latest.reference_valid||!c->latest.feedback_valid||
        !c->latest.enable_input||c->latest.travel_violation||magnitude(rate)>c->motion_cfg.speed||
-       (c->mode==OS_JOG&&rate&&!lease_ms)||(c->mode==OS_VELOCITY&&lease_ms))return false;
-    c->requested_rate=rate;c->jog_ms=rate?lease_ms:0;return true;
+       ((c->mode==OS_JOG||c->mode==OS_POSITION)&&rate&&!lease_ms)||(c->mode==OS_VELOCITY&&lease_ms))return false;
+    if(c->mode==OS_POSITION){
+        /* PC hold-to-jog: no indefinite lease, no takeover of a finite move. */
+        if(lease_ms>500u||(!position_jog(c)&&c->moving))return false;
+        if(rate&&!position_jog(c)&&(c->latest.speed_counts_s||distance(c->command,c->latest.actual)>c->pid_cfg.deadband))return false;
+    }
+    c->requested_rate=rate;c->jog_ms=rate?lease_ms:0;
+    if(c->mode==OS_POSITION&&(rate||c->rate_milli))c->moving=true;
+    return true;
 }
 /* Trapezoidal rate ramp; milli-count/s retains sub-count acceleration.
  * The position servo follows the integrated command, including at zero speed.
@@ -96,7 +104,7 @@ bool os_set_rate(os_controller *c,int32_t rate,uint16_t lease_ms){
  * position violations still trip the controller independently. */
 static void rate_tick(os_controller *c){
     int32_t v=c->rate_milli;
-    if(c->mode==OS_JOG&&c->jog_ms&&!--c->jog_ms)c->requested_rate=0;
+    if((c->mode==OS_JOG||c->mode==OS_POSITION)&&c->jog_ms&&!--c->jog_ms)c->requested_rate=0;
     int32_t goal=c->requested_rate*1000;
     if((v>0&&goal<0)||(v<0&&goal>0))goal=0;
     int32_t direction=v?v:goal;
@@ -148,7 +156,9 @@ void os_tick_1ms(os_controller *c,const os_sample *s) {
     if(!sample.feedback_valid) critical|=OS_F_ENCODER;
     if(c->state==OS_ACTIVE && c->mode==OS_POSITION){
         if(!sample.reference_valid)critical|=OS_F_REFERENCE;
-        if(!critical && sample.enable_input && c->moving){
+        if(!critical && sample.enable_input && position_jog(c)){
+            rate_tick(c);
+        }else if(!critical && sample.enable_input && c->moving){
             c->command=os_motion_tick(&c->motion);
             c->moving=c->motion.elapsed_ms<c->motion.total_ms;
         }
