@@ -93,11 +93,32 @@ int main(void){mock m={0};os_board_io io={&m,rd,wr,0,0};os_run r;os_cal_sweep s;
     assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled);
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,200)==OS_OK);
     assert(cmd(&s,&r,&io,1,OS_CAL_STOP,0)==OS_OK&&!r.gate.enabled&&s.flags==OS_CAL_ABORTED);
-    /* A supply loss before excitation cancels safely without inventing a
-     * hardware failure; bad current feedback at low supply still faults. */
+    /* A shallow supply dip before excitation restarts qualification rather
+     * than failing calibration. Deep loss cancels without a hardware latch. */
+    init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
+    for(unsigned i=1;i<=10;i++){
+        os_cal_adc(&s,&r,&io,true,true,true,745,2048,2048);
+        os_cal_tick(&s,&r,&io,i,true,true,16380);
+    }
+    assert(s.wait==OS_CAL_START_WAIT-10u);
+    os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
+    assert(s.flags==OS_CAL_ACTIVE&&!r.gate.enabled&&!r.drive.pending_fault&&!r.adc_good&&s.wait==OS_CAL_START_WAIT);
+    os_cal_tick(&s,&r,&io,11,true,true,16380);
+    /* Restarting the wait cannot renew the first-partial-window exception. */
+    assert(!os_cal_window_fresh(&s,0));
+    os_cal_adc(&s,&r,&io,true,true,true,745,2048,2048);
+    os_cal_tick(&s,&r,&io,12,true,true,16380);
+    assert(s.flags==OS_CAL_ACTIVE&&s.wait==OS_CAL_START_WAIT-1u&&!r.gate.enabled);
+    os_cal_adc(&s,&r,&io,true,true,true,728,2048,2048);
+    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&!r.drive.pending_fault&&!r.adc_good);
+    /* No ADC after the initial partial tick is a real timing failure. */
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
     os_cal_adc(&s,&r,&io,true,true,true,744,2048,2048);
-    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&!r.drive.pending_fault&&!r.adc_good);
+    assert(os_cal_window_fresh(&s,0));
+    os_cal_tick(&s,&r,&io,1,os_cal_window_fresh(&s,0),true,16380);
+    assert(!os_cal_window_fresh(&s,0));
+    os_cal_tick(&s,&r,&io,2,os_cal_window_fresh(&s,0),true,16380);
+    assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.drive.pending_fault==OS_F_TIMING);
     init(&s,&r,&io,25);assert(cmd(&s,&r,&io,0,OS_CAL_START,100)==OS_OK);
     os_cal_adc(&s,&r,&io,true,true,true,744,4095,4095);
     assert(s.flags==OS_CAL_ABORTED&&!r.gate.enabled&&r.drive.pending_fault==OS_F_ELECTRICAL);

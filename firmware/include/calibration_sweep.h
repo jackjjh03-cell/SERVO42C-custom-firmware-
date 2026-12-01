@@ -16,7 +16,7 @@ enum {OS_CAL_ALIGN_MS=1200,OS_CAL_PRIME_MS=500,OS_CAL_GATE_SETTLE_MS=20,OS_CAL_G
 static inline bool os_cal_window_fresh(const os_cal_sweep *s,uint32_t completed){
     /* START can arrive immediately before the first position tick. Only
      * that partial window is exempt; subsequent priming must see DMA. */
-    return s->wait==OS_CAL_START_WAIT || completed>=(s->wait>OS_CAL_ALIGN_MS?2u:1u);
+    return (!s->index&&s->deadline-s->last_tick==5000u) || completed>=(s->wait>OS_CAL_ALIGN_MS?2u:1u);
 }
 uint16_t os_cal_blockers(const os_cal_sweep *s,const os_run *r,bool raw_valid);
 void os_cal_stop(os_cal_sweep *s,os_run *r,const os_board_io *io,bool completed);

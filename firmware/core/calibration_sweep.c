@@ -14,8 +14,17 @@ void os_cal_adc(os_cal_sweep *s,os_run *r,const os_board_io *io,bool enable,bool
     os_pair fb;os_pwm_compare p;
     bool healthy=os_run_feedback(r,io,enable,valid,scale,slot2,slot1,&fb);
     if(!raw_valid)r->drive.pending_fault|=OS_F_ENCODER;
-    if(!enable||(!r->gate.enabled&&(!healthy||s->wait<=OS_CAL_GATE_OPEN_WAIT))||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
+    if(!enable||(!r->gate.enabled&&s->wait<=OS_CAL_GATE_OPEN_WAIT)||r->drive.pending_fault||r->drive.inhibit_requested){os_cal_stop(s,r,io,false);return;}
     if(!healthy){
+        if(!r->gate.enabled){
+            /* Shallow dips restart the 500ms healthy gate-off qualification.
+             * Deep supply loss cancels; real acquisition/rail faults were
+             * already handled above. The original step deadline still bounds waiting. */
+            if(scale<729u)os_cal_stop(s,r,io,false);
+            else s->wait=OS_CAL_START_WAIT;
+            return;
+        }
+        if(s->wait>OS_CAL_ALIGN_MS)s->wait=OS_CAL_GATE_OPEN_WAIT;
         /* PWM blanked by shared admission. Discard any partial knot and
          * settle again before sampling after a recovered shallow dip. */
         s->samples=0;s->sum=0;if(s->wait<49u)s->wait=49u;

@@ -14,6 +14,17 @@ void os_run_disable(os_run *r,const os_board_io *io){
     if(r->drive.control.state==OS_ACTIVE){r->tick_seen=false;r->adc_good=false;}
     os_gate_close(&r->gate,io);os_drive_disable(&r->drive);
 }
+/* Acquisition stopped for storage, irrespective of the transaction result.
+ * Do not carry a position reference, previous sample, or boot auto-arm across
+ * an unobserved interval. The caller must have inhibited the output first. */
+void os_run_acquisition_reset(os_run *r){
+    r->reference_confirmed=false;r->drive.control.latest.reference_valid=false;
+    r->drive.control.position_lost=true;r->drive.control.healthy_ms=0;
+    r->adc_good=false;r->adc_seen=false;r->tick_seen=false;r->drive.phase_valid=false;
+    r->drive.fast_phase_valid=false;r->boot_hold_pending=false;r->captured=0;
+    r->last_count=r->adc_count;
+    os_encoder_reset(&r->drive.encoder);
+}
 void os_run_enable(os_run *r,const os_board_io *io,bool enable){
     r->enable=enable;
     if(!enable){

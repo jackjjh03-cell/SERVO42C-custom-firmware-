@@ -5,7 +5,7 @@
 typedef struct {uint32_t a,v;} cell;
 typedef struct {cell cells[48];unsigned n;} fake;
 static uint32_t read(void *p,uint32_t a){fake *f=p;for(unsigned i=0;i<f->n;i++)if(f->cells[i].a==a)return f->cells[i].v;return 0;}
-static void write(void *p,uint32_t a,uint32_t v){fake *f=p;if(a==0x40000c04u||a==0x40000d04u){assert(!(read(f,0x40000c0cu)&1u));assert(!(read(f,0x40000d0cu)&1u));assert(!(read(f,0x40000c30u)&0x1000u));assert(!(read(f,0x40000d30u)&0x1000u));}if(a==0x40021018u||a==0x4002101cu)assert(!(read(f,0x40021010u)&0x80000000u));if(a==0x40000c30u||a==0x40000d30u)assert(!(v&0x1000u));for(unsigned i=0;i<f->n;i++)if(f->cells[i].a==a){f->cells[i].v=v;return;}assert(f->n<48);f->cells[f->n++]=(cell){a,v};}
+static void write(void *p,uint32_t a,uint32_t v){fake *f=p;if(a==0x40021010u&&!(v&0x80000000u)){assert(!(read(f,0x400024bcu)&1u));assert(!read(f,0x400024c8u));assert(!(read(f,0x40021014u)&0x180000u));}if(a==0x40000c04u||a==0x40000d04u){assert(!(read(f,0x40000c0cu)&1u));assert(!(read(f,0x40000d0cu)&1u));assert(!(read(f,0x40000c30u)&0x1000u));assert(!(read(f,0x40000d30u)&0x1000u));}if(a==0x40021018u||a==0x4002101cu)assert(!(read(f,0x40021010u)&0x80000000u));if(a==0x40000c30u||a==0x40000d30u)assert(!(v&0x1000u));for(unsigned i=0;i<f->n;i++)if(f->cells[i].a==a){f->cells[i].v=v;return;}assert(f->n<48);f->cells[f->n++]=(cell){a,v};}
 int main(void){fake f={0};os_board_io io={&f,read,write,0,0};
     os_feedback_dma_start(&io,0x20000100u);
     assert(read(&f,0x40021018u)==0x40002490u&&read(&f,0x4002101cu)==0x20000100u);
@@ -29,7 +29,8 @@ int main(void){fake f={0};os_board_io io={&f,read,write,0,0};
     write(&f,0x40000c0cu,0x08003089u);write(&f,0x40000d0cu,0x08003089u);
     /* Counter progress is hardware-owned; set the fake cells directly. */
     for(unsigned i=0;i<f.n;i++){if(f.cells[i].a==0x40000c04u)f.cells[i].v=731;if(f.cells[i].a==0x40000d04u)f.cells[i].v=1102;}
-    os_feedback_dma_stop(&io);assert(!(read(&f,0x40000c0cu)&1u)&&!(read(&f,0x40000d0cu)&1u));assert(!(read(&f,0x40021010u)&0x80000000u));assert(!(read(&f,0x40021014u)&0x180000u));assert(!(read(&f,0x400024bcu)&1u));
+    write(&f,0x400024c8u,1u);write(&f,0x400024b4u,0x20u);
+    os_feedback_dma_stop(&io);assert(!read(&f,0x400024c8u)&&!(read(&f,0x400024b4u)&0x20u));assert(!(read(&f,0x40000c0cu)&1u)&&!(read(&f,0x40000d0cu)&1u));assert(!(read(&f,0x40021010u)&0x80000000u));assert(!(read(&f,0x40021014u)&0x180000u));assert(!(read(&f,0x400024bcu)&1u));
     os_feedback_dma_start(&io,0x20000100u);assert(read(&f,0x400024bcu)&1u);
     assert(read(&f,0x40000c04u)==0&&read(&f,0x40000d04u)==0);
     assert(read(&f,0x40000c0cu)==0x3089u&&read(&f,0x40000d0cu)==0x3088u);

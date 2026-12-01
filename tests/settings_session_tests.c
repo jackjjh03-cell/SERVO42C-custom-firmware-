@@ -83,4 +83,24 @@ int main(void){mock m={0};memset(m.pages,255,sizeof m.pages);os_board_io b={&m,r
     os_run_adc(&r,&b,true,false,0,true,1351,2048,2048);
     os_run_tick(&r,&b,1,0,false,0,true,false,false);
     assert(!os_run_boot_hold(&r,&b)&&!r.gate.enabled&&!r.boot_hold_pending);
+    /* Failed timing preparation can happen before the settings dispatcher.
+     * The target resets acquisition state before attempting either operation.
+     * No old reference or old ADC count can cause a secondary timing trip. */
+    assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true));
+    r.boot_hold_pending=false;
+    for(unsigned i=1;i<=100;i++){
+        os_run_adc(&r,&b,false,true,0,true,1351,2048,2048);
+        os_run_tick(&r,&b,i,0,true,0,false,false,false);
+    }
+    assert(os_run_confirm_reference(&r,0));
+    os_run_adc(&r,&b,false,true,0,true,1351,2048,2048);
+    os_run_acquisition_reset(&r);
+    assert(!r.reference_confirmed&&!r.drive.phase_valid&&!r.adc_good&&!r.tick_seen&&r.drive.control.position_lost);
+    os_run_tick(&r,&b,101,30000,true,0,false,false,false);
+    assert(!r.drive.control.faults&&!r.adc_good&&!os_run_arm(&r,&b));
+    for(unsigned i=102;i<=201;i++){
+        os_run_adc(&r,&b,false,true,30000,true,1351,2048,2048);
+        os_run_tick(&r,&b,i,30000,true,0,false,false,false);
+    }
+    assert(!r.drive.control.faults&&os_run_confirm_reference(&r,0));
     puts("settings session passed");return 0;}

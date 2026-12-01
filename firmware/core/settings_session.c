@@ -25,9 +25,7 @@ bool os_settings_commit(os_settings_session *session,os_run *r,const os_settings
     os_settings s={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,r->drive.cfg,session->enable_high,session->calibration_state,session->calibration_crc,(uint8_t)c->mode};
     if(!os_settings_valid(&s))return false;
     /* No encoder observations during flash programming: do not assume shaft stayed still. */
-    r->reference_confirmed=false;c->latest.reference_valid=false;c->position_lost=true;
-    c->healthy_ms=0;r->adc_good=false;r->tick_seen=false;r->drive.phase_valid=false;
-    os_encoder_reset(&r->drive.encoder);
+    os_run_acquisition_reset(r);
     if(!os_settings_save(store,&s))return false;
     unsigned slot;uint32_t generation;
     if(!os_settings_load(store,&s,&generation,&slot))return false;

@@ -29,6 +29,8 @@ bool os_run_arm(os_run *r,const os_board_io *io);
 bool os_run_boot_hold(os_run *r,const os_board_io *io);
 bool os_run_confirm_reference(os_run *r,int32_t position);
 void os_run_disable(os_run *r,const os_board_io *io);
+/* Call only with output inhibited before stopping acquisitions. */
+void os_run_acquisition_reset(os_run *r);
 bool os_run_teach_begin(os_run *r,const os_board_io *io);
 bool os_run_teach_capture(os_run *r,bool maximum,int32_t *position);
 bool os_run_teach_apply(os_run *r,uint32_t lower_margin,uint32_t upper_margin);
