@@ -221,6 +221,31 @@ class Test(unittest.TestCase):
         cancel=threading.Event();cancel.set()
         with self.assertRaises(ValueError):c.release_inhibit(cancel)
         self.assertEqual(len(c.writes),1)
+    def test_native_slow_write_timeout_not_retried(self):
+        class Port:
+            timeout=.5
+            def __init__(self):self.writes=[];self.timeouts=[];self.reply=bytes.fromhex("e0 01 e1")
+            def reset_input_buffer(self):pass
+            def write(self,data):self.writes.append(data);return len(data)
+            def flush(self):pass
+            def read(self,n):self.timeouts.append(self.timeout);return self.reply
+        p=Port();c=FactoryClient(p)
+        self.assertEqual(c.exchange(0x8e,[2],1),1)
+        self.assertEqual(p.timeouts,[3]);self.assertEqual(p.timeout,.5)
+        p.reply=b''
+        with self.assertRaises(IOError):c.exchange(0x83,[1],1)
+        self.assertEqual(len(p.writes),2);self.assertEqual(p.timeout,.5)
+    def test_calibration_failure_prevents_enable(self):
+        class Fault(Fake):
+            def exchange(self,op,args,n):
+                if op==0x8d and args==[0xfe]:return 0x4f533432
+                if op==0x8d and args==[0xfd]:return 0x00010004
+                if op==0x8d and args==[0xfc]:return 1
+                if op==0x8d and args==[0xf3]:return 1
+                return super().exchange(op,args,n)
+        c=Fault()
+        with self.assertRaisesRegex(ValueError,"Calibration sweep failed"):c.release_inhibit()
+        self.assertEqual(c.writes,[])
     def test_hex(self):
         b=bytes((i&255 for i in range(LIMIT)));h=encode(b)
         self.assertEqual(decode(h),b)
