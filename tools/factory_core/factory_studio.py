@@ -3,6 +3,8 @@
 import argparse
 import time
 import json
+import csv
+from collections import deque
 try:
     from .factory_motion import plan_increment
 except ImportError:
@@ -57,6 +59,9 @@ def parse_profile(text):
         raise ValueError("Not a factory-core configuration profile")
     return validate_configuration(doc["settings"])
 
+def signed_delta48(current,previous):
+    return ((current-previous+(1<<47))%(1<<48))-(1<<47)
+
 def packet(address,op,*args):
     b=bytes((address,op,*args))
     return b+bytes((sum(b)&255,))
@@ -95,6 +100,14 @@ class FactoryClient:
         if mode not in (0,1,2) or address!=self.address:
             raise IOError("Factory-core mode/address readback invalid")
         return mode
+    def encoder_sample(self,mode):
+        # Factory 0x30 returns six data bytes only in calibrated closed loop.
+        if mode not in (1,2) or any(self.query(i)!=v for i,v in ((34,0),(35,1),(36,1),(37,1))):
+            return None
+        start=time.monotonic()
+        count=self.exchange(0x30,[],6)
+        return (start+time.monotonic())/2,count
+
     def report(self):
         self.identify()
         data=[self.query(i) for i in range(len(FIELDS))]
@@ -239,6 +252,9 @@ def gui(c, parent=None, on_close=None):
     pending=None
     cache=[]
     baseline={}
+    history=deque(maxlen=1200)
+    last_encoder=None
+    relative_counts=0
     active=True
     last_poll=0.0
     healthy=False
@@ -253,6 +269,7 @@ def gui(c, parent=None, on_close=None):
     tabs=ttk.Notebook(main);tabs.pack(fill="both",expand=True,pady=6)
     dash=ttk.Frame(tabs,padding=12);tabs.add(dash,text="Dashboard")
     setup=ttk.Frame(tabs,padding=12);tabs.add(setup,text="Motor setup")
+    trace=ttk.Frame(tabs,padding=12);tabs.add(trace,text="Live trace")
     diag=ttk.Frame(tabs,padding=12);tabs.add(diag,text="Diagnostics")
     metrics=ttk.Frame(dash);metrics.pack(fill="x",pady=(0,8))
     variables={}
@@ -278,6 +295,62 @@ def gui(c, parent=None, on_close=None):
     move_state=tk.StringVar(value="No move commanded")
     ttk.Label(dash,textvariable=move_state,wraplength=720).pack(anchor="w")
     motion_ready=False
+    trace_label=tk.StringVar(value="Encoder position and estimated RPM: awaiting closed-loop samples")
+    ttk.Label(dash,textvariable=trace_label,wraplength=690).pack(anchor="w",pady=4)
+    tracebar=ttk.Frame(trace);tracebar.pack(fill="x")
+    ttk.Label(trace,textvariable=trace_label,wraplength=690).pack(anchor="w",pady=4)
+    ttk.Label(trace,text="Sequential host snapshots, not control-loop timing. OPEN does not expose a closed-loop encoder accumulator.",wraplength=690).pack(anchor="w")
+    plot=tk.Canvas(trace,background="#151a21",highlightthickness=0,height=230);plot.pack(fill="both",expand=True,pady=5)
+    def draw_trace(event=None):
+        plot.delete("all")
+        w=max(plot.winfo_width(),80);h=max(plot.winfo_height(),80)
+        if len(history)<2:
+            plot.create_text(w/2,h/2,text="Waiting for closed-loop samples",fill="#bac6d4");return
+        rows=list(history)[-180:]
+        x0,x1=rows[0][0],rows[-1][0]
+        ys=[r[1] for r in rows];lo,hi=min(ys),max(ys)
+        if hi==lo:lo-=1;hi+=1
+        plot.create_text(12,12,text="Relative encoder position (deg) | last {} samples".format(len(rows)),anchor="nw",fill="#bac6d4")
+        pts=[]
+        for x,y,*_ in rows:pts.extend((42+(w-54)*(x-x0)/max(x1-x0,0.001),h-24-(h-52)*(y-lo)/(hi-lo)))
+        plot.create_line(*pts,fill="#60a5fa",width=2)
+        plot.create_text(6,30,text="{:.1f}".format(hi),anchor="nw",fill="#bac6d4")
+        plot.create_text(6,h-24,text="{:.1f}".format(lo),anchor="nw",fill="#bac6d4")
+    plot.bind("<Configure>",draw_trace)
+    def record_trace(sample,data):
+        nonlocal last_encoder,relative_counts
+        if sample is None:
+            last_encoder=None
+            trace_label.set("Calibrated encoder reference unavailable")
+            return
+        now,count=sample
+        if last_encoder is None or now-last_encoder[0]>4.0 or last_encoder[2]!=data[0]:
+            history.clear();relative_counts=0;rpm=0.0
+        else:
+            prev_t,prev_count,_=last_encoder
+            delta=signed_delta48(count,prev_count);relative_counts+=delta
+            rpm=delta*60.0/(65536*max(now-prev_t,0.001))
+        last_encoder=(now,count,data[0])
+        err=data[27] if data[27]<0x80000000 else data[27]-0x100000000
+        history.append((now,relative_counts*360.0/65536,rpm,err,data[24],data[25]))
+        trace_label.set("Relative encoder {:.3f}° | estimated speed {:.2f} RPM | {} host samples".format(history[-1][1],rpm,len(history)))
+        draw_trace()
+    def export_trace():
+        if not history:return
+        path=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
+        if path:
+            try:
+                rows=list(history);origin=rows[0][0]
+                with open(path,"w",newline="",encoding="utf-8") as f:
+                    writer=csv.writer(f);writer.writerow(("elapsed_s","relative_deg","estimated_rpm","position_error_raw","drive_enabled","native_motion_state"))
+                    writer.writerows((r[0]-origin,*r[1:]) for r in rows)
+            except OSError as exc:status.set(str(exc))
+    def clear_trace():
+        nonlocal last_encoder,relative_counts
+        history.clear();last_encoder=None;relative_counts=0;draw_trace()
+        trace_label.set("Trace cleared; awaiting next sample")
+    ttk.Button(tracebar,text="Save CSV",command=export_trace).pack(side="left")
+    ttk.Button(tracebar,text="Clear",command=clear_trace).pack(side="left",padx=4)
     tree=ttk.Treeview(diag,columns=("name","value"),show="headings")
     tree.heading("name",text="Controller field");tree.heading("value",text="Value")
     tree.column("name",width=350);tree.column("value",width=160)
@@ -375,13 +448,13 @@ def gui(c, parent=None, on_close=None):
         inhibited=c.exchange(0x8d,[0xfc],4) if c.abi in (0x00010002,0x00010003) else None
         if data[0] not in (0,1,2) or data[24] not in (0,1) or inhibited not in (None,0,1):
             raise IOError("Invalid controller monitor state")
-        return data,inhibited
+        return data,inhibited,c.encoder_sample(data[0])
     def monitor_done(result):
         nonlocal motion_ready
-        data,inhibited=result;render_fields(data)
+        data,inhibited,sample=result;render_fields(data);record_trace(sample,data)
         motion_ready=(c.abi==0x00010003 and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
         if data[25]:move_state.set("Native motion active")
-        elif move_state.get()=="Native motion active":move_state.set("Native motion idle — physical position not independently verified")
+        elif move_state.get()=="Native motion active" or move_state.get().startswith("Move accepted:"):move_state.set("Native motion idle — physical position not independently verified")
         mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
     def copy():
         if not cache:return
@@ -473,13 +546,14 @@ def gui(c, parent=None, on_close=None):
         if messagebox.askyesno("Disconnect","Closing this connection does not stop motor motion. Continue?"):close()
     ttk.Button(header,text="Disconnect",command=confirm_close).pack(side="right",padx=4)
     def pump():
-        nonlocal pending,healthy,last_poll
+        nonlocal pending,healthy,last_poll,last_encoder
         if not active:return
         if pending is not None and pending[0].done():
             future,done=pending;pending=None
             try:done(future.result())
             except Exception as exc:
-                healthy=False;status.set("Controller state unknown: "+str(exc))
+                healthy=False;last_encoder=None;status.set("Controller state unknown: "+str(exc))
+                trace_label.set("Link lost — encoder data not live")
                 for var in variables.values():var.set("—")
                 mode_readback.set("PC inhibit: unknown")
             for b in controls:b.configure(state="normal")
