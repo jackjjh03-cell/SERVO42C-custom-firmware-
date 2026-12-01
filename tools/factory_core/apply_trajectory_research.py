@@ -76,6 +76,11 @@ extern FactoryProfile studio_profile;""")
     source=Path(__file__).resolve().parent
     (root/"factory/include/factory_profile.h").write_bytes((source/"factory_profile.h").read_bytes())
     module=(source/"factory_profile.c").read_text(encoding="utf-8")
+    if not include_limits:
+        start=module.index("static uint32_t divide(")
+        end=module.index("uint8_t factory_profile_begin",start)
+        module=module[:start]+"extern uint32_t factory_divide(uint32_t,uint32_t);\n"+module[end:]
+        module=module.replace("=divide(count+rate-1u,rate)","=factory_divide(count+rate-1u,rate)")
     (root/"factory/src/factory_profile.c").write_text(module+"""
 volatile uint16_t studio_profile_config;
 FactoryProfile studio_profile;
@@ -513,12 +518,14 @@ uint32_t calibration_run(uint32_t unused) {""")
 volatile uint8_t studio_storage_fault;""")
         replace(root,src+"link_aliases.c","    (void)flash_erase_page(addr);",
             """    if(studio_storage_fault)return;
+    if(addr<SETTINGS_PAGE || addr>=FLASH_CAPACITY_BYTES || (addr&511u)){studio_storage_fault=1;return;}
     if(flash_erase_page(addr)){studio_storage_fault=1;return;}
     for(unsigned i=0;i<256;i++)
         if(RAM16(addr+2*i)!=65535u){studio_storage_fault=1;return;}""")
         replace(root,src+"link_aliases.c","    (void)flash_program_halfword(addr, v);",
             """    if(!studio_storage_fault &&
-       (flash_program_halfword(addr,v) || RAM16(addr)!=(uint16_t)v))
+       (addr<SETTINGS_PAGE || addr>=FLASH_CAPACITY_BYTES || (addr&1u) ||
+        flash_program_halfword(addr,v) || RAM16(addr)!=(uint16_t)v))
         studio_storage_fault=1;""")
         replace(root,src+"link_aliases.c","void factory_pause_control(void) {\n    pause_control_chain();",
             """extern void clear_timer_output_field(void);
@@ -599,6 +606,51 @@ void factory_pause_control(void) {
  vm2.ram[syms['studio_storage_fault']-BASE]=1
  refresh_real();verify_off()
  print('PASS: settings journal selects last complete record; storage fault blocks Hold.')
+ sf=syms['studio_storage_fault']-BASE
+ calls=[]
+ def programmed(v):
+  calls.append((v.r[0],v.r[1]));v.r[0]=0
+ journal.callbacks[addr('flash_program_halfword')]=('program',programmed)
+ journal.r[:2]=[0x7c00,16];journal.execute(addr('factory_flash_halfword'))
+ assert journal.ram[sf]==0 and calls==[(0x7c00,16)]
+ journal.r[:2]=[0x7c00,17];journal.execute(addr('factory_flash_halfword'))
+ assert journal.ram[sf]==1
+ journal.r[:2]=[0x7c02,3];journal.execute(addr('factory_flash_halfword'))
+ assert len(calls)==2
+ journal.ram[sf]=0;journal.r[:2]=[0x7bfc,1];journal.execute(addr('factory_flash_halfword'))
+ assert journal.ram[sf]==1 and len(calls)==2
+ def erased(v):
+  calls.append(('erase',v.r[0]));v.r[0]=0
+ journal.callbacks[addr('flash_erase_page')]=('erase',erased)
+ journal.ram[sf]=0;journal.r[0]=0x8000;journal.execute(addr('factory_flash_erase'))
+ assert journal.ram[sf]==0
+ journal.r[0]=0x7c00;journal.execute(addr('factory_flash_erase'))
+ assert journal.ram[sf]==1
+ journal.ram[sf]=0;journal.r[0]=0x7a00;journal.execute(addr('factory_flash_erase'))
+ assert journal.ram[sf]==1 and calls[-1]==('erase',0x7c00)
+ print('PASS: compiled flash readback, sticky failure, partial erase and reserved-region refusal.')
+ parser=VM(flash,ins,bytearray(8192),{})
+ def parse(address,op,args,bad=False):
+  parser.ram[0x6a8:0x6bc]=bytes(20)
+  body=bytes((address,op,*args))
+  frame=body+bytes(((sum(body)+int(bad))&255,))
+  for b in frame:
+   parser.r[:3]=[BASE+0x6a8,address,b];parser.execute(addr('uart_receive_byte'))
+  assert parser.ram[0x6a9]==int(not bad),(frame.hex(),bad)
+ for address in range(0xe0,0xea):
+  for selector in (*range(45),0xf2,0xf3,0xf4,0xf9,0xfa,0xfb,0xfc,0xfd,0xfe):
+   parse(address,0x8d,[selector]);parse(address,0x8d,[selector],True)
+  for action in range(5):parse(address,0x8e,[action]);parse(address,0x8e,[action],True)
+  for op in (0x30,0x3a,0x3d,0xf7):parse(address,op,[])
+ for address in (0xe0,0xe9):
+  for value in range(256):
+   for op in (0xa1,0xa6,0xa7,0xa8,0xa9):
+    parse(address,op,[value,address]);parse(address,op,[address,value])
+   for position in range(5):
+    args=[0x81,0,0,0,1];args[position]=value
+    parse(address,0xfd,args)
+ print('PASS: compiled UART address/argument/checksum collision coverage for Studio commands.')
+
 """)
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.

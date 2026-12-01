@@ -47,7 +47,7 @@ jobs:
           cmake --build "$PWD/factory-reference/build/compare"
           cmake --build "$PWD/factory-reference/build/compare" --target verify
           python3 tools/factory_core/apply_trajectory_research.py "$src" --without-limits
-          python3 tools/factory_core/research_lto.py "$src" control-native-lto
+          python3 tools/factory_core/research_lto.py "$src" boundary-lto
           test ! -f "$src/factory/src/factory_limits.c"
           cmake -S "$src" -B "$src/build/custom" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
           cmake --build "$src/build/custom"
@@ -61,7 +61,7 @@ jobs:
         run: |
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
-          python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate
+          python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate --compiler-configuration boundary-lto
           cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" control-parity.log factory-core-artifacts/
           cp "$src/tools/config_editor.py" factory-core-artifacts/
           cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
@@ -99,7 +99,7 @@ jobs:
           h=p/'FACTORY-CORE-R02-application.hex'
           assert m['integration_commit']==os.environ['GITHUB_SHA']
           assert m['trajectory_profiles'] is True and m['travel_limits'] is False
-          assert m['control_model_parity'] is True and m['compiler_configuration']=='control-native-lto'
+          assert m['control_model_parity'] is True and m['compiler_configuration']=='boundary-lto'
           assert m['upstream_commit']=='8b8e51611a0a497b6cec638fbcdfb0de16a47391'
           assert hashlib.sha256(h.read_bytes()).hexdigest()==m['hex_sha256']
           assert hashlib.sha256(decode(h.read_text())).hexdigest()==m['application_sha256']

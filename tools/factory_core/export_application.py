@@ -38,6 +38,7 @@ def main():
     p.add_argument("output",type=pathlib.Path)
     p.add_argument("--upstream",required=True)
     p.add_argument("--commit",required=True)
+    p.add_argument("--compiler-configuration",default="control-native-lto")
     p.add_argument("--profiled-candidate",action="store_true",help="CI-qualified native trajectory candidate without travel limits")
     a=p.parse_args()
     sys.path.insert(0,str(a.source/"tools"))
@@ -56,7 +57,7 @@ def main():
               "hex_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"application_extent":extent,
               "application_limit":LIMIT,"reserved_start":LIMIT,"status":"Factory-derived R02 candidate; physical motor operation unverified"}
     if a.profiled_candidate:
-        manifest.update(trajectory_profiles=True, travel_limits=False, compiler_configuration="control-native-lto", control_model_parity=True)
+        manifest.update(trajectory_profiles=True, travel_limits=False, compiler_configuration=a.compiler_configuration, control_model_parity=True)
     (a.output/"FACTORY-CORE-BUILD.json").write_text(json.dumps(manifest,indent=2)+"\n")
     print(json.dumps(manifest,indent=2))
 
