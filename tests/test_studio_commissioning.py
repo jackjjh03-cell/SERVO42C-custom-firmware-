@@ -23,6 +23,24 @@ class Controller:
         if op==p.CAL_READINESS:return (8 if self.flags&64 else 0,500)
         raise AssertionError(op)
 
+class ConfigurationController(Controller):
+    def __init__(self,**kwargs):
+        super().__init__(**kwargs)
+        self.mode=0
+        self.groups={p.GET_CONFIG:(4096,2048,100,800,100,100,2),p.GET_PID:(4096,0,0,2,500),
+                     p.GET_MOTION:(10000,30000,15000,60000,1),p.GET_DRIVE:(16,1000,500,286,300,25,0,600,0),
+                     p.GET_LIMITS:(-65536,65536,0)}
+        self.reject=None
+    def status(self):return dict(super().status(),mode=self.mode)
+    def read(self,op):
+        return self.groups[op] if op in self.groups else super().read(op)
+    def write(self,op,*args):
+        if op==self.reject:raise ValueError("rejected by test controller")
+        super().write(op,*args)
+        mapping={p.SET_CONFIG:p.GET_CONFIG,p.SET_PID:p.GET_PID,p.SET_MOTION:p.GET_MOTION,p.SET_DRIVE:p.GET_DRIVE,p.SET_LIMITS:p.GET_LIMITS}
+        if op in mapping:self.groups[mapping[op]]=tuple(args)
+        if op==p.SELECT_MODE:self.mode=args[0]
+
 @patch('studio.commissioning.time.sleep',lambda _:None)
 class CommissioningTests(unittest.TestCase):
     def test_save_with_physical_enable(self):
@@ -56,6 +74,34 @@ class CommissioningTests(unittest.TestCase):
             self.assertEqual(d.writes,[])
         d=Writable(flags=131)
         with self.assertRaises(ValueError):c.set_motor_current(d,400)
+        self.assertEqual(d.writes,[])
+    def test_configuration_changes_and_save(self):
+        from studio import profiles
+        d=ConfigurationController();baseline=profiles.read_groups(d)
+        self.assertEqual(d.writes,[])
+        drive=baseline["Drive"][:2]+(400,)+baseline["Drive"][3:]
+        applied,gen,error,monitor=c.apply_configuration(d,{"Drive":drive},baseline,1,True,0)
+        self.assertEqual(applied,{"Drive":drive})
+        self.assertEqual(gen,1);self.assertIsNone(error)
+        self.assertEqual([op for op,_ in d.writes],[p.SET_ENABLE_HOLD,p.SET_DRIVE,p.SELECT_MODE,p.SAVE_SETTINGS])
+        self.assertEqual(monitor[0]["mode"],1)
+        self.assertNotIn(p.ARM,[op for op,_ in d.writes])
+    def test_configuration_partial_failure_no_save(self):
+        from studio import profiles
+        d=ConfigurationController();baseline=profiles.read_groups(d);d.reject=p.SET_DRIVE
+        pid=(8192,0,0,2,500)
+        drive=baseline["Drive"][:2]+(400,)+baseline["Drive"][3:]
+        applied,gen,error,_=c.apply_configuration(d,{"PID":pid,"Drive":drive},baseline,1,True,0)
+        self.assertEqual(applied,{"PID":pid});self.assertIsNone(gen);self.assertIn("Drive failed",error)
+        self.assertNotIn(p.SAVE_SETTINGS,[op for op,_ in d.writes]);self.assertNotIn(p.SELECT_MODE,[op for op,_ in d.writes])
+    def test_configuration_stale_or_invalid_never_writes(self):
+        from studio import profiles
+        d=ConfigurationController();baseline=profiles.read_groups(d)
+        with self.assertRaises(ValueError):c.apply_configuration(d,{"Drive":(1,)},baseline)
+        d.mode=1
+        with self.assertRaises(ValueError):c.apply_configuration(d,{},baseline,0,True,0)
+        d.mode=0;d.groups[p.GET_PID]=(8192,0,0,2,500)
+        with self.assertRaises(ValueError):c.apply_configuration(d,{},baseline,0,True,0)
         self.assertEqual(d.writes,[])
     def test_setup_then_release(self):
         d=Controller(faults=0)

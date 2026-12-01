@@ -253,7 +253,7 @@ class Studio:
         self.motor_current_apply=ttk.Button(self.motor_current_row,text="Apply",command=lambda:self.apply_motor_current(False),style="Primary.TButton")
         self.motor_current_save=ttk.Button(self.motor_current_row,text="Apply & save",command=lambda:self.apply_motor_current(True))
         ttk.Label(current_panel,textvariable=self.motor_current_status,wraplength=690).pack(anchor="w",pady=(4,0))
-        ttk.Label(current_panel,text="Factory-style nominal current command; actual winding mA not calibrated. Trip and PWM limits stay unchanged.",wraplength=690).pack(anchor="w")
+        ttk.Label(current_panel,text="Nominal factory command, not measured amps. Ma Apply leaves trip/PWM unchanged; review motor rating and trip below. Save and reboot after Drive changes before normal enable.",wraplength=690).pack(anchor="w")
         mode_setup=ttk.LabelFrame(content,text="Operating mode",padding=(8,5));mode_setup.pack(fill="x",pady=(0,5))
         for family in MODE_FAMILIES:
             ttk.Radiobutton(mode_setup,text=family,variable=self.mode_family,value=family,command=self.refresh_mode_controls).pack(side="left",padx=3)
