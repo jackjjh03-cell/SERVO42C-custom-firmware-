@@ -1,7 +1,7 @@
 {
   "source_repository": "jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation",
   "upstream_commit": "8b8e51611a0a497b6cec638fbcdfb0de16a47391",
-  "integration_commit": "52b87f46c5b75917563392f712cf3497a7cb3966",
+  "integration_commit": "e2e2a6f54ee1b4758bbcd83476d144ec25904636",
   "application_sha256": "8ae417117fbd7e762fb31f828f4ec8036bc43c632165c77aca3f28d4593b760a",
   "hex_sha256": "e334481ffad9c20446ef4ed766c8561b96408b401d0490d55759fc224279b439",
   "application_extent": 30032,
