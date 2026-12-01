@@ -112,6 +112,8 @@ class Studio:
         ttk.Button(bar,text="Refresh ports",command=self.refresh_ports).pack(side="left",padx=4)
         ttk.Button(bar, text="Connect / reconnect", command=self.connect, style="Primary.TButton").pack(side="left")
         ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
+        self.factory_window=None
+        ttk.Button(bar, text="Factory core", command=self.open_factory_core).pack(side="left", padx=4)
         ttk.Button(bar, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
         ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
@@ -734,7 +736,39 @@ class Studio:
         except Exception as exc:
             self.message.set("Port enumeration failed: "+str(exc)+". Enter the port manually.")
 
+    def open_factory_core(self):
+        """Explicit protocol choice: never probe legacy by sending framed motion bytes."""
+        if self.factory_window is not None:
+            self.factory_window.lift();return
+        if self.connected or self.future is not None or self.client is not None:
+            self.message.set("Disconnect the custom controller before opening Factory core.");return
+        device=self.port.get().strip()
+        if not device:
+            self.message.set("Select a serial port first.");return
+        if not messagebox.askyesno("Factory core","Use only the factory-derived R02 image with UART set to 115200, address E0. Do not change firmware layouts without restoring the verified same-board backup. No motion starts on connection. Continue?"):
+            return
+        port=None
+        try:
+            import serial
+            from tools.factory_core.factory_studio import FactoryClient,gui
+            port=serial.Serial(port=None,baudrate=115200,timeout=0.5,write_timeout=0.5)
+            port.dtr=False;port.rts=False;port.port=device;port.open()
+            client=FactoryClient(port)
+            # The panel owns the serial handle until closed. Custom Studio
+            # remains disconnected and cannot send commands to that port.
+            def released():
+                self.factory_window=None
+                self.connection_text.set("DISCONNECTED")
+                self.message.set("Factory-core session closed; motor state not inferred.")
+            self.factory_window=gui(client,parent=self.root,on_close=released)
+            self.connection_text.set("FACTORY CORE — separate protocol")
+        except Exception as exc:
+            if port is not None:port.close()
+            self.message.set("Factory-core connection failed: "+str(exc))
+
     def connect(self):
+        if self.factory_window is not None:
+            self.message.set("Close the Factory core panel before connecting custom firmware.");return
         if self.closing:return
         if self.connected and not self.link_uncertain:return
         if self.connected and self.link_uncertain:
