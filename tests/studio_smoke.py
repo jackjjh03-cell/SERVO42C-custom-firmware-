@@ -110,11 +110,19 @@ def main():
             app.recovery=saved;app.refresh_workspace()
             assert str(app.workspace_buttons["Motor control"].cget("state"))=="normal"
             app.navigate_workspace("Dashboard")
-            app.mode_family.set('OPEN');app.refresh_mode_controls()
-            assert str(app.arm_button.cget('state'))=='disabled'
-            app.mode_family.set('UART');app.uart_mode.set('Jog');app.refresh_mode_controls()
-            assert app.jog_button.grid_info() and not app.velocity_button.grid_info()
-            app.mode_family.set('FOC');app.refresh_mode_controls()
+            app.navigate_workspace("Motor control");root.update()
+            assert app.mode_picker.winfo_ismapped()
+            assert not hasattr(app,"setup_uart_picker")
+            for mode in (5,1,2,3,4,0):
+                app.mode_choice.set(module.MODE_LABELS[mode]);app.choose_mode()
+                assert app.motion_panels[mode].grid_info()
+                assert all(not panel.grid_info() for key,panel in app.motion_panels.items() if key!=mode)
+                assert all(str(button.cget("state"))=="disabled" for button in app.motion_buttons[mode])
+                if mode!=0:assert str(app.arm_button.cget("state"))=="disabled"
+                if mode!=app.snapshot[0]["mode"]:
+                    app.apply_operating_mode()
+                    until(lambda:app.snapshot[0]["mode"]==mode and app.future is None)
+            app.navigate_workspace("Dashboard")
             app.open_calibration();until(lambda:app.cal_checks is not None)
             assert app.cal_tree.get_children()
             # Cached blockers must not disable the live-preflight entry point.
@@ -138,7 +146,7 @@ def main():
             until(lambda:app.config_vars[1][0].get()=='2048')
             # Display every tab, and all four graph modes with live history.
             notebook=next(w for w in root.winfo_children() if w.winfo_class()=='TNotebook')
-            assert [notebook.tab(t,"text") for t in notebook.tabs()]==["Dashboard","Motor setup","Motion","Tuning","Advanced"]
+            assert [notebook.tab(t,"text") for t in notebook.tabs()]==["Dashboard","Motor setup","Motor control","Tuning","Advanced"]
             def visit(book):
                 for tab in book.tabs():
                     book.select(tab);root.update()

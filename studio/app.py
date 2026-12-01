@@ -121,7 +121,10 @@ class Studio:
         ttk.Label(self.sidebar,text="WORKSPACE",foreground="#aeb9c8").pack(anchor="w",pady=(0,8))
         self.workspace_status=tk.StringVar(value="Not connected")
         ttk.Label(self.sidebar,textvariable=self.workspace_status,wraplength=130,justify="left").pack(side="bottom",anchor="w",pady=8)
-        tabs = ttk.Notebook(root); tabs.pack(side="left",fill="both", expand=True, padx=8, pady=5)
+        # Sidebar is the only top-level navigation. Keep the notebook for
+        # page ownership, but do not show a second set of navigation tabs.
+        style.layout("Workspace.TNotebook.Tab",[])
+        tabs = ttk.Notebook(root,style="Workspace.TNotebook"); tabs.pack(side="left",fill="both", expand=True, padx=8, pady=5)
         self.workspace_book=tabs
         monitor = ttk.Frame(tabs, padding=12); tabs.add(monitor, text="Dashboard")
         self.status_text = tk.StringVar(value="No controller data")
@@ -178,54 +181,97 @@ class Studio:
         self.graph_caption=tk.StringVar(value="Position · counts")
         ttk.Label(monitor,textvariable=self.graph_caption).pack(anchor="w")
         ttk.Button(monitor, text="Export recent samples to CSV", command=self.export_csv).pack(anchor="w", pady=5)
-        motion = ttk.Frame(tabs, padding=12); tabs.add(motion, text="Motion")
+        motion = ttk.Frame(tabs, padding=12); tabs.add(motion, text="Motor control")
         self.device_version=None
         self.mode_family=tk.StringVar(value="FOC")
         self.uart_mode=tk.StringVar(value="Position")
+        self.mode_choice=tk.StringVar(value=MODE_LABELS[0])
         self.mode_detail=tk.StringVar(value=MODE_DESCRIPTIONS["FOC"])
         self.active_mode=tk.StringVar(value="Controller mode: not connected")
+        self.control_hint=tk.StringVar(value="Connect to read the motor state.")
+        motion.columnconfigure(0,weight=1)
+        ttk.Label(motion,text="Motor control",style="Heading.TLabel").grid(row=0,column=0,sticky="w",pady=(0,6))
         mode_panel=ttk.LabelFrame(motion,text="Operating mode",padding=8)
-        mode_panel.grid(row=0,column=0,columnspan=3,sticky="ew",pady=(0,8))
-        ttk.Label(mode_panel,textvariable=self.active_mode,style="Heading.TLabel").grid(row=0,column=0,columnspan=4,sticky="w")
-        for i,family in enumerate(MODE_FAMILIES):
-            ttk.Radiobutton(mode_panel,text=family,variable=self.mode_family,value=family,command=self.refresh_mode_controls).grid(row=1,column=i,sticky="w",padx=4,pady=4)
-        self.uart_picker=ttk.Combobox(mode_panel,textvariable=self.uart_mode,values=UART_MODES,state="readonly",width=14)
-        self.uart_picker.grid(row=1,column=3,sticky="w")
-        self.uart_picker.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode_controls())
-        ttk.Label(mode_panel,textvariable=self.mode_detail,wraplength=620).grid(row=2,column=0,columnspan=4,sticky="w")
-        ttk.Button(mode_panel,text="Apply mode",command=self.apply_operating_mode).grid(row=3,column=0,columnspan=2,sticky="w",pady=(6,0))
-        self.save_mode_button=ttk.Button(mode_panel,text="Apply & save mode",command=lambda:self.apply_operating_mode(True),style="Primary.TButton")
-        self.save_mode_button.grid(row=3,column=2,columnspan=2,sticky="w",pady=(6,0))
-        self.arm_button=ttk.Button(motion,text="Enable motor",command=self.arm,style="Primary.TButton")
-        self.arm_button.grid(row=1,column=0,sticky="w",pady=8)
-        ttk.Button(motion, text="Acknowledge fault", command=lambda: self.command(p.ACK)).grid(row=1, column=1)
-        self.position = self.field(motion, 2, "Absolute target (selected units)", "0")
-        ttk.Button(motion, text="Move", command=lambda: self.motion_command(p.MOVE_ABS, self.position)).grid(row=2, column=2)
-        self.rate = self.field(motion, 3, "Signed rate (selected units/s)", "0")
-        self.lease = self.field(motion, 4, "Jog/torque lease (ms)", "250")
-        self.velocity_button=ttk.Button(motion,text="Set velocity",command=lambda:self.motion_command(p.SET_RATE,self.rate,0))
-        self.velocity_button.grid(row=3,column=2)
-        self.jog_button=ttk.Button(motion,text="Jog for duration",command=lambda:self.motion_command(p.SET_RATE,self.rate,self.lease))
-        self.jog_button.grid(row=4,column=2)
-        self.torque = self.field(motion, 5, "Signed torque (raw current)", "0")
-        ttk.Button(motion, text="Apply torque for lease", command=lambda: self.numeric_command(p.SET_TORQUE, self.torque, self.lease)).grid(row=5, column=2)
-        self.stop_rate_button=ttk.Button(motion,text="Stop rate / jog",command=lambda:self.command(p.SET_RATE,0,0))
-        self.stop_rate_button.grid(row=6,column=0,pady=8)
-        self.stop_torque_button=ttk.Button(motion,text="Zero torque demand",command=lambda:self.command(p.SET_TORQUE,0,0))
-        self.stop_torque_button.grid(row=6,column=1)
-        unit_controls=ttk.Frame(motion);unit_controls.grid(row=7,column=0,columnspan=3,sticky="w",pady=6)
-        self.motion_unit=tk.StringVar(value="Revolutions")
-        ttk.Label(unit_controls,text="Motion input units").pack(side="left")
-        unit_select=ttk.Combobox(unit_controls,textvariable=self.motion_unit,values=units.UNITS,state="readonly",width=14)
-        unit_select.pack(side="left",padx=4)
-        unit_select.bind("<<ComboboxSelected>>",lambda _: (self.position.set(""),self.rate.set(""),self.relative_distance.set("")))
-        ttk.Label(unit_controls,text="Travel per motor rev (mm)").pack(side="left",padx=4)
-        ttk.Entry(unit_controls,textvariable=self.travel_per_rev,width=10).pack(side="left")
-        self.relative_distance=self.field(motion,8,"Relative distance (selected units)","")
-        ttk.Button(motion,text="Move by distance",command=self.move_relative,style="Primary.TButton").grid(row=8,column=2,sticky="w")
-        ttk.Button(motion,text="Set current position to zero",command=self.zero_position).grid(row=9,column=0,sticky="w",pady=8)
-        ttk.Label(motion,text="Apply the mode with output off. L/H require physical EN. Hold ignores EN; explicit Arm and independent hardware stop are required.",wraplength=680).grid(row=10,column=0,columnspan=3,sticky="w",pady=8)
-        self.motion_rows={i:tuple(motion.grid_slaves(row=i)) for i in range(2,9)}
+        mode_panel.grid(row=1,column=0,sticky="ew",pady=(0,6))
+        ttk.Label(mode_panel,textvariable=self.active_mode).grid(row=0,column=0,columnspan=3,sticky="w")
+        self.mode_picker=ttk.Combobox(mode_panel,textvariable=self.mode_choice,values=MODE_LABELS,state="readonly",width=25)
+        self.mode_picker.grid(row=1,column=0,sticky="ew",padx=(0,5),pady=4)
+        self.mode_picker.bind("<<ComboboxSelected>>",self.choose_mode)
+        self.apply_mode_button=ttk.Button(mode_panel,text="Apply mode",command=self.apply_operating_mode)
+        self.apply_mode_button.grid(row=1,column=1,sticky="w")
+        self.save_mode_button=ttk.Button(mode_panel,text="Apply & save",command=lambda:self.apply_operating_mode(True))
+        self.save_mode_button.grid(row=1,column=2,padx=4,sticky="w")
+        ttk.Label(mode_panel,textvariable=self.mode_detail,wraplength=660).grid(row=2,column=0,columnspan=3,sticky="w")
+        actions=ttk.Frame(motion);actions.grid(row=2,column=0,sticky="ew",pady=(2,6))
+        self.arm_button=ttk.Button(actions,text="Enable motor",command=self.arm,style="Primary.TButton")
+        self.arm_button.pack(side="left")
+        ttk.Button(actions,text="Disable motor",command=self.disable,style="Stop.TButton").pack(side="left",padx=4)
+        self.zero_button=ttk.Button(actions,text="Set current position to zero",command=self.zero_position)
+        self.zero_button.pack(side="left",padx=4)
+        ttk.Button(actions,text="Acknowledge fault",command=lambda:self.command(p.ACK)).pack(side="left")
+        ttk.Label(motion,textvariable=self.control_hint,wraplength=680,foreground="#92c6f4").grid(row=3,column=0,sticky="w",pady=(0,6))
+        self.motion_unit=tk.StringVar(value="Degrees")
+        self.relative_distance=tk.StringVar(value="10")
+        self.position=tk.StringVar(value="0")
+        self.rate=tk.StringVar(value="5") # RPM, positive magnitude
+        self.lease=tk.StringVar(value="250")
+        self.torque=tk.StringVar(value="0")
+        self.motion_panels={}
+        self.motion_buttons={}
+        for mode in (0,1,2,3,4,5):
+            panel=ttk.LabelFrame(motion,text=MODE_LABELS[mode],padding=10)
+            panel.grid(row=4,column=0,sticky="nsew");panel.grid_remove()
+            self.motion_panels[mode]=panel
+            self.motion_buttons[mode]=[]
+        for mode in (0,5):
+            panel=self.motion_panels[mode]
+            ttk.Label(panel,text="This mode receives motion from the physical STEP and DIR inputs. The serial protocol cannot generate steps in this mode.",wraplength=650).pack(anchor="w")
+            ttk.Label(panel,text="To rotate directly from Studio, disable output, select UART · Position or UART · Jog above, and Apply mode. No Arduino is required for UART motion.",wraplength=650).pack(anchor="w",pady=8)
+        pos=self.motion_panels[1]
+        ttk.Label(pos,text="Relative rotation",style="Heading.TLabel").grid(row=0,column=0,columnspan=3,sticky="w")
+        ttk.Label(pos,text="Distance").grid(row=1,column=0,sticky="w")
+        ttk.Entry(pos,textvariable=self.relative_distance,width=12).grid(row=1,column=1,sticky="w",padx=4)
+        unit_select=ttk.Combobox(pos,textvariable=self.motion_unit,values=units.UNITS,state="readonly",width=14)
+        unit_select.grid(row=1,column=2,sticky="w")
+        unit_select.bind("<<ComboboxSelected>>",lambda _: (self.position.set(""),self.relative_distance.set("")))
+        for i,(label,direction) in enumerate((("← Reverse",-1),("Forward →",1))):
+            button=ttk.Button(pos,text=label,command=lambda d=direction:self.quick_motion(1,d),style="Primary.TButton")
+            button.grid(row=2,column=i,sticky="ew",pady=8,padx=(0,4));self.motion_buttons[1].append(button)
+        ttk.Label(pos,text="Absolute target").grid(row=3,column=0,sticky="w",pady=4)
+        ttk.Entry(pos,textvariable=self.position,width=12).grid(row=3,column=1,sticky="w",padx=4)
+        button=ttk.Button(pos,text="Go to position",command=lambda:self.motion_command(p.MOVE_ABS,self.position))
+        button.grid(row=3,column=2,sticky="w");self.motion_buttons[1].append(button)
+        ttk.Label(pos,text="Travel per motor rev (mm, only for mm/inches)").grid(row=4,column=0,columnspan=2,sticky="w",pady=4)
+        ttk.Entry(pos,textvariable=self.travel_per_rev,width=10).grid(row=4,column=2,sticky="w")
+        ttk.Label(pos,text="Moves use the configured speed and acceleration limits. Disable motor stops output.",wraplength=650).grid(row=5,column=0,columnspan=3,sticky="w",pady=4)
+        for mode in (2,3):
+            panel=self.motion_panels[mode]
+            ttk.Label(panel,text="Speed (RPM)").grid(row=0,column=0,sticky="w")
+            ttk.Entry(panel,textvariable=self.rate,width=12).grid(row=0,column=1,sticky="w",padx=4)
+            if mode==3:
+                ttk.Label(panel,text="Duration (ms)").grid(row=1,column=0,sticky="w")
+                ttk.Entry(panel,textvariable=self.lease,width=12).grid(row=1,column=1,sticky="w",padx=4)
+            for i,(label,direction) in enumerate((("← Reverse",-1),("Forward →",1))):
+                button=ttk.Button(panel,text=label,command=lambda m=mode,d=direction:self.quick_motion(m,d),style="Primary.TButton")
+                button.grid(row=2,column=i,sticky="ew",padx=(0,4),pady=8);self.motion_buttons[mode].append(button)
+            button=ttk.Button(panel,text="Stop rotation",command=lambda m=mode:self.stop_motion(m),style="Stop.TButton")
+            button.grid(row=2,column=2,sticky="w");self.motion_buttons[mode].append(button)
+            ttk.Label(panel,text="Continuous rotation until Stop; serial disconnect does NOT stop velocity mode." if mode==2 else "Timed jog automatically decelerates after the duration. Stop also requests zero speed.",wraplength=650).grid(row=3,column=0,columnspan=3,sticky="w")
+        panel=self.motion_panels[4]
+        ttk.Label(panel,text="Torque command (raw signed current)").grid(row=0,column=0,sticky="w")
+        ttk.Entry(panel,textvariable=self.torque,width=12).grid(row=0,column=1,sticky="w")
+        ttk.Label(panel,text="Duration (ms)").grid(row=1,column=0,sticky="w")
+        ttk.Entry(panel,textvariable=self.lease,width=12).grid(row=1,column=1,sticky="w")
+        button=ttk.Button(panel,text="Apply torque",command=lambda:self.numeric_command(p.SET_TORQUE,self.torque,self.lease))
+        button.grid(row=2,column=0,pady=8,sticky="w");self.motion_buttons[4].append(button)
+        button=ttk.Button(panel,text="Zero torque",command=lambda:self.stop_motion(4),style="Stop.TButton")
+        button.grid(row=2,column=1,sticky="w");self.motion_buttons[4].append(button)
+        ttk.Label(panel,text="Experimental torque mode, not validated. This does not command a position or RPM.",wraplength=650).grid(row=3,column=0,columnspan=3,sticky="w")
+        ttk.Label(motion,text="Independent hardware stop required. UART/OPEN require calibrated feedback and a confirmed reference; L/H follow physical EN, Hold ignores it.",wraplength=680).grid(row=5,column=0,sticky="w",pady=6)
+        links=ttk.Frame(motion);links.grid(row=6,column=0,sticky="w")
+        ttk.Button(links,text="Motor setup / speed limits",command=lambda:self.navigate_workspace("Motor setup")).pack(side="left")
+        ttk.Button(links,text="Calibration",command=self.open_calibration).pack(side="left",padx=4)
+        ttk.Button(links,text="Diagnostics",command=lambda:self.navigate_workspace("Diagnostics")).pack(side="left")
         self.refresh_mode_controls()
         settings = ttk.Frame(tabs, padding=8); tabs.insert(1,settings,text="Motor setup")
         # Single scrollable configuration view; common motor controls first.
@@ -260,14 +306,9 @@ class Studio:
         self.motor_current_save=ttk.Button(self.motor_current_row,text="Apply & save",command=lambda:self.apply_motor_current(True))
         ttk.Label(current_panel,textvariable=self.motor_current_status,wraplength=690).pack(anchor="w",pady=(4,0))
         ttk.Label(current_panel,text="Ma uses nominal command numbers, not calibrated winding amperage. ADC trip is independent. Save and reboot after Drive changes; saved FOC with physical EN may hold automatically. Keep independent stop available.",wraplength=690).pack(anchor="w")
-        mode_setup=ttk.LabelFrame(content,text="Operating mode",padding=(8,5));mode_setup.pack(fill="x",pady=(0,5))
-        for family in MODE_FAMILIES:
-            ttk.Radiobutton(mode_setup,text=family,variable=self.mode_family,value=family,command=self.refresh_mode_controls).pack(side="left",padx=3)
-        self.setup_uart_picker=ttk.Combobox(mode_setup,textvariable=self.uart_mode,values=UART_MODES,state="disabled",width=12)
-        self.setup_uart_picker.pack(side="left",padx=4)
-        self.setup_uart_picker.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode_controls())
-        ttk.Button(mode_setup,text="Apply mode",command=self.apply_operating_mode).pack(side="left")
-        ttk.Label(mode_setup,textvariable=self.active_mode).pack(side="left",padx=5)
+        mode_setup=ttk.Frame(content);mode_setup.pack(fill="x",pady=(0,5))
+        ttk.Label(mode_setup,textvariable=self.active_mode).pack(side="left")
+        ttk.Button(mode_setup,text="Change mode / move motor",command=lambda:self.navigate_workspace("Motor control")).pack(side="right")
         self.config_sections={};self.config_display={}
         group_titles={"Drive":"Motor and driver","Motion":"Motion limits (UART profiles)","Protection":"Protection and fault detection","PID":"Position-loop gains","Travel":"Travel limits"}
         for name, get, put, labels in GROUPS:
@@ -573,6 +614,7 @@ class Studio:
         else:self.workspace_status.set("Waiting for data" if self.connected else "Not connected")
         self.refresh_cal_start()
         self.refresh_motor_current()
+        self.refresh_mode_controls()
 
     def config_field(self,parent,name,index,row,label):
         key=(name,index)
@@ -944,10 +986,9 @@ class Studio:
             desired=profiles.validate({name:tuple(int(v.get()) for v in vs) for (name,_,_,_),vs in zip(GROUPS,self.config_vars)})
             if len(self.settings_review.current)!=len(GROUPS):raise ValueError("Read all settings first.")
             changed={name:values for name,values in desired.items() if values!=self.settings_review.current[name]}
-            selected=mode_id(self.mode_family.get(),self.uart_mode.get())
             live_mode=self.snapshot[0]["mode"] if self.snapshot else None
-            mode=selected if selected!=live_mode else None
-            if not changed and mode is None and not save:raise ValueError("No unapplied settings.")
+            mode=None # Mode belongs solely to Motor control; never apply a hidden draft.
+            if not changed and not save:raise ValueError("No unapplied settings.")
         except (ValueError,TypeError) as exc:self.message.set("Check configuration: "+str(exc));return
         if desired["Drive"][-1]==2 and "Drive" in changed:
             if not self.device_version or self.device_version[:3]<(0,1,5):self.message.set("EN Hold requires matching firmware.");return
@@ -1049,31 +1090,61 @@ class Studio:
                 return
         self.command(opcode,*args)
 
+    def choose_mode(self,_=None):
+        family,submode=mode_selection(MODE_LABELS.index(self.mode_choice.get()))
+        self.mode_family.set(family);self.uart_mode.set(submode)
+        self.refresh_mode_controls()
+
     def refresh_mode_controls(self):
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+        self.mode_choice.set(MODE_LABELS[selected])
         active=self.snapshot[0]["mode"] if self.snapshot else None
         self.active_mode.set("Controller mode: "+(MODE_LABELS[active] if active is not None and 0<=active<len(MODE_LABELS) else "unknown"))
         description=MODE_DESCRIPTIONS[self.mode_family.get()]
         if active is not None and active!=selected:description+=" Apply the selection before enabling or commanding motion."
-        if selected==4:description+=" Torque control remains unqualified."
         self.mode_detail.set(description)
-        self.uart_picker.configure(state="readonly" if self.mode_family.get()=="UART" else "disabled")
-        if hasattr(self,"setup_uart_picker"):self.setup_uart_picker.configure(state="readonly" if self.mode_family.get()=="UART" else "disabled")
-        self.save_mode_button.configure(state="normal" if self.connected and not self.recovery and not self.link_uncertain and self.snapshot is not None and self.device_version and self.device_version[:3]>=(0,1,4) else "disabled")
-        enabled=self.snapshot is not None and self.connected and not self.recovery and not self.link_uncertain and active==selected
-        self.arm_button.configure(state="normal" if enabled and not self.snapshot[1]["flags"]&1 else "disabled")
-        rows=visible_motion_rows(selected)
-        for i,widgets in self.motion_rows.items():
-            for widget in widgets:
-                visible=i in rows
-                if widget is self.velocity_button:visible=selected==2
-                if widget is self.jog_button:visible=selected==3
-                if widget is self.stop_rate_button:visible=selected in (2,3)
-                if widget is self.stop_torque_button:visible=selected==4
-                if visible:widget.grid()
-                else:widget.grid_remove()
-                if isinstance(widget,ttk.Button):
-                    widget.configure(state="normal" if enabled and self.snapshot[1]["flags"]&1 else "disabled")
+        available=self.snapshot is not None and self.connected and not self.recovery and not self.link_uncertain and not getattr(self,"cal_active",False) and not getattr(self,"lut_active",False)
+        energized=bool(self.snapshot and self.snapshot[1]["flags"]&1)
+        edit=available and not energized
+        self.mode_picker.configure(state="readonly" if edit else "disabled")
+        self.apply_mode_button.configure(state="normal" if edit and active!=selected else "disabled")
+        self.save_mode_button.configure(state="normal" if edit and self.device_version and self.device_version[:3]>=(0,1,4) else "disabled")
+        enabled=available and active==selected
+        self.arm_button.configure(state="normal" if enabled and not energized else "disabled")
+        self.zero_button.configure(state="normal" if edit else "disabled")
+        for mode,panel in self.motion_panels.items():
+            if selected==mode:panel.grid()
+            else:panel.grid_remove()
+            for button in self.motion_buttons[mode]:
+                button.configure(state="normal" if enabled and energized else "disabled")
+        if not available:hint="Connect to motor firmware. Controls are unavailable during calibration or link recovery."
+        elif active!=selected:hint="Apply the selected mode with output off."
+        elif self.snapshot[0]["faults"] or self.snapshot[1]["pending_fault"]:hint="Fault active — "+fault_names(self.snapshot[0]["faults"]|self.snapshot[1]["pending_fault"])+". Check Diagnostics / Calibration."
+        elif not self.snapshot[1]["flags"]&8:hint="Calibration required before enabling."
+        elif not energized and selected!=0 and not self.snapshot[1]["flags"]&32:hint="With motor off, set current position to zero to establish a reference (only if mechanically safe)."
+        elif not energized:hint="Output disabled. Review settings, then Enable motor."
+        else:hint="Output active — use the direction controls below." if selected in (1,2,3) else "Output active — monitor the selected mode."
+        self.control_hint.set(hint)
+
+    def quick_motion(self,mode,direction):
+        # Explicit directional actions; never switch modes or arm implicitly.
+        try:
+            if mode==1:
+                magnitude=units.command_counts(self.relative_distance.get(),self.motion_unit.get(),self.travel_per_rev.get(),1,2**31-1)
+                value=magnitude*direction;lease=0
+            else:
+                value=commissioning.rpm_counts(self.rate.get())*direction
+                lease=int(self.lease.get()) if mode==3 else 0
+                if mode==3 and not 1<=lease<=65535:raise ValueError("Jog duration must be 1–65535 ms.")
+        except (ValueError,TypeError) as exc:self.message.set(str(exc));return
+        self.submit(lambda c:commissioning.directional_motion(c,mode,value,lease),lambda result:self.message.set(result))
+
+    def stop_motion(self,mode):
+        if not self.connected or self.link_uncertain:return
+        opcode=p.SET_TORQUE if mode==4 else p.SET_RATE
+        # A stop can take precedence over an in-progress poll. It is still
+        # a serial command, not a replacement for the independent stop.
+        self.submit(lambda c:c.write(opcode,0,0),urgent=True)
 
     def apply_operating_mode(self,save=False):
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())
@@ -1310,10 +1381,10 @@ class Studio:
         self.submit(move,lambda target:self.message.set("Relative move accepted. Target: {} counts.".format(target)))
 
     def zero_position(self):
-        if not self.snapshot or self.snapshot[0]["state"]!=0 or self.snapshot[1]["flags"]&3:
-            self.message.set("Disable motor output and external EN before setting zero.");return
-        if messagebox.askyesno("Set reference","Set the present shaft position to zero? Previously configured absolute travel limits must still match the physical reference."):
-            self.command(p.CONFIRM_REFERENCE,0)
+        if not self.snapshot or self.snapshot[0]["state"]!=0 or self.snapshot[1]["flags"]&1:
+            self.message.set("Disable motor output and resolve faults before setting zero.");return
+        if messagebox.askyesno("Set reference","Set the present shaft position to zero? Studio will inhibit EN while setting the reference. Previously configured absolute travel limits must still match the physical reference."):
+            self.submit(commissioning.zero_reference,self.update_monitor)
 
     def inspect_calibration(self):
         self.submit(lambda c:c.read(p.GET_CALIBRATION),self.show_calibration,internal=self.recovery in ("Diagnostic firmware","Bench diagnostics only") and not self.link_uncertain)

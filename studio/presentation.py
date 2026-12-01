@@ -55,10 +55,10 @@ def metric_values(status, unit, lead):
             "{:,.1f} rpm".format(status["speed_counts_s"]*60/65536),"{:.1f}%".format(status["load_permille"]/10))
 
 
-def relative_target(status, run, delta):
+def relative_target(status, run, delta, deadband=0):
     if status["state"]!=2 or status["mode"]!=1 or status["faults"] or status["position_lost"] or run["flags"]&35!=35:
         raise ValueError("Relative moves require armed Position mode, active EN and a valid reference.")
-    if status["speed_counts_s"] or status["actual"]!=status["target"]:
+    if status["speed_counts_s"] or abs(status["actual"]-status["target"])>deadband:
         raise ValueError("Wait until the motor is stationary at its target.")
     target=status["actual"]+delta
     if not -(2**31)<=target<=2**31-1:

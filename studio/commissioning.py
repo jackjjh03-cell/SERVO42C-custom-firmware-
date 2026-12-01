@@ -203,3 +203,49 @@ def arm_motor(client):
     if status["state"]!=2 or not run["flags"]&1:
         raise ValueError("ARM acknowledged but output is not active (fault {} / pending {}). Copy full report.".format(status["faults"],run["pending_fault"]))
     return status,run
+
+def rpm_counts(value):
+    from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+    try:
+        if len(value)>64:raise ValueError("Enter a valid positive RPM.")
+        rpm=Decimal(value)
+        if not rpm.is_finite() or rpm<=0 or rpm>Decimal(1000000)*60/65536:
+            raise ValueError("Enter a positive RPM within the supported range.")
+        count=int((rpm*65536/60).to_integral_value(rounding=ROUND_HALF_UP))
+        if not 1<=count<=1000000:raise ValueError("RPM is outside the supported range.")
+        return count
+    except (InvalidOperation,TypeError):raise ValueError("Enter a valid positive RPM.") from None
+
+def directional_motion(client,mode,value,lease=0):
+    """Fresh mode/enable/feedback checks; no implicit ARM or mode change."""
+    from .presentation import relative_target
+    status,run=client.status(),client.run_status()
+    if mode not in (1,2,3) or status["mode"]!=mode:
+        raise ValueError("Apply the requested UART mode first.")
+    if status["state"]!=2 or run["flags"]&47!=47 or status["faults"] or run["pending_fault"] or status["position_lost"]:
+        raise ValueError("Motion unavailable: enable motor with valid calibration/reference and no faults.")
+    if mode==1:
+        if not value or lease:raise ValueError("Enter a nonzero relative distance.")
+        deadband=client.read(p.GET_PID)[3]
+        target=relative_target(status,run,value,deadband)
+        lo,hi,enabled=client.read(p.GET_LIMITS)
+        if enabled and not lo<=target<=hi:raise ValueError("Relative target exceeds travel limits.")
+        client.write(p.MOVE_ABS,target)
+        return "Relative move accepted — target {} counts.".format(target)
+    if not value or (mode==2 and lease!=0) or (mode==3 and not 1<=lease<=65535):
+        raise ValueError("Invalid speed or jog duration.")
+    limit=client.read(p.GET_MOTION)[0]
+    if abs(value)>limit:
+        raise ValueError("Requested speed exceeds configured maximum {:.2f} RPM. Change Motor setup / Motion limits or lower RPM.".format(limit*60/65536))
+    client.write(p.SET_RATE,value,lease)
+    return "{} accepted — {:.2f} RPM{}.".format("Jog" if mode==3 else "Velocity",value*60/65536," for {} ms".format(lease) if lease else "")
+
+def zero_reference(client):
+    status,run=prepare(client)
+    if status["state"]!=0 or status["faults"] or not run["flags"]&8:
+        raise ValueError("Cannot set zero: resolve faults and complete calibration first.")
+    # A newly applied inhibit may reset the firmware healthy dwell.
+    dwell=client.read(p.GET_CONFIG)[5]
+    if dwell>5000:raise ValueError("Reference clear dwell exceeds supported wait.")
+    time.sleep(dwell/1000+.025)
+    return configure(client,p.CONFIRM_REFERENCE,0)
