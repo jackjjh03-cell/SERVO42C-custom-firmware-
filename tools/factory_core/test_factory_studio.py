@@ -57,6 +57,47 @@ class Test(unittest.TestCase):
         c.data[2]=0xe1
         with self.assertRaises(IOError):c.identify()
         self.assertEqual(c.writes,[])
+    def test_abi2_guarded_mode(self):
+        class V2(Fake):
+            def __init__(self):
+                super().__init__()
+                self.data[19]=65535;self.inhibited=False
+                self.data[24]=1;self.data[31]=1
+            def exchange(self,op,args,n):
+                if op==0x8d and args==[0xfe]:return 0x4f533432
+                if op==0x8d and args==[0xfd]:return 0x00010002
+                if op==0x8d and args==[0xfc]:return int(self.inhibited)
+                if op==0x8e:
+                    self.writes.append((op,args))
+                    v=args[0]
+                    if v==0:
+                        self.inhibited=True
+                        for i in (24,25,31):self.data[i]=0
+                    elif v in (1,2,3) and self.inhibited:self.data[0]=v-1
+                    elif v==4 and self.inhibited:self.inhibited=False;self.data[24]=1
+                    else:return 0
+                    return 1
+                return super().exchange(op,args,n)
+        c=V2()
+        with self.assertRaises(ValueError):c.select_mode(1)
+        self.assertEqual(c.writes,[])
+        c.stop_disable()
+        self.assertTrue(c.pc_inhibited())
+        c.select_mode(1)
+        self.assertEqual(c.data[24],0)
+        self.assertEqual(c.data[0],1)
+        self.assertEqual(c.write_setting("Current index (0–12)",3),600)
+        self.assertTrue(c.release_inhibit())
+        self.assertEqual(c.writes,[(0x8e,[0]),(0x8e,[2]),(0x83,[3]),(0x8e,[4])])
+        c.inhibit();c.data[19]=4
+        before=list(c.writes)
+        with self.assertRaises(ValueError):c.select_mode(2)
+        self.assertEqual(c.writes,before)
+    def test_old_abi_cannot_select_or_enable(self):
+        c=Fake()
+        for fn in (lambda:c.select_mode(1),c.release_inhibit,c.inhibit):
+            with self.assertRaises(ValueError):fn()
+        self.assertEqual(c.writes,[])
     def test_hex(self):
         b=bytes((i&255 for i in range(LIMIT)));h=encode(b)
         self.assertEqual(decode(h),b)
