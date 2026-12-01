@@ -444,10 +444,8 @@ __attribute__((used,noinline)) uint32_t studio_calibration_valid(void){
     for(unsigned i=0;i<200;i++){
         int32_t next=RAM16(WORK_RAM(WS_CALIBRATION_KNOTS)+2*i);
         if(next>=16384)return 0;
-        int32_t delta=next-previous;
-        if(delta>8192)delta-=16384;
-        else if(delta< -8192)delta+=16384;
-        if(!delta || delta==8192 || delta== -8192 ||
+        int32_t delta=(int32_t)((uint32_t)(next-previous+8192)&16383u)-8192;
+        if(!delta || delta== -8192 ||
            (total && ((delta<0)!=(total<0))))return 0;
         total+=delta;
         previous=next;
@@ -518,13 +516,13 @@ uint32_t calibration_run(uint32_t unused) {""")
 volatile uint8_t studio_storage_fault;""")
         replace(root,src+"link_aliases.c","    (void)flash_erase_page(addr);",
             """    if(studio_storage_fault)return;
-    if(addr<SETTINGS_PAGE || addr>=FLASH_CAPACITY_BYTES || (addr&511u)){studio_storage_fault=1;return;}
+    if(addr<SETTINGS_PAGE || (addr&511u)){studio_storage_fault=1;return;}
     if(flash_erase_page(addr)){studio_storage_fault=1;return;}
     for(unsigned i=0;i<256;i++)
         if(RAM16(addr+2*i)!=65535u){studio_storage_fault=1;return;}""")
         replace(root,src+"link_aliases.c","    (void)flash_program_halfword(addr, v);",
             """    if(!studio_storage_fault &&
-       (addr<SETTINGS_PAGE || addr>=FLASH_CAPACITY_BYTES || (addr&1u) ||
+       (addr<SETTINGS_PAGE || (addr&1u) ||
         flash_program_halfword(addr,v) || RAM16(addr)!=(uint16_t)v))
         studio_storage_fault=1;""")
         replace(root,src+"link_aliases.c","void factory_pause_control(void) {\n    pause_control_chain();",
@@ -580,6 +578,19 @@ void factory_pause_control(void) {
         replace(root,src+"commands.c","!magnet_lock && !studio_cal_fault &&",
             "!magnet_lock && !studio_cal_fault && !studio_storage_fault &&")
         replace(root,src+"commands.c","            result=LIVE->control_mode==v-1;","            result=!studio_storage_fault && LIVE->control_mode==v-1;")
+        replace(root,src+"remaining_helpers.c","extern volatile uint8_t studio_cal_fault,studio_storage_fault;",
+            """extern volatile uint8_t studio_cal_fault,studio_storage_fault;
+__attribute__((noinline)) uint32_t studio_hard_fault(void){
+    return magnet_lock|studio_cal_fault|studio_storage_fault;
+}""")
+        replace(root,src+"remaining_helpers.c","magnet_lock||studio_inhibit||studio_cal_fault||studio_storage_fault ||",
+            "studio_inhibit||studio_hard_fault() ||")
+        replace(root,src+"remaining_helpers.c","magnet_lock||studio_inhibit||studio_cal_fault||studio_storage_fault)return 0;",
+            "studio_inhibit||studio_hard_fault())return 0;")
+        replace(root,src+"commands.c","extern volatile uint8_t magnet_lock,studio_cal_fault,studio_storage_fault;",
+            "extern volatile uint8_t magnet_lock,studio_cal_fault,studio_storage_fault;\\n        extern uint32_t studio_hard_fault(void);")
+        replace(root,src+"commands.c","!magnet_lock && !studio_cal_fault && !studio_storage_fault &&",
+            "!studio_hard_fault() &&")
         replace(root,src+"commands.c","    if (n)reply(result, n);",
             """    {extern volatile uint8_t studio_storage_fault;
     if(studio_storage_fault && n==1 && op!=0x3a && op!=0x3e && op!=0x8e)result=0;}
