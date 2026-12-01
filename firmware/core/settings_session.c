@@ -10,6 +10,10 @@ bool os_settings_boot(os_settings_session *session,os_run *r,const os_board_io *
     c->hal_validated=hardware_validated&&loaded;
     session->generation=generation;session->loaded=loaded;session->enable_high=s.enable_high;
     if(s.enable_high==OS_EN_HOLD)r->software_hold=true;
+    /* Only a previously saved, hardware-qualified physical-EN configuration
+     * is eligible for one guarded boot hold. The run owner checks LUT/ADC,
+     * faults, mode, limits, stationarity and effective EN before gating. */
+    r->boot_hold_pending=c->hal_validated&&!r->software_hold;
     session->calibration_state=s.calibration_state;session->calibration_crc=s.calibration_crc;
     return true;
 }

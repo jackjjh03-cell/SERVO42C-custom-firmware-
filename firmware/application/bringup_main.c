@@ -468,11 +468,6 @@ void os_target_main(void){
         const os_settings fallback={c->cfg,c->pid_cfg,c->motion_cfg,c->limits,{16,1000,1200,286,300,25,false,600},0,0,0,OS_STEP_DIR};
         if(!os_settings_boot(&session,&run,&io,&store,&fallback,&offsets,OS_MOTOR_RUNTIME!=0))os_target_panic();
         calibration=os_hc32_check_calibration(session.calibration_state,session.calibration_crc);
-#if OS_MOTOR_RUNTIME
-        /* One guarded boot hold, only for saved STEP/DIR with physical EN.
-         * Hold mode still requires explicit ARM. Missing LUT/any fault blocks. */
-        run.boot_hold_pending=session.loaded&&session.enable_high!=OS_EN_HOLD;
-#endif
         os_board_step_init(&io,false);REG(0x40003050u)|=1u; /* counter only */
         if(OS_MOTOR_RUNTIME){os_board_enable_irq_init(&io);irq_enable(1,0);}
         irq_enable(4,0);os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);

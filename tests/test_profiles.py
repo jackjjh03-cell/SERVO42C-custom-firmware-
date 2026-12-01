@@ -24,7 +24,7 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(validate_group('Drive',drive),drive)
         with self.assertRaises(ValueError):validate_group('Drive',BASE['Drive'][:-1]+(3,))
     def test_bad_values(self):
-        for group,idx,value in [('Protection',3,1001),('PID',0,1048577),('Motion',3,0),('Drive',7,500),('Travel',0,1001),('Drive',6,True),('PID',1,-1)]:
+        for group,idx,value in [('Protection',3,1001),('PID',0,1048577),('Motion',3,0),('Drive',7,0),('Drive',2,3001),('Travel',0,1001),('Drive',6,True),('PID',1,-1)]:
             bad=dict(BASE);v=list(bad[group]);v[idx]=value;bad[group]=v
             with self.assertRaises(ValueError):dumps(bad)
     def test_single_group_editor(self):

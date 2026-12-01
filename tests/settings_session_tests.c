@@ -58,4 +58,29 @@ int main(void){mock m={0};memset(m.pages,255,sizeof m.pages);os_board_io b={&m,r
     assert(s.enable_high==OS_EN_HOLD&&r.software_hold&&!r.gate.enabled&&!os_run_arm(&r,&b));
     set[20]=3;crc=os_crc16(set+2,19);set[21]=(uint8_t)crc;set[22]=(uint8_t)(crc>>8);
     assert(os_storage_dispatch(&s,&r,&io,false,set,23,reply)==9&&reply[6]==OS_BAD_LENGTH);
+    /* Full persisted STEP/DIR commissioning path, independent command and
+     * feedback limits. Verify real boot eligibility, not a manually set flag. */
+    memset(m.pages,255,sizeof m.pages);
+    f.drive.phase_limit=1200;f.drive.current_gain_q11=286;f.drive.trip_limit=600;
+    f.mode=OS_STEP_DIR;f.limits.enabled=false;f.enable_high=OS_EN_LOW;
+    assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true)&&!s.loaded&&!r.boot_hold_pending);
+    assert(os_settings_commit(&s,&r,&io,true));
+    assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true)&&s.loaded&&r.boot_hold_pending);
+    for(unsigned i=1;i<=100;i++){
+        os_run_adc(&r,&b,true,true,0,true,1351,2048,2048);
+        os_run_tick(&r,&b,i,0,true,0,true,false,false);
+        assert(os_run_boot_hold(&r,&b)==(i==100));
+    }
+    assert(r.gate.enabled&&r.drive.control.state==OS_ACTIVE);
+    os_run_adc(&r,&b,true,true,100,true,1351,2048,2048);
+    os_run_tick(&r,&b,101,100,true,0,true,false,false);
+    assert(r.drive.control.demand<0);
+    os_run_adc(&r,&b,true,true,100,true,1351,2048,2048);
+    assert(r.gate.enabled&&(m.regs[2]!=1200||m.regs[3]!=1200||m.regs[4]!=1200||m.regs[5]!=1200));
+    os_run_adc(&r,&b,true,true,100,true,1351,1447,2048);
+    assert(!r.gate.enabled&&(r.drive.pending_fault&OS_F_ELECTRICAL));
+    assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true)&&r.boot_hold_pending);
+    os_run_adc(&r,&b,true,false,0,true,1351,2048,2048);
+    os_run_tick(&r,&b,1,0,false,0,true,false,false);
+    assert(!os_run_boot_hold(&r,&b)&&!r.gate.enabled&&!r.boot_hold_pending);
     puts("settings session passed");return 0;}
