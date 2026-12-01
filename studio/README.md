@@ -105,3 +105,9 @@ Studio saves serial and graph preferences locally. Reports, configuration profil
 Firmware programming and restoration require an external programmer; Studio does not currently flash application HEX files. See the [firmware guide](../firmware/README.md) and [backup procedure](../docs/hardware-rework.md).
 
 [Project overview](../README.md) | [License](../LICENSE)
+
+## Settings comparison and calibration graph
+
+Read controller or Read all RAM settings establishes the readback baseline. Apply to RAM now reads the group again and requires an exact match; Apply & save reports a RAM success separately from a flash failure. Compare settings shows previous distinct readback, latest readback and draft. Previous → editor only never sends a command. Readbacks reset on disconnect/reconnect. The PID preview can overlay previous and latest verified outputs on the same synthetic error trace. The Sweep graph shows measured forward/reverse raw encoder samples, unwrapped for display, with the ideal relative movement line. The graph does not modify the sweep or authorize LUT programming.
+
+See [factory settings coverage and commissioning audit](../docs/factory-parity-audit.md). The custom UART protocol uses fixed 115200 baud; factory baud/address, OLED sleep, factory interpolation and automatic origin return are not implemented as writable settings in MOTOR. Do not use factory-core UART commands with MOTOR.

@@ -88,6 +88,10 @@ class Studio:
         style.configure("TLabel", background="#20252d", foreground="#e2e8ef")
         style.configure("TLabelframe", background="#20252d", foreground="#e2e8ef")
         style.configure("TLabelframe.Label", background="#20252d", foreground="#e2e8ef")
+        style.configure("Treeview",background="#151a21",fieldbackground="#151a21",foreground="#e2e8ef",rowheight=23)
+        style.configure("Treeview.Heading",background="#354252",foreground="#e2e8ef",padding=(5,5))
+        style.map("Treeview",background=[("selected","#385678")],foreground=[("selected","#f1f5f9")])
+        style.configure("Horizontal.TProgressbar",background="#60a5fa",troughcolor="#151a21",bordercolor="#303844",lightcolor="#60a5fa",darkcolor="#60a5fa")
         style.configure("TNotebook", background="#20252d")
         style.configure("TNotebook.Tab", background="#303844", foreground="#e2e8ef")
         style.map("TNotebook.Tab", background=[("selected", "#47576b")])
@@ -402,8 +406,8 @@ class Studio:
             self.cal_tree.heading(key,text=title);self.cal_tree.column(key,width=width,minwidth=60,stretch=key=="action")
         scroll=ttk.Scrollbar(readiness,orient="vertical",command=self.cal_tree.yview)
         self.cal_tree.configure(yscrollcommand=scroll.set)
-        self.cal_tree.tag_configure("ok",foreground="#146b38")
-        self.cal_tree.tag_configure("blocked",foreground="#a52a22")
+        self.cal_tree.tag_configure("ok",foreground="#86d7a3")
+        self.cal_tree.tag_configure("blocked",foreground="#f2a09a")
         self.cal_tree.pack(side="left",fill="both",expand=True);scroll.pack(side="right",fill="y")
         current=ttk.Frame(calibrate);current.pack(fill="x",pady=(4,0))
         ttk.Label(current,text="2. Sweep",style="Heading.TLabel").grid(row=0,column=0,sticky="w")
@@ -422,6 +426,7 @@ class Studio:
         ttk.Button(sweepbar,text="Stop",command=self.stop_calibration,style="Stop.TButton").pack(side="left",padx=4)
         self.sweep_progress=ttk.Progressbar(sweepbar,maximum=400,length=150)
         self.sweep_progress.pack(side="left",fill="x",expand=True,padx=5)
+        ttk.Button(sweepbar,text="Sweep graph",command=self.show_sweep_graph).pack(side="right")
         self.cal_text=tk.StringVar(value="Uncouple and secure the motor. Use a current-limited supply and independent hardware stop.")
         ttk.Label(calibrate,textvariable=self.cal_text,justify="left",wraplength=780).pack(anchor="w",pady=3)
         program=ttk.Frame(calibrate);program.pack(fill="x",pady=(4,0))
@@ -600,6 +605,7 @@ class Studio:
         self.cancel_calibration.set();self.cancel_trial.set()
         self.cal_sweep=None;self.cal_sweep_drive=None;self.lut_transfer=None
         self.cal_program_button.configure(state='disabled')
+        self.draw_sweep_graph()
         self.reset_readiness('Reconnected — checking controller readiness.')
         self.show_discovery(discovery)
         self.message.set('Reconnected. Previous error and report retained. No operation resumed. Copy full report for live fault information.')
@@ -626,6 +632,7 @@ class Studio:
         self.cal_active=False;self.cal_need_step=False;self.cal_sweep=None;self.cal_sweep_drive=None
         self.lut_active=False;self.lut_transfer=None;self.lut_progress["value"]=0
         self.sweep_progress["value"]=0;self.cal_program_button.configure(state="disabled")
+        self.draw_sweep_graph()
         self.trial_text.set('No comparison trials for this connection.')
         self.reset_search()
         self.update_units()
@@ -683,7 +690,9 @@ class Studio:
         self.connected = False; self.snapshot = None; self.trial_monitor=False
         self.clear_settings_review()
         self.link_uncertain=False;self.recovery=None;self.connection_text.set("DISCONNECTED")
-        self.device_version=None;self.refresh_mode_controls();self.refresh_workspace()
+        self.device_version=None;self.cal_sweep=None;self.cal_sweep_drive=None
+        self.cal_program_button.configure(state="disabled");self.draw_sweep_graph()
+        self.refresh_mode_controls();self.refresh_workspace()
         self.status_text.set("Disconnected — motor state unknown")
         self.action_hint.set("Connect to inspect the controller.")
         self.reset_readiness("Disconnected — readiness unknown.")
@@ -1397,6 +1406,7 @@ class Studio:
         if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available. With EN Hold selected, external EN is ignored."):
             return
         self.cal_sweep=sweep;self.cal_sweep_drive=None
+        self.draw_sweep_graph()
         self.cancel_calibration.clear()
         self.cal_active=True;self.cal_need_step=False
         self.cal_start_button.configure(state="disabled");self.cal_program_button.configure(state="disabled");self.sweep_progress["value"]=0
@@ -1418,11 +1428,52 @@ class Studio:
         if not self.cal_active: return
         self.cal_need_step=self.cal_sweep.accept(status)
         self.sweep_progress["value"]=status[0]
+        self.draw_sweep_graph()
         if self.cal_sweep.lut is not None:
             self.cal_active=False;self.cal_program_button.configure(state="normal")
             self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Click Save & program calibration. Studio stores settings automatically. Board flash has not been changed.".format(self.cal_sweep.peak))
         else:
             self.cal_text.set("Calibration knot {} / 400. Output may be energized; use independent hardware stop if necessary.".format(status[0]))
+
+    def show_sweep_graph(self):
+        old=getattr(self,"sweep_window",None)
+        if old is not None and old.winfo_exists():old.lift();return
+        w=tk.Toplevel(self.root);w.title("Encoder calibration sweep");w.geometry("720x450")
+        self.sweep_window=w
+        panel=ttk.Frame(w,padding=12);panel.pack(fill="both",expand=True)
+        ttk.Label(panel,text="Raw encoder vs commanded mechanical position",style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(panel,text="Blue: forward   •   Orange: reverse   •   Dashed: ideal relative movement. A graph is not proof of physical calibration.",wraplength=690).pack(anchor="w",pady=4)
+        self.sweep_canvas=tk.Canvas(panel,background="#151a21",highlightthickness=0)
+        self.sweep_canvas.pack(fill="both",expand=True,pady=5)
+        self.sweep_graph_note=tk.StringVar()
+        ttk.Label(panel,textvariable=self.sweep_graph_note,wraplength=690).pack(anchor="w")
+        self.sweep_canvas.bind("<Configure>",lambda _:self.draw_sweep_graph())
+        self.draw_sweep_graph()
+
+    def draw_sweep_graph(self):
+        c=getattr(self,"sweep_canvas",None)
+        if c is None or not c.winfo_exists():return
+        c.delete("all")
+        samples=getattr(self.cal_sweep,"samples",[]) if self.cal_sweep else []
+        forward,reverse=visuals.sweep_curves(samples)
+        if not forward:
+            self.sweep_graph_note.set("No measured sweep samples for this connection.")
+            return
+        w=max(220,c.winfo_width());h=max(130,c.winfo_height())
+        left,right,top,bottom=50,w-18,18,h-28
+        lo=min([0]+[y for _,y in forward+reverse]);hi=max([360]+[y for _,y in forward+reverse])
+        def xy(x,y):return left+(right-left)*x/360,bottom-(bottom-top)*(y-lo)/(hi-lo)
+        for v in (0,90,180,270,360):
+            x,_=xy(v,lo);c.create_line(x,top,x,bottom,fill="#303844")
+            c.create_text(x,bottom+12,text=str(v)+"°",fill="#bac6d4")
+            _,y=xy(0,v);c.create_line(left,y,right,y,fill="#303844")
+            c.create_text(left-4,y,anchor="e",text=str(v)+"°",fill="#bac6d4")
+        c.create_line(*xy(0,0),*xy(360,360),fill="#94a3b8",dash=(5,4))
+        for series,color in ((forward,"#60a5fa"),(reverse,"#f2b36f")):
+            if len(series)>1:c.create_line(*(q for pt in series for q in xy(*pt)),fill=color,width=2)
+            elif series:
+                x,y=xy(*series[0]);c.create_oval(x-3,y-3,x+3,y+3,fill=color,outline="")
+        self.sweep_graph_note.set("{} / 401 raw samples collected. {}".format(len(samples),"Sweep result validated by host table checks." if getattr(self.cal_sweep,"lut",None) is not None else "Sweep incomplete; do not interpret as a valid LUT."))
 
     def stop_calibration(self):
         self.cancel_calibration.set()
@@ -1459,6 +1510,7 @@ class Studio:
             return drive
         def loaded(drive):
             self.cal_sweep=table;self.cal_sweep_drive=drive
+            self.draw_sweep_graph()
             self.sweep_progress["value"]=400
             self.cal_program_button.configure(state="normal")
             self.cal_text.set("Factory calibration loaded locally (CRC32 {}). Click Save & program calibration. No motor movement or flash write has occurred.".format(table.crc))

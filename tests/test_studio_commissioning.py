@@ -30,6 +30,13 @@ class CommissioningTests(unittest.TestCase):
         self.assertEqual(c.save(d),1)
         self.assertEqual(d.writes,[(p.SET_ENABLE_HOLD,(1,)),(p.SAVE_SETTINGS,())])
         self.assertTrue(d.flags&64)
+    def test_verified_readback(self):
+        d=Controller();actual=d.read(p.GET_DRIVE)
+        monitor,before,after=c.configure_verified(d,p.SET_DRIVE,p.GET_DRIVE,*actual)
+        self.assertEqual((before,after),(actual,actual))
+        self.assertEqual(monitor[1]['flags']&64,64)
+        with self.assertRaises(ValueError):c.configure_verified(d,p.SET_DRIVE,p.GET_DRIVE,*((32,)+actual[1:]))
+        self.assertNotIn(p.SAVE_SETTINGS,[op for op,_ in d.writes])
     def test_setup_then_release(self):
         d=Controller(faults=0)
         c.configure(d,p.SET_PID,4096,0,0,0,500)

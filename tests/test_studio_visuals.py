@@ -19,6 +19,13 @@ class VisualTests(unittest.TestCase):
         rows=visuals.pid_curve((0,0,4096,2,500))
         self.assertEqual(rows[130][-1],-10)
         self.assertEqual(rows[131][-1],0)
+    def test_sweep_curve_wrap_and_reverse(self):
+        self.assertEqual(visuals.sweep_curves([]),([],[]))
+        for sign in (1,-1):
+            samples=[(16380+sign*(i if i<=200 else 400-i)*16384//200)&16383 for i in range(401)]
+            a,b=visuals.sweep_curves(samples)
+            self.assertEqual((a[0],a[-1],b[0],b[-1]),((0,0),(360,360),(360,360),(0,0)))
+            self.assertEqual((len(a),len(b)),(201,201))
     def test_stale_feedback(self):
         self.assertIsNone(visuals.phase_feedback((0,)*17+(2,))[1])
     def test_readiness(self):

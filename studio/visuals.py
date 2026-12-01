@@ -115,3 +115,20 @@ def next_action(status,run):
     if status["position_lost"] or (status.get("mode")!=0 and not run["flags"]&32):
         return "Position reference unconfirmed. Disable output and external EN, then set a known reference."
     return "Motor output off. Select the required mode and review limits before arming."
+
+def sweep_curves(samples):
+    """Unwrap measured raw samples and plot relative forward/reverse travel.
+    Normalize direction solely for display; no change to stored encoder data.
+    """
+    from .calibration import signed_delta
+    if not samples:return [],[]
+    if len(samples)>401:raise ValueError("Too many sweep samples")
+    direction=next((1 if signed_delta(a,b)>0 else -1 for a,b in zip(samples,samples[1:]) if signed_delta(a,b)),1)
+    total=0;forward=[];reverse=[]
+    for i,raw in enumerate(samples):
+        if i:total+=signed_delta(samples[i-1],raw)*direction
+        target=(i if i<=200 else 400-i)*360/200
+        point=(target,total*360/16384)
+        if i<=200:forward.append(point)
+        if i>=200:reverse.append(point)
+    return forward,reverse
