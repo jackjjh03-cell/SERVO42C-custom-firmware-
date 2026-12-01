@@ -14,7 +14,8 @@ boundaries={"gpio_read_input_bit","display_three_lines","initialize_factory_data
     "factory_timer_reload","factory_timer_start","timer_test_flag","timer_clear_flag",
     "uart_start_reply","auxiliary_timer_irq","factory_foreground_ui"}
 optional={"studio_limit_rebase","studio_limit_check","motion_timer_irq","factory_multiply64","factory_scaled_position",
-    "factory_read_encoder","encoder_lut_read","pause_control_chain","clear_timer_output_field","reset_compare_values"}
+    "factory_read_encoder","encoder_lut_read","pause_control_chain","clear_timer_output_field","reset_compare_values",
+    "current_adc_irq","factory_irq_config"}
 # Only ABI 5 needs these extra hooks; do not perturb the verified ABI 3 size comparison.
 if (root/"factory/src/factory_limits.c").exists():boundaries.update(optional)
 found=set()

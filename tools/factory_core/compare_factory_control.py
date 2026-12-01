@@ -1,0 +1,86 @@
+"""Differential compiled control-loop checks without private board data.
+
+Compare unoptimized ABI 3 and optimized ABI 5 using a synthetic calibrated
+LUT and identical scripted encoder/MMIO state. The interpreter instruction
+counts are NOT hardware cycle counts or proof of interrupt deadlines.
+"""
+import argparse
+import pathlib
+import random
+import sys
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("factory_source",type=pathlib.Path)
+    p.add_argument("reference",type=pathlib.Path)
+    p.add_argument("candidate",type=pathlib.Path)
+    a=p.parse_args()
+    sys.path.insert(0,str(a.factory_source/"tools"))
+    from audit_factory import nm
+    from inspect_elf import read_application
+    from integration import VM,put
+    from thumb_model import load_ins
+    images=[]
+    # Synthetic, deterministic LUT; no private board identity/settings.
+    reserved=bytearray(b"\xff"*(65536-0x7a00))
+    for i in range(16384):put(reserved,0x600+2*i,(i*4+1234)&65535,2)
+    for path in (a.reference,a.candidate):
+        syms=nm(path);app,_=read_application(path)
+        images.append((syms,load_ins(path,0xc0,syms["__flash_code_end"]),app+bytes(reserved)))
+    rng=random.Random(0x42c2026)
+    peaks={}
+    def compare(name,ram,mmio,encoder,k):
+        results=[]
+        for syms,ins,flash in images:
+            callbacks={}
+            for n,fn in (("factory_read_encoder",lambda v:v.r.__setitem__(0,encoder)),
+                         ("factory_irq_config",lambda v:None)):
+                if n not in syms:raise RuntimeError("Missing model boundary: "+n)
+                callbacks[syms[n]&~1]=(n,fn)
+            vm=VM(flash,ins,ram,mmio,callbacks=callbacks)
+            vm.execute(syms[name]&~1,limit=200000)
+            results.append((bytes(vm.ram[:0xa54]),vm.mmio,vm.calls,vm.steps))
+        a,b=results
+        assert a[:3]==b[:3],(name,k,[(hex(i),x,y) for i,(x,y) in enumerate(zip(a[0],b[0])) if x!=y][:12],a[2],b[2])
+        old,new,delta=peaks.get(name,(0,0,0))
+        peaks[name]=(max(old,a[3]),max(new,b[3]),max(delta,b[3]-a[3]))
+    def fixture():
+        # Zero the C global area so new ABI 5 guards are inactive; randomize
+        # the legacy workspace only, as an independent control regression.
+        ram=bytearray(8192)
+        ram[:0xa54]=rng.getrandbits(0xa54*8).to_bytes(0xa54,"little")
+        mmio={addr:rng.getrandbits(32) for base in
+              (0x40002000,0x40020000,0x40021000,0x40002400,0x40002480,0x40000c00,
+               0x40000d00,0x40020d00,0x40020e00,0x40003000,0x40005800,0x40021800)
+              for addr in range(base,base+256,4)}
+        return ram,mmio
+    for k in range(96):
+        ram,mmio=fixture()
+        ram[0x735]=k%3;ram[0x13]=(k//3)%4;ram[0x738]=(k//12)%2;ram[0x737]=(k//24)%2;ram[0xb]=1
+        for o,values,n in [(0x72c,[16,32,128,166,167,256],2),(0x732,[0,3276,65535],2),
+                (0x5e8,[25,50],2),(0x654,[8192,4096,65536,1],4),
+                (0x660,[0,1,2000,65535],4),(0x674,[0,998,999,1000,1001],4),
+                (0x6dc,[0,4000,4001,8000,-8000],4)]:
+            put(ram,o,values[k%len(values)],n)
+        for o,v,n in [(0x5e4,k*8,2),(0x658,3000,4),(0x65c,-3000,4),
+                      (0x5ea,1638,2),(0x5ec,1,2),(0x5ee,1638,2)]:
+            put(ram,o,v,n)
+        for o in (0x680,0x688,0x690,0x698,0x6a0):put(ram,o,rng.randrange(-100000,100001),8)
+        encoder=rng.randrange(16384)
+        if k%7==0:
+            put(ram,0x674,999,4);put(ram,0x6dc,5000,4)
+            ram[0x737]=1;ram[0x735]=1
+            angle=(encoder*4+1234)&65535;put(ram,0x690,angle,8);put(ram,0x698,angle,8)
+        compare("motion_timer_irq",ram,mmio,encoder,k)
+    for k in range(96):
+        ram,mmio=fixture()
+        put(ram,0x8e0,[0,744,745,2048,4095][k%5],4)
+        ram[0xb]=k%2;ram[0x6c0]=(k//2)%2
+        put(ram,0x5e8,[25,50][k%2],2);put(ram,0x746,[0,600,1080,1200][k%4],2);put(ram,0xc,k%2,4)
+        mmio[0x40021014]=0x50000 if k%2 else 0
+        mmio[0x40021814]=[1,2,3][k%3];mmio[0x40021808]=rng.randrange(2000);mmio[0x4002180c]=rng.getrandbits(32)
+        compare("current_adc_irq",ram,mmio,rng.randrange(16384),k)
+    for name,(ref,new,delta) in peaks.items():
+        print("PASS: 96 "+name+" comparisons; legacy workspace, MMIO and modeled calls identical. Peak modeled instructions: reference={}, candidate={}, max paired increase={}.".format(ref,new,delta))
+    print("Physical ADC timing, hardware divider latency, IRQ preemption and motor response are not modeled.")
+if __name__=="__main__":main()

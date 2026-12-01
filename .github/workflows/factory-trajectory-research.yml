@@ -8,6 +8,7 @@ on:
       - 'tools/factory_core/factory_profile.*'
       - 'tools/factory_core/factory_limits.*'
       - 'tools/factory_core/research_lto.py'
+      - 'tools/factory_core/compare_factory_control.py'
   workflow_dispatch:
 jobs:
   compare:
@@ -42,6 +43,12 @@ jobs:
         run: |
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
+          if [ "$VARIANT" = boundary-lto ]; then
+            cp -a "$src" "$PWD/factory-reference"
+            python3 tools/factory_core/apply_studio_interface.py "$PWD/factory-reference"
+            cmake -S "$PWD/factory-reference" -B "$PWD/factory-reference/build/compare" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake
+            cmake --build "$PWD/factory-reference/build/compare"
+          fi
           python3 tools/factory_core/apply_trajectory_research.py "$src"
           flags=''
           if [ "$VARIANT" != reference ]; then
@@ -56,6 +63,14 @@ jobs:
             cp build/research/build_report.json build/research/servo42c.map "$report/"
             if cmake --build build/research --target verify > "$report/verify.log" 2>&1; then
               echo model_tests=passed > "$report/result.txt"
+              if [ "$VARIANT" = boundary-lto ]; then
+                base="$(dirname "$report")"
+                if python3 "$base/tools/factory_core/compare_factory_control.py" "$PWD" "$base/factory-reference/build/compare/servo42c.elf" "$PWD/build/research/servo42c.elf" > "$report/control-parity.log" 2>&1; then
+                  echo control_parity=passed >> "$report/result.txt"
+                else
+                  echo control_parity=failed >> "$report/result.txt"
+                fi
+              fi
             else
               echo model_tests=failed > "$report/result.txt"
             fi
@@ -65,6 +80,7 @@ jobs:
           cat "$report/result.txt"
           test ! -f "$report/build_report.json" || cat "$report/build_report.json"
           test ! -f "$report/verify.log" || tail -20 "$report/verify.log"
+          test ! -f "$report/control-parity.log" || tail -20 "$report/control-parity.log"
           # Never publish an experimental application image.
       - uses: actions/upload-artifact@v4
         with:
