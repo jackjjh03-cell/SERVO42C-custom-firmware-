@@ -4,6 +4,11 @@ import argparse
 import time
 import json
 import csv
+import threading
+try:
+    from .factory_tuning import PROFILES,run_trials
+except ImportError:
+    from factory_tuning import PROFILES,run_trials
 from collections import deque
 try:
     from .factory_motion import plan_increment, pulses_per_revolution
@@ -179,6 +184,23 @@ class FactoryClient:
             raise IOError("Travel limit readback differs; no retry")
         return state
 
+    def trial_supported(self):
+        return getattr(self,"abi",0)==0x00010004 and self.exchange(0x8d,[0xfa],4)==0x54554e45
+    def trial_active(self):
+        if not self.trial_supported():return False
+        value=self.exchange(0x8d,[0xf4],4)
+        if value not in (0,1):raise IOError("Invalid temporary tuning state")
+        return bool(value)
+    def stage_trial_gains(self,gains):
+        self.disabled()
+        if self.identify()!=2 or not self.trial_supported() or not self.pc_inhibited() or self.trial_active():
+            raise ValueError("Temporary tuning requires inhibited idle UART and no active trial")
+        if len(gains)!=3 or any(type(v) is not int or not 0<=v<=65535 for v in gains):
+            raise ValueError("Invalid native PID gains")
+        for i,v in enumerate(gains):
+            if self.exchange(0xa7+i,[v>>8,v&255],1)!=1 or self.query(21+i)!=v:
+                raise IOError("Temporary gain rejected or readback differs")
+        if not self.trial_active():raise IOError("Temporary gain state not confirmed")
     def profile_config(self):
         if self.identify()!=2 or self.abi not in (0x00010004,0x00010005):
             raise ValueError("Trajectory configuration requires experimental ABI 4 in UART mode")
@@ -330,6 +352,9 @@ def gui(c, parent=None, on_close=None):
     last_poll=0.0
     healthy=False
     stop_queued=False
+    tune_cancel=threading.Event()
+    tuning_supported=False
+    tune_ready=False
     controls=[]
     main=ttk.Frame(root,padding=12);main.pack(fill="both",expand=True)
     header=ttk.Frame(main);header.pack(fill="x",pady=(0,8))
@@ -341,6 +366,7 @@ def gui(c, parent=None, on_close=None):
     dash=ttk.Frame(tabs,padding=12);tabs.add(dash,text="Dashboard")
     setup=ttk.Frame(tabs,padding=12);tabs.add(setup,text="Motor setup")
     trace=ttk.Frame(tabs,padding=12);tabs.add(trace,text="Live trace")
+    tune_tab=ttk.Frame(tabs,padding=12);tabs.add(tune_tab,text="PID tuning")
     limit_tab=ttk.Frame(tabs,padding=12);tabs.add(limit_tab,text="Travel limits")
     diag=ttk.Frame(tabs,padding=12);tabs.add(diag,text="Diagnostics")
     metrics=ttk.Frame(dash);metrics.pack(fill="x",pady=(0,8))
@@ -377,6 +403,37 @@ def gui(c, parent=None, on_close=None):
     move_state=tk.StringVar(value="No move commanded")
     ttk.Label(dash,textvariable=move_state,wraplength=720).pack(anchor="w")
     motion_ready=False
+    tune_profile=tk.StringVar(value="Balanced")
+    tune_result=tk.StringVar(value="Awaiting controller capability and disabled output.")
+    ttk.Label(tune_tab,text="Automatic PID trials",font=("TkDefaultFont",14,"bold")).pack(anchor="w",pady=4)
+    ttk.Label(tune_tab,text="Compares up to three bounded gain sets around the existing PID. Each trial rotates 10° forward and back at low native speed. Temporary gains revert on Disable; no automatic flash writes. Ki is unchanged.",wraplength=690).pack(anchor="w",pady=6)
+    ttk.Combobox(tune_tab,textvariable=tune_profile,values=PROFILES,state="readonly",width=25).pack(anchor="w")
+    ttk.Label(tune_tab,textvariable=tune_result,wraplength=690).pack(anchor="w",pady=8)
+    recommendation=None
+    def start_tune():
+        nonlocal recommendation
+        if not healthy or not tune_ready or pending is not None:return
+        if not messagebox.askyesno("Automatic PID trial","Uncouple and secure the motor, leave clearance, use current-limited power and an independent cutoff. Run up to six short movements? This does not save gains."):return
+        tune_cancel.clear();recommendation=None
+        objective=tune_profile.get()
+        tune_result.set("Running bounded temporary trials. Disable cancels; use independent cutoff for immediate stop.")
+        def work():
+            result=run_trials(c,objective,tune_cancel)
+            return result,read_full()
+        def done(result):
+            nonlocal recommendation
+            value,full=result;display_full(full)
+            recommendation=value["recommended"]["gains"]
+            tune_result.set("Trials complete; original gains restored. Recommended Kp/Ki/Kd: {}. Review and explicitly apply via Motor setup.".format(recommendation))
+        submit(work,done,"Running PID trials…")
+    def use_recommendation():
+        if recommendation is None:return
+        for name,v in zip(("Kp raw","Ki raw","Kd raw"),recommendation):editors[name].set(str(v))
+        tabs.select(setup)
+        status.set("Recommended gains copied to editors only. Review before Apply.")
+    tune_button=ttk.Button(tune_tab,text="Run automatic trials",command=start_tune,state="disabled");tune_button.pack(anchor="w")
+    use_button=ttk.Button(tune_tab,text="Review recommended gains",command=use_recommendation,state="disabled");use_button.pack(anchor="w",pady=4)
+    ttk.Label(tune_tab,text="Host-sampled comparison, not control-rate tuning. Quiet is an effort proxy, not measured noise. Use only after physical calibration and normal motion have been established.",wraplength=690).pack(anchor="w",pady=8)
     limits_ready=False
     limit_mode=0
     limit_readback=tk.StringVar(value="Native travel limits unavailable until ABI 5 connects")
@@ -536,7 +593,7 @@ def gui(c, parent=None, on_close=None):
         inhibited=c.pc_inhibited() if c.abi in (0x00010002,0x00010003,0x00010004,0x00010005) else None
         return data,inhibited
     def display_full(result):
-        nonlocal healthy,motion_ready,limits_ready,limit_mode
+        nonlocal healthy,motion_ready,limits_ready,limit_mode,tune_ready
         data,inhibited=result
         cache[:]=data
         baseline.clear();baseline.update(configuration_values(data))
@@ -547,6 +604,7 @@ def gui(c, parent=None, on_close=None):
         mode_choice.set(modes[data[0]])
         mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
         healthy=True
+        tune_ready=(c.abi==0x00010004 and inhibited and data[0]==2 and data[24]==0 and data[25]==0 and data[26]==0)
         limit_mode=data[0];limits_ready=(c.abi==0x00010005 and inhibited and data[24]==0 and data[25]==0)
         motion_ready=(c.abi in (0x00010003,0x00010004,0x00010005) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
         status.set(c.interface+" — live read complete; fields sampled sequentially.")
@@ -557,10 +615,12 @@ def gui(c, parent=None, on_close=None):
         inhibited=c.exchange(0x8d,[0xfc],4) if c.abi in (0x00010002,0x00010003,0x00010004,0x00010005) else None
         if data[0] not in (0,1,2) or data[24] not in (0,1) or inhibited not in (None,0,1):
             raise IOError("Invalid controller monitor state")
-        return data,inhibited,c.encoder_sample(data[0]),c.limit_state()
+        return data,inhibited,c.encoder_sample(data[0]),c.limit_state(),c.trial_supported()
     def monitor_done(result):
-        nonlocal motion_ready,limits_ready,limit_mode
-        data,inhibited,sample,limits=result;render_fields(data);record_trace(sample,data)
+        nonlocal motion_ready,limits_ready,limit_mode,tuning_supported,tune_ready
+        data,inhibited,sample,limits,tuning_supported=result;
+        tune_ready=(tuning_supported and inhibited and data[0]==2 and data[24]==0 and data[25]==0 and data[26]==0)
+        render_fields(data);record_trace(sample,data)
         if limits is None and str(limit_tab) in tabs.tabs():tabs.hide(limit_tab)
         elif limits is not None and str(limit_tab) in tabs.tabs():tabs.add(limit_tab,text="Travel limits")
         show_limits(limits);limit_mode=data[0];limits_ready=(c.abi==0x00010005 and inhibited and data[24]==0 and data[25]==0)
@@ -574,6 +634,7 @@ def gui(c, parent=None, on_close=None):
         status.set("Last complete diagnostic snapshot copied. Not a live refresh.")
     def stop():
         nonlocal stop_queued
+        tune_cancel.set()
         if pending is not None:
             stop_queued=True
             status.set("Disable queued after active serial transaction. Use independent power removal for immediate stopping.");return
@@ -669,12 +730,15 @@ def gui(c, parent=None, on_close=None):
             except Exception as exc:
                 healthy=False;last_encoder=None;status.set("Controller state unknown: "+str(exc))
                 trace_label.set("Link lost — encoder data not live")
+                if tune_cancel.is_set() or "Running bounded" in tune_result.get():tune_result.set("Trial stopped or failed. Verify output inhibit and original gains; use independent cutoff if uncertain.")
                 for var in variables.values():var.set("—")
                 mode_readback.set("PC inhibit: unknown")
             for b in controls:b.configure(state="normal")
             if not healthy or getattr(c,"abi",0) not in (0x00010002,0x00010003,0x00010004,0x00010005):
                 mode_button.configure(state="disabled");enable_button.configure(state="disabled")
             if stop_queued:stop()
+        tune_button.configure(state='normal' if healthy and tuning_supported and tune_ready and pending is None else 'disabled')
+        use_button.configure(state='normal' if recommendation is not None and pending is None else 'disabled')
         for b in (reverse_button,forward_button):b.configure(state="normal" if healthy and motion_ready and pending is None else "disabled")
         profile_state="readonly" if healthy and motion_ready and pending is None and getattr(c,"abi",0) in (0x00010004,0x00010005) else "disabled"
         curve_box.configure(state=profile_state);ramp_box.configure(state=profile_state)

@@ -63,8 +63,9 @@ jobs:
           python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate
           cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" control-parity.log factory-core-artifacts/
           cp "$src/tools/config_editor.py" factory-core-artifacts/
-          cp tools/factory_core/factory_studio.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
+          cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
           python3 tools/factory_core/test_factory_studio.py
+          python3 tools/factory_core/test_factory_tuning.py
       - uses: actions/upload-artifact@v4
         with:
           name: factory-core-${{ github.sha }}
