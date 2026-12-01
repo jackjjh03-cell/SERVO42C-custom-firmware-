@@ -139,8 +139,21 @@ class FactoryClient:
         if self.exchange(0x8e,[mode+1],1)!=1:raise IOError("Mode selection rejected; no retry")
         if self.identify()!=mode or not self.pc_inhibited() or self.query(24) or self.query(31):
             raise IOError("Mode or disabled state not confirmed; do not enable")
-    def release_inhibit(self):
+    def acknowledge_stall(self):
+        # Use original acknowledgement only with verified output inhibited.
+        if not self.pc_inhibited() or self.query(24) or self.query(25):
+            raise ValueError("Disable output before acknowledging stall")
+        if not self.query(26):return
+        if self.exchange(0x3d,[],1)!=1:raise IOError("Stall acknowledgement rejected")
+        for _ in range(15):
+            if not self.query(26):
+                self.disabled()
+                return
+            time.sleep(.05)
+        raise IOError("Stall acknowledgement not confirmed; inspect controller")
+    def release_inhibit(self,cancel=None):
         if not self.pc_inhibited():raise ValueError("Assert PC inhibit before explicit enable")
+        if cancel is not None and cancel.is_set():raise ValueError("Enable cancelled before transmission")
         if self.exchange(0x8e,[4],1)!=1:raise ValueError("Enable rejected by factory-core interlock")
         if self.pc_inhibited():raise IOError("Inhibit release not confirmed")
         # External EN can remain inactive. Return actual drive state, not an ACK.
@@ -219,7 +232,7 @@ class FactoryClient:
             raise IOError("Trajectory configuration rejected")
         if self.profile_config()!=(curve,ramp_shift):
             raise IOError("Trajectory configuration readback differs")
-    def start_increment(self,degrees,speed_raw,profile=None):
+    def start_increment(self,degrees,speed_raw,profile=None,cancel=None):
         # No automatic mode change, enable, retry or continuous velocity.
         if self.identify()!=2 or self.abi not in (0x00010003,0x00010004,0x00010005):
             raise ValueError("Select UART on factory-core ABI 3 before movement")
@@ -246,6 +259,7 @@ class FactoryClient:
             self.configure_profile(*profile)
         elif self.abi in (0x00010004,0x00010005):
             self.configure_profile(0,0)
+        if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before transmission")
         if self.exchange(0xfd,list(args),1)!=1:
             raise IOError("Native finite move rejected; no automatic retry")
         return count
@@ -353,6 +367,8 @@ def gui(c, parent=None, on_close=None):
     healthy=False
     stop_queued=False
     tune_cancel=threading.Event()
+    command_cancel=threading.Event()
+    fault_ready=False
     tuning_supported=False
     tune_ready=False
     controls=[]
@@ -593,7 +609,7 @@ def gui(c, parent=None, on_close=None):
         inhibited=c.pc_inhibited() if c.abi in (0x00010002,0x00010003,0x00010004,0x00010005) else None
         return data,inhibited
     def display_full(result):
-        nonlocal healthy,motion_ready,limits_ready,limit_mode,tune_ready
+        nonlocal healthy,motion_ready,limits_ready,limit_mode,tune_ready,fault_ready
         data,inhibited=result
         cache[:]=data
         baseline.clear();baseline.update(configuration_values(data))
@@ -604,27 +620,29 @@ def gui(c, parent=None, on_close=None):
         mode_choice.set(modes[data[0]])
         mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
         healthy=True
+        fault_ready=bool(inhibited and data[26] and not data[24] and not data[25])
         tune_ready=(c.abi==0x00010004 and inhibited and data[0]==2 and data[24]==0 and data[25]==0 and data[26]==0)
         limit_mode=data[0];limits_ready=(c.abi==0x00010005 and inhibited and data[24]==0 and data[25]==0)
-        motion_ready=(c.abi in (0x00010003,0x00010004,0x00010005) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
+        motion_ready=(c.abi in (0x00010003,0x00010004,0x00010005) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0 and all(data[i]==v for i,v in ((7,1),(19,65535),(31,1),(34,0),(35,1),(36,1),(37,1),(39,0))))
         status.set(c.interface+" — live read complete; fields sampled sequentially.")
     def refresh():
         submit(read_full,display_full,"Reading controller…",True)
     def read_monitor():
-        data={i:c.query(i) for i in set(variables)|{25}}
+        data={i:c.query(i) for i in set(variables)|{7,19,25,31,34,35,36,37,39}}
         inhibited=c.exchange(0x8d,[0xfc],4) if c.abi in (0x00010002,0x00010003,0x00010004,0x00010005) else None
         if data[0] not in (0,1,2) or data[24] not in (0,1) or inhibited not in (None,0,1):
             raise IOError("Invalid controller monitor state")
         return data,inhibited,c.encoder_sample(data[0]),c.limit_state(),c.trial_supported()
     def monitor_done(result):
-        nonlocal motion_ready,limits_ready,limit_mode,tuning_supported,tune_ready
-        data,inhibited,sample,limits,tuning_supported=result;
+        nonlocal motion_ready,limits_ready,limit_mode,tuning_supported,tune_ready,fault_ready
+        data,inhibited,sample,limits,tuning_supported=result
+        fault_ready=bool(inhibited and data[26] and not data[24] and not data[25])
         tune_ready=(tuning_supported and inhibited and data[0]==2 and data[24]==0 and data[25]==0 and data[26]==0)
         render_fields(data);record_trace(sample,data)
         if limits is None and str(limit_tab) in tabs.tabs():tabs.hide(limit_tab)
         elif limits is not None and str(limit_tab) in tabs.tabs():tabs.add(limit_tab,text="Travel limits")
         show_limits(limits);limit_mode=data[0];limits_ready=(c.abi==0x00010005 and inhibited and data[24]==0 and data[25]==0)
-        motion_ready=(c.abi in (0x00010003,0x00010004,0x00010005) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
+        motion_ready=(c.abi in (0x00010003,0x00010004,0x00010005) and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0 and all(data[i]==v for i,v in ((7,1),(19,65535),(31,1),(34,0),(35,1),(36,1),(37,1),(39,0))))
         if data[25]:move_state.set("Native motion active")
         elif move_state.get()=="Native motion active" or move_state.get().startswith("Move accepted:"):move_state.set("Native motion idle — physical position not independently verified")
         mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
@@ -634,7 +652,7 @@ def gui(c, parent=None, on_close=None):
         status.set("Last complete diagnostic snapshot copied. Not a live refresh.")
     def stop():
         nonlocal stop_queued
-        tune_cancel.set()
+        tune_cancel.set();command_cancel.set()
         if pending is not None:
             stop_queued=True
             status.set("Disable queued after active serial transaction. Use independent power removal for immediate stopping.");return
@@ -651,11 +669,18 @@ def gui(c, parent=None, on_close=None):
         def done(result):
             display_full(result);status.set("Mode readback matched. Output remains inhibited.")
         submit(work,done,"Applying inhibited mode change…")
+    def ack_stall():
+        if not healthy or pending is not None or not fault_ready:return
+        def work():c.acknowledge_stall();return read_full()
+        def done(result):
+            display_full(result);status.set("Stall acknowledged. Output remains inhibited; correct the cause before enabling.")
+        submit(work,done,"Acknowledging native stall…")
     def enable():
         if not healthy or pending is not None:return
         if not messagebox.askyesno("Explicit output enable","Experimental firmware: confirm unloaded, secured motor, current-limited supply and independent power cutoff. Motor may energize or move. Continue?"):return
+        command_cancel.clear()
         def work():
-            enabled=c.release_inhibit()
+            enabled=c.release_inhibit(command_cancel)
             return enabled,read_full()
         def done(result):
             enabled,full=result;display_full(full)
@@ -690,7 +715,8 @@ def gui(c, parent=None, on_close=None):
         profile=None
         if c.abi in (0x00010004,0x00010005):
             profile=(curves.index(curve_choice.get()),int(ramp_choice.get()).bit_length()-1)
-        def work():return c.start_increment(angle,speed,profile)
+        command_cancel.clear()
+        def work():return c.start_increment(angle,speed,profile,command_cancel)
         def done(count):
             nonlocal motion_ready
             motion_ready=False
@@ -702,6 +728,7 @@ def gui(c, parent=None, on_close=None):
     mode_button=button(control,"Apply mode",select)
     enable_button=button(control,"Enable",enable)
     stop_button=button(control,"Disable output",stop,"right")
+    ack_button=button(control,"Acknowledge stall",ack_stall)
     reverse_button=button(motion,"Reverse",lambda:move(-1))
     forward_button=button(motion,"Forward",lambda:move(1))
     button(toolbar,"Apply & save changed",apply,"right")
@@ -737,6 +764,7 @@ def gui(c, parent=None, on_close=None):
             if not healthy or getattr(c,"abi",0) not in (0x00010002,0x00010003,0x00010004,0x00010005):
                 mode_button.configure(state="disabled");enable_button.configure(state="disabled")
             if stop_queued:stop()
+        ack_button.configure(state='normal' if healthy and fault_ready and pending is None else 'disabled')
         tune_button.configure(state='normal' if healthy and tuning_supported and tune_ready and pending is None else 'disabled')
         use_button.configure(state='normal' if recommendation is not None and pending is None else 'disabled')
         for b in (reverse_button,forward_button):b.configure(state="normal" if healthy and motion_ready and pending is None else "disabled")
@@ -752,7 +780,7 @@ def gui(c, parent=None, on_close=None):
     root.factory_disable=stop
     root.factory_disconnect=confirm_close
     if standalone:root.protocol("WM_DELETE_WINDOW",confirm_close)
-    mode_button.configure(state="disabled");enable_button.configure(state="disabled")
+    mode_button.configure(state="disabled");enable_button.configure(state="disabled");ack_button.configure(state="disabled")
     reverse_button.configure(state="disabled");forward_button.configure(state="disabled")
     root.after_idle(refresh);root.after(40,pump)
     if standalone:root.mainloop()

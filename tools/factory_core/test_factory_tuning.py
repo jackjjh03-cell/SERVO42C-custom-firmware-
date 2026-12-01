@@ -16,7 +16,7 @@ class Fake:
         return data
     def query(self,i):return self.report()[i]
     def stage_trial_gains(self,gains):self.disabled();self.active=True;self.gains=gains
-    def release_inhibit(self):self.enabled=True;return True
+    def release_inhibit(self,cancel=None):self.enabled=True;return True
     def inhibit(self):self.enabled=False;self.active=False;self.gains=self.saved
     def trial_active(self):return self.active
 
@@ -42,6 +42,33 @@ class Tuning(unittest.TestCase):
             r=response(c,angle,event);event.set();return r
         with self.assertRaises(RuntimeError):run_trials(c,"Speed",cancel,stop)
         self.assertEqual(c.moves,[10]);self.assertFalse(c.enabled or c.active)
+    def test_measured_response_and_rejection(self):
+        class Sample:
+            def __init__(self,mode):
+                self.t=0.;self.started=False;self.mode=mode
+            def clock(self):return self.t
+            def sleep(self,seconds):self.t+=seconds
+            def start_increment(self,angle,speed,profile,cancel):
+                self.started=True;self.angle=angle
+            def query(self,i):
+                if i==25:return 2 if self.started and self.t<.14 else 0
+                if i==24:return 1
+                if i==26:return int(self.mode=="fault" and self.started)
+                if i==38:
+                    if not self.started:return 65535
+                    if self.mode=="wrong":return 65535-2000
+                    return (65535+round(self.angle*65536/360*min(self.t/.14,1)))&0xffffffff
+                if i==32:return 4000 if self.mode=="demand" else 100
+                if i==27:return 30
+                return 1 if i in (35,36,37) else 0
+        for angle in (10,-10):
+            c=Sample("normal")
+            m=measure(c,angle,threading.Event(),c.clock,c.sleep)
+            self.assertEqual(m["rms_error"],30)
+            self.assertGreater(m["samples"],5)
+        for kind in ("fault","wrong","demand"):
+            c=Sample(kind)
+            with self.assertRaises(RuntimeError):measure(c,10,threading.Event(),c.clock,c.sleep)
     def test_invalid_baseline(self):
         c=Fake();c.data[35]=0
         with self.assertRaises(ValueError):run_trials(c,"Balanced",threading.Event(),response)

@@ -1,4 +1,5 @@
 import unittest
+import threading
 from factory_studio import FactoryClient,packet,parse_reply,report_text,FIELDS,configuration_values,profile_text,parse_profile,signed_delta48
 from export_application import encode,decode,LIMIT
 
@@ -110,6 +111,9 @@ class Test(unittest.TestCase):
         for i,v in {7:1,11:25,19:65535,24:1,31:1,35:1,36:1,37:1}.items():c.data[i]=v
         self.assertEqual(c.start_increment(90,1),800)
         self.assertEqual(c.writes,[(0xfd,[0x81,0,0,3,32])])
+        cancel=threading.Event();cancel.set()
+        with self.assertRaises(ValueError):c.start_increment(90,1,cancel=cancel)
+        self.assertEqual(len(c.writes),1)
         for i in (24,35,36,37):
             c.data[i]=0
             with self.assertRaises(ValueError):c.start_increment(90,1)
@@ -200,6 +204,23 @@ class Test(unittest.TestCase):
         c.data[24]=1
         with self.assertRaises(ValueError):c.limit_action(5)
         self.assertEqual(len(c.writes),4)
+    def test_stall_ack_never_enables(self):
+        class Fault(Fake):
+            def exchange(self,op,args,n):
+                if op==0x8d and args==[0xfe]:return 0x4f533432
+                if op==0x8d and args==[0xfd]:return 0x00010004
+                if op==0x8d and args==[0xfc]:return 1
+                if op==0x3d:self.writes.append((op,args));self.data[26]=0;return 1
+                return super().exchange(op,args,n)
+        c=Fault();c.data[26]=1;c.data[24]=1
+        with self.assertRaises(ValueError):c.acknowledge_stall()
+        c.data[24]=0;c.acknowledge_stall()
+        self.assertEqual(c.writes,[(0x3d,[])])
+        c.acknowledge_stall()
+        self.assertEqual(len(c.writes),1)
+        cancel=threading.Event();cancel.set()
+        with self.assertRaises(ValueError):c.release_inhibit(cancel)
+        self.assertEqual(len(c.writes),1)
     def test_hex(self):
         b=bytes((i&255 for i in range(LIMIT)));h=encode(b)
         self.assertEqual(decode(h),b)

@@ -32,7 +32,7 @@ def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
     if cancel.is_set():raise RuntimeError("Tuning cancelled")
     if c.query(25)!=0:raise RuntimeError("Native motion not idle")
     origin=c.query(38)
-    c.start_increment(degrees,1,(1,6))
+    c.start_increment(degrees,1,(1,6),cancel)
     target=round(degrees*65536/360)
     start=clock();last=start;rows=[];stable_since=None;idle_since=None
     while True:
@@ -85,7 +85,7 @@ def run_trials(c,profile,cancel,measure_move=measure):
         try:
             c.stage_trial_gains(gains)
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
-            if not c.release_inhibit():raise RuntimeError("Trial enable not confirmed")
+            if not c.release_inhibit(cancel):raise RuntimeError("Trial enable not confirmed")
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             forward=measure_move(c,10,cancel)
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
