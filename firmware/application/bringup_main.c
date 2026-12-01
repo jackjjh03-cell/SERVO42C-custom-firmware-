@@ -271,7 +271,7 @@ void systick_irq(void){
     if(REG(0x40020d44u)&128u)bench.flags|=4u;
     bool en=input_enabled();
     if(fresh||failed)os_run_adc(&run,&io,en,(bench.flags&1u)!=0u,bench.cal_angle,!failed&&adc_valid,bench.scale,bench.slot2,bench.slot1);
-    os_run_tick(&run,&io,ticks,bench.cal_angle,fresh&&(bench.flags&1u)!=0u,bench.pulse,en,false,false);
+    os_run_tick(&run,&io,ticks,bench.cal_angle,(bench.flags&1u)!=0u,bench.pulse,en,false,false);
     /* A missing conversion or a pending next tick indicates a lost
      * acquisition window; never silently clear the diagnostic counter. */
     if(!fresh||(REG(0xe000ed04u)&(1u<<26)))count(&bench.missed_ticks);
@@ -302,7 +302,8 @@ void systick_irq(void){
         if(run.drive.pending_fault)capture_failure(fresh?9u:8u,(REG(0x40021014u)>>16)&7u);
     }
     else {
-        os_run_tick(&run,&io,ticks,bench.cal_angle,fresh&&(bench.flags&1u)!=0u,bench.pulse,input_enabled(),false,false);
+        /* ADC freshness is checked independently by os_run_tick. */
+        os_run_tick(&run,&io,ticks,bench.cal_angle,(bench.flags&1u)!=0u,bench.pulse,input_enabled(),false,false);
         if(os_run_boot_hold(&run,&io))os_feedback_dma_rearm(&io);
     }
     bench.missed_ticks=run.missed_ticks;
@@ -389,7 +390,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                 if(in[5]){out[6]=OS_BAD_LENGTH;len=os_frame_reply(in,out,1);}
                 else switch(in[4]){
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=11;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=12;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -522,7 +523,7 @@ void os_target_main(void){
 #endif
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO&&status==OS_BOARD_OK&&os_frame_valid(in,n)&&!in[5]){
-                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=11;out[10]=0;len=os_frame_reply(in,out,5);
+                out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=12;out[10]=0;len=os_frame_reply(in,out,5);
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else if(status==OS_BOARD_OK&&in[4]!=OS_GET_BENCH)len=os_run_dispatch(&run,&io,in,n,out);

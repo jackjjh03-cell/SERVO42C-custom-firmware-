@@ -84,5 +84,22 @@ int main(void){
         os_drive_position(&d,0,true,i?1u:65535u,true,true,false);
         assert(d.control.faults&OS_F_TIMING);
     }
+    /* Signed winding voltage projected onto rotor quadrature. This
+     * detects axis/sign errors, not physical motor torque. */
+    for(unsigned g=25;g<=50;g+=25){
+        os_drive_config c=cfg;c.geometry=(uint8_t)g;c.current_gain_q11=286;
+        for(unsigned a=0;a<65536;a+=509)for(int direction=-1;direction<=1;direction+=2){
+            assert(os_drive_init(&d,&c,&offsets));
+            for(unsigned i=0;i<100;i++)os_drive_position(&d,(uint16_t)a,true,0,true,false,false);
+            assert(os_drive_arm(&d));
+            uint16_t moved=(uint16_t)(a+direction*100);
+            os_drive_position(&d,moved,true,0,true,false,false);
+            assert(os_drive_current(&d,true,true,moved,true,1351,2048,2048,&p));
+            uint16_t rotor=(uint16_t)((((uint32_t)moved*g+16)/32)%1024);
+            int32_t va=(int32_t)p.a1-p.a0,vb=(int32_t)p.b0-p.b1;
+            int32_t tangent=vb*os_sine_q14((uint16_t)(rotor+256u))-va*os_sine_q14(rotor);
+            assert(tangent*direction<0);
+        }
+    }
     puts("drive integration passed");return 0;
 }

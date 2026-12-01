@@ -233,5 +233,15 @@ int main(void){mock m={0};os_board_io io={&m,read,write,0,0};os_run r;
     }
     assert(os_run_ack(&r)&&r.drive.control.faults==OS_F_ENCODER);
     assert(r.drive.control.position_lost&&!os_run_arm(&r,&io));closed(&r,&m);
+    /* Missing current completion is not an encoder communication error. */
+    assert(os_run_init(&r,&io,&cfg,&offsets));
+    adc(&r,&io,false);os_run_tick(&r,&io,1,0,true,0,false,false,false);
+    r.tick_seen=false;
+    os_run_tick(&r,&io,2,0,true,0,false,false,false);
+    assert(!r.adc_good&&r.drive.phase_valid&&!r.drive.control.faults);
+    assert(!os_run_arm(&r,&io));closed(&r,&m);
+    start(&r,&io,0);
+    os_run_tick(&r,&io,100,0,true,0,true,false,false);
+    assert(r.drive.control.faults==OS_F_TIMING);closed(&r,&m);
     puts("scheduler tests passed");return 0;
 }
