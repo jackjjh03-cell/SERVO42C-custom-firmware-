@@ -257,7 +257,7 @@ class Studio:
         self.graph_caption=tk.StringVar(value="Position · counts")
         ttk.Label(monitor,textvariable=self.graph_caption).pack(anchor="w")
         ttk.Button(monitor, text="Export recent samples to CSV", command=self.export_csv).pack(anchor="w", pady=5)
-        settings = ttk.Frame(tabs, padding=8); tabs.insert(1,settings,text="Motor setup")
+        settings = ttk.Frame(tabs, padding=8); tabs.add(settings,text="Motor setup")
         # Single scrollable configuration view; common motor controls first.
         bar=ttk.Frame(settings);bar.pack(fill="x",pady=(0,5))
         ttk.Button(bar,text="Refresh settings",command=self.read_profile).pack(side="left")
