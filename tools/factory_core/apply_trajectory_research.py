@@ -427,6 +427,84 @@ void factory_refresh_mode(void) {
  print('PASS: actual native EN Hold refresh enables, inhibits, re-enables, blocks a pending stall and reconciles interrupted UART enable.')
 
 """)
+        # A failed calibration must never replace a usable LUT with
+        # duplicate or non-monotonic encoder knots. Validate the complete
+        # cyclic sweep before the first calibration flash write.
+        replace(root,src+"calibration_work.c","uint32_t calibration_run(uint32_t unused) {",
+            """volatile uint8_t studio_cal_fault;
+extern void clear_timer_output_field(void);
+__attribute__((used,noinline)) uint32_t studio_calibration_valid(void){
+    int32_t total=0,previous=RAM16(WORK_RAM(WS_CALIBRATION_KNOTS)+398);
+    if(previous>=16384)return 0;
+    for(unsigned i=0;i<200;i++){
+        int32_t next=RAM16(WORK_RAM(WS_CALIBRATION_KNOTS)+2*i);
+        if(next>=16384)return 0;
+        int32_t delta=next-previous;
+        if(delta>8192)delta-=16384;
+        else if(delta< -8192)delta+=16384;
+        if(!delta || delta==8192 || delta== -8192 ||
+           (total && ((delta<0)!=(total<0))))return 0;
+        total+=delta;
+        previous=next;
+    }
+    return total==16384 || total== -16384;
+}
+uint32_t calibration_run(uint32_t unused) {""")
+        replace(root,src+"calibration_work.c","    clock_adc_stop();\n    calibration_record_bounds();",
+            """    clock_adc_stop();
+    clear_timer_output_field();
+    reset_compare_values();
+    RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))=0;
+    if(!studio_calibration_valid()){
+        studio_cal_fault=1;
+        display_three_lines(TEXT_ADDR("Cal"),TEXT_ADDR("Failed"),TEXT_ADDR("Retry"));
+        fault_indicator_write(1);
+        factory_delay_ms(1200);
+        return 0;
+    }
+    calibration_record_bounds();""")
+        replace(root,src+"calibration_work.c","    uint32_t v=calibration_run(0);",
+            "    studio_cal_fault=0;\n    uint32_t v=calibration_run(0);")
+        replace(root,src+"remaining_helpers.c","volatile uint8_t studio_inhibit,studio_owned;",
+            "volatile uint8_t studio_inhibit,studio_owned;\nextern volatile uint8_t studio_cal_fault;")
+        replace(root,src+"remaining_helpers.c","    if(magnet_lock||studio_inhibit ||",
+            "    if(magnet_lock||studio_inhibit||studio_cal_fault ||")
+        replace(root,src+"remaining_helpers.c","    if(magnet_lock||studio_inhibit)return 0;",
+            "    if(magnet_lock||studio_inhibit||studio_cal_fault)return 0;")
+        replace(root,src+"commands.c","        extern volatile uint8_t magnet_lock;",
+            "        extern volatile uint8_t magnet_lock,studio_cal_fault;")
+        replace(root,src+"commands.c","}else if(v==4 && studio_inhibit && !magnet_lock &&",
+            "}else if(v==4 && studio_inhibit && !magnet_lock && !studio_cal_fault &&")
+        replace(root,src+"sysinfo.c","    if(index==0xfau)return 0x54554e45u;",
+            """    if(index==0xfau)return 0x54554e45u;
+    if(index==0xf3u){extern volatile uint8_t studio_cal_fault;return studio_cal_fault;}""")
+        replace(root,"tools/test_sysinfo.py","  if idx==0xfa:want=0x54554e45",
+            """  if idx==0xfa:want=0x54554e45
+  if idx==0xf3:want=w.ram[syms['studio_cal_fault']-BASE]""")
+        anchor=" print('PASS: actual native EN Hold refresh enables, inhibits, re-enables, blocks a pending stall and reconciles interrupted UART enable.')"
+        replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ # Knot validation tests use the actual compiled calibration preflight.
+ # A full sweep may be increasing or decreasing and cross encoder zero.
+ knots=0x100
+ # Derive address from the pinned header rather than assuming a new offset.
+ import re
+ header=(ROOT/'factory/include/workspace_layout.h').read_text()
+ knots=int(re.search(r'WS_CALIBRATION_KNOTS\\s*=\\s*(0x[0-9a-fA-F]+)',header).group(1),16)
+ for direction in (1,-1):
+  for start in (0,37,16000):
+   for i in range(200):put(vm2.ram,knots+2*i,(start+direction*(i*16384//200))&16383,2)
+   vm2.execute(addr('studio_calibration_valid'));assert vm2.r[0]==1
+   put(vm2.ram,knots+2,int.from_bytes(vm2.ram[knots:knots+2],'little'),2)
+   vm2.execute(addr('studio_calibration_valid'));assert vm2.r[0]==0
+ for i in range(200):put(vm2.ram,knots+2*i,1234,2)
+ vm2.execute(addr('studio_calibration_valid'));assert vm2.r[0]==0
+ for i in range(200):put(vm2.ram,knots+2*i,(i*16384//200)&16383,2)
+ put(vm2.ram,knots+20,16384,2)
+ vm2.execute(addr('studio_calibration_valid'));assert vm2.r[0]==0
+ vm2.ram[syms['studio_cal_fault']-BASE]=1;vm2.ram[latch]=0;vm2.ram[0x735]=1;vm2.ram[0x734]=2
+ refresh_real();verify_off()
+ print('PASS: calibration preflight accepts complete cyclic sweeps in both directions, rejects duplicates/out-of-range data, and blocks EN Hold after calibration failure.')
+""")
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
     replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
