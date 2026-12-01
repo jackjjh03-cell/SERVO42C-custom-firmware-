@@ -43,6 +43,17 @@ class Test(unittest.TestCase):
             self.assertEqual(c.writes,[])
     def test_identification(self):
         c=Fake();self.assertEqual(c.identify(),2)
+        self.assertEqual(c.interface,"legacy R02 (unversioned)")
+        class Versioned(Fake):
+            def exchange(self,op,args,n):
+                if op==0x8d and args==[0xfe]:return 0x4f533432
+                if op==0x8d and args==[0xfd]:return self.abi
+                return super().exchange(op,args,n)
+        v=Versioned();v.abi=0x00010001
+        self.assertEqual(v.identify(),2);self.assertEqual(v.interface,"factory-core ABI 1")
+        v.abi=0x00020001
+        with self.assertRaises(IOError):v.identify()
+        self.assertEqual(v.writes,[])
         c.data[2]=0xe1
         with self.assertRaises(IOError):c.identify()
         self.assertEqual(c.writes,[])
