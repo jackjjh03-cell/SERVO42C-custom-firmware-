@@ -1,5 +1,5 @@
 import unittest
-from factory_studio import FactoryClient,packet,parse_reply,report_text,FIELDS,configuration_values,profile_text,parse_profile
+from factory_studio import FactoryClient,packet,parse_reply,report_text,FIELDS,configuration_values,profile_text,parse_profile,signed_delta48
 from export_application import encode,decode,LIMIT
 
 class Fake(FactoryClient):
@@ -129,6 +129,23 @@ class Test(unittest.TestCase):
         invalid=dict(draft);invalid["Protection (1=on)"]=0
         with self.assertRaises(ValueError):profile_text(invalid)
         with self.assertRaises(ValueError):parse_profile('{"schema":"wrong","settings":{}}')
+    def test_encoder_delta_wrap(self):
+        self.assertEqual(signed_delta48(3,(1<<48)-2),5)
+        self.assertEqual(signed_delta48((1<<48)-2,3),-5)
+        self.assertEqual(signed_delta48(100,110),-10)
+        c=Fake()
+        self.assertIsNone(c.encoder_sample(0))
+        self.assertIsNone(c.encoder_sample(1))
+        self.assertEqual(c.writes,[])
+        class Encoder(Fake):
+            def exchange(self,op,args,n):
+                if op==0x30:
+                    assert n==6
+                    return (1<<48)-1
+                return super().exchange(op,args,n)
+        c=Encoder()
+        for i in (35,36,37):c.data[i]=1
+        self.assertEqual(c.encoder_sample(2)[1],(1<<48)-1)
     def test_hex(self):
         b=bytes((i&255 for i in range(LIMIT)));h=encode(b)
         self.assertEqual(decode(h),b)
