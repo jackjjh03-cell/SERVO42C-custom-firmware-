@@ -94,13 +94,18 @@ def sweep_checks(checks,run):
              why) for name,ok,why in checks]
 
 
-def begin_sweep(client,current,cancelled=lambda:False):
+def begin_sweep(client,current,cancelled=lambda:False,verify_storage=False):
     """Fresh, inhibited preflight; no persistence or normal ARM required."""
     if cancelled():return [],0,False,None
     status,run=prepare(client)
     checks,limit=visuals.calibration_checks(client,current)
     if cancelled() or not all(ok for _,ok,_ in sweep_checks(checks,run)):
         return checks,limit,False,None
+    if verify_storage:
+        # Do not expose the power stage or collect a sweep that cannot be
+        # committed. Verify flash with output inhibited before releasing EN.
+        save(client)
+        if cancelled():return checks,limit,False,None
     try:
         release(client)
         checks,limit=visuals.calibration_checks(client,current)
@@ -252,7 +257,7 @@ def zero_reference(client):
     time.sleep(dwell/1000+.025)
     return configure(client,p.CONFIRM_REFERENCE,0)
 
-def enable_pc_control(client):
+def enable_pc_control(client,allow_local_zero=False):
     """Explicit handover to bounded UART Jog; no write on failed preflight."""
     status,run=client.status(),client.run_status()
     if status["faults"] or run["pending_fault"] or not run["flags"]&12==12:
@@ -264,7 +269,11 @@ def enable_pc_control(client):
         return status,run
     # Do not silently replace a machine reference, especially with limits.
     if status["position_lost"] or not run["flags"]&p.RUN_REFERENCE_VALID:
-        raise ValueError("Set current position to zero with the output disabled, only when mechanically safe.")
+        if not allow_local_zero or client.read(p.GET_LIMITS)[2]:
+            raise ValueError("Confirm a known mechanical reference first. Local zero is not allowed with travel limits.")
+        status,run=zero_reference(client)
+        if status["position_lost"] or not run["flags"]&p.RUN_REFERENCE_VALID:
+            raise ValueError("Local zero did not verify; motor remains disabled.")
     if status["mode"]!=3:
         status,run=configure(client,p.SELECT_MODE,3)
         if status["mode"]!=3:raise ValueError("PC control mode did not verify.")

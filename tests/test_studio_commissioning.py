@@ -175,6 +175,19 @@ class CommissioningTests(unittest.TestCase):
         self.assertTrue(result[2])
         self.assertEqual(d.writes,[(p.SET_ENABLE_HOLD,(0,)),(p.CAL_START,(100,))])
         self.assertEqual(d.generation,0)
+    def test_storage_preflight_never_exposes_output_on_save_failure(self):
+        class FlashFailure(Controller):
+            def write(self,op,*args):
+                if op==p.SAVE_SETTINGS:raise ValueError("flash refuses erase")
+                super().write(op,*args)
+        d=FlashFailure(flags=196)
+        with self.assertRaisesRegex(ValueError,"flash refuses erase"):c.begin_sweep(d,100,verify_storage=True)
+        self.assertEqual(d.writes,[])
+        self.assertTrue(d.flags&64)
+    def test_storage_preflight_then_sweep(self):
+        d=Controller(flags=196)
+        self.assertTrue(c.begin_sweep(d,100,verify_storage=True)[2])
+        self.assertEqual(d.writes,[(p.SAVE_SETTINGS,()),(p.SET_ENABLE_HOLD,(0,)),(p.CAL_START,(100,))])
     def test_failed_release_restores_hold(self):
         d=Controller(flags=196);d.physical=False
         with self.assertRaises(ValueError):c.begin_sweep(d,100)

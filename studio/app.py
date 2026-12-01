@@ -1140,11 +1140,13 @@ class Studio:
         self.dashboard_hint.set(hint)
 
     def enable_pc_control(self):
-        if not messagebox.askyesno("PC jog","Temporarily select UART Jog and enable output (no rotation yet). Confirm calibration, clearance, appropriate current and independent hardware stop. External EN may be ignored in Hold. Continue?"):return
+        needs_zero=bool(self.snapshot and (self.snapshot[0]["position_lost"] or not self.snapshot[1]["flags"]&32))
+        extra="\n\nConfirm the motor is stationary and uncoupled and its present shaft position may be set to local zero. This is not allowed with travel limits." if needs_zero else ""
+        if not messagebox.askyesno("PC jog","Enable bounded PC jogging (no rotation yet). Confirm clearance, appropriate current and independent hardware stop. External EN may be ignored in Hold."+extra):return
         def done(monitor):
             family,submode=mode_selection(monitor[0]["mode"]);self.mode_family.set(family);self.uart_mode.set(submode)
             self.update_monitor(monitor);self.message.set("PC control enabled. Use Dashboard direction buttons.")
-        self.submit(commissioning.enable_pc_control,done)
+        self.submit(lambda c:commissioning.enable_pc_control(c,needs_zero),done)
 
     def dashboard_jog(self,direction):
         if not self.snapshot:return
@@ -1349,7 +1351,7 @@ class Studio:
         if s["faults"]&~72 or r["pending_fault"]:
             self.setup_state.set("Hardware fault — output inhibited");self.setup_detail.set("Check current feedback and use Prepare & save configuration when healthy.")
         elif not r["flags"]&8:
-            self.setup_state.set("Calibration required");self.setup_detail.set("Raw sensor and corrected commutation angle are separate; open Calibrate motor.")
+            self.setup_state.set("Calibration required — fault {}".format(s["faults"]));self.setup_detail.set("Output inhibited. Raw sensor is not a calibrated rotor angle. Restore the original same-board table or calibrate.")
         elif r["flags"]&1:
             self.setup_state.set("Motor energized");self.setup_detail.set("Use Disable output to stop; hardware stop remains independent.")
         elif r["flags"]&p.RUN_SOFTWARE_HOLD:
@@ -1764,16 +1766,18 @@ class Studio:
             # The worker rechecks the live limit; never block Start on a cached limit.
         except ValueError as exc:
             self.message.set(str(exc));return
-        if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back at current command {} (not calibrated mA). Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available. With EN Hold selected, external EN is ignored.".format(current)):
+        if not messagebox.askyesno("Calibration motion","Studio first verifies settings can be saved with output off. Only then will it attempt a full turn forward and back at current command {} (not calibrated mA). Confirm the motor is uncoupled, limits disabled, current appropriate, and an independent hardware stop is available. EN Hold ignores external EN. Prior powered ADC saturation remains unresolved; use original same-board backup recovery where available.".format(current)):
             return
         self.cal_sweep=sweep;self.cal_sweep_drive=None
         self.draw_sweep_graph()
         self.cancel_calibration.clear()
         self.cal_active=True;self.cal_need_step=False
         self.cal_start_button.configure(state="disabled");self.cal_program_button.configure(state="disabled");self.sweep_progress["value"]=0
-        self.cal_text.set("Rechecking readiness before movement.")
+        self.cal_text.set("Checking readiness and verifying settings storage with output off.")
         def begin(c):
-            return commissioning.begin_sweep(c,current,self.cancel_calibration.is_set)
+            # A rejected save is a commissioning failure, not a failed
+            # powered sweep. Leave the actual flash failure visible.
+            return commissioning.begin_sweep(c,current,self.cancel_calibration.is_set,verify_storage=True)
         def started(result):
             checks,limit,active,drive=result
             # A concurrent urgent stop always wins over a delayed acknowledgement.
@@ -1807,7 +1811,7 @@ class Studio:
         self.draw_sweep_graph()
         if self.cal_sweep.lut is not None:
             self.cal_active=False;self.cal_program_button.configure(state="normal")
-            self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Click Save & program calibration. Studio stores settings automatically. Board flash has not been changed.".format(self.cal_sweep.peak))
+            self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Settings storage verified. Click Save & program calibration to write the new table.".format(self.cal_sweep.peak))
         else:
             self.cal_text.set("Calibration knot {} / 400. Output may be energized; use independent hardware stop if necessary.".format(status[0]))
 
