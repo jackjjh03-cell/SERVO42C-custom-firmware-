@@ -146,6 +146,29 @@ class Test(unittest.TestCase):
         c=Encoder()
         for i in (35,36,37):c.data[i]=1
         self.assertEqual(c.encoder_sample(2)[1],(1<<48)-1)
+    def test_experimental_profile_readback(self):
+        class V4(Fake):
+            def __init__(self):
+                super().__init__();self.profile=0
+            def exchange(self,op,args,n):
+                if op==0x8d and args==[0xfe]:return 0x4f533432
+                if op==0x8d and args==[0xfd]:return 0x00010004
+                if op==0x8d and args==[0xfb]:return 1
+                if op==0x8d and args==[0xfc]:return 0
+                if op==0x8d and args==[0xf9]:return self.profile
+                if op==0xa6:
+                    self.writes.append((op,args));self.profile=(args[0]<<8)|args[1];return 1
+                return super().exchange(op,args,n)
+        c=V4()
+        for i,v in {7:1,11:25,19:65535,24:1,31:1,35:1,36:1,37:1}.items():c.data[i]=v
+        self.assertEqual(c.start_increment(90,1,(2,6)),800)
+        self.assertEqual(c.writes,[(0xa6,[2,6]),(0xfd,[0x81,0,0,3,32])])
+        self.assertEqual(c.profile_config(),(2,6))
+        c.data[25]=2
+        with self.assertRaises(ValueError):c.configure_profile(1,4)
+        self.assertEqual(len(c.writes),2)
+        with self.assertRaises(ValueError):c.configure_profile(1,13)
+        self.assertEqual(len(c.writes),2)
     def test_hex(self):
         b=bytes((i&255 for i in range(LIMIT)));h=encode(b)
         self.assertEqual(decode(h),b)
