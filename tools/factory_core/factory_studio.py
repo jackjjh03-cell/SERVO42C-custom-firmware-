@@ -2,6 +2,10 @@
 """Factory-core R02 desktop commissioning companion. No automatic motion."""
 import argparse
 import time
+try:
+    from .factory_motion import plan_increment
+except ImportError:
+    from factory_motion import plan_increment
 
 FIELDS=("Control mode","UART baud","UART address","Microsteps","Current raw","Direction",
 "Enable mode","Protection","Interpolation","Auto display sleep","Alternate microsteps","Motor geometry",
@@ -53,7 +57,7 @@ class FactoryClient:
         signature=self.exchange(0x8d,[0xfe],4)
         if signature==0x4f533432:
             self.abi=self.exchange(0x8d,[0xfd],4)
-            if self.abi not in (0x00010001,0x00010002):
+            if self.abi not in (0x00010001,0x00010002,0x00010003):
                 raise IOError("Unsupported factory-core Studio ABI")
             self.interface="factory-core ABI "+str(self.abi&0xffff)
         elif signature==0xffffffff and self.exchange(0x8d,[0xff],4)==0xffffffff:
@@ -72,13 +76,13 @@ class FactoryClient:
         return data
     def pc_inhibited(self):
         self.identify()
-        if self.abi!=0x00010002:raise ValueError("Factory-core ABI 2 required")
+        if self.abi not in (0x00010002,0x00010003):raise ValueError("Factory-core ABI 2 required")
         value=self.exchange(0x8d,[0xfc],4)
         if value not in (0,1):raise IOError("Invalid inhibit readback")
         return bool(value)
     def inhibit(self):
         self.identify()
-        if self.abi!=0x00010002:raise ValueError("Factory-core ABI 2 required")
+        if self.abi not in (0x00010002,0x00010003):raise ValueError("Factory-core ABI 2 required")
         if self.exchange(0x8e,[0],1)!=1:raise IOError("Output inhibit rejected")
         if not self.pc_inhibited() or self.query(24)!=0 or self.exchange(0x3a,[],1)!=2:
             raise IOError("Output inhibit not confirmed; use independent stop")
@@ -99,16 +103,30 @@ class FactoryClient:
             if self.query(24)==1:return True
             time.sleep(.05)
         return False
+    def start_increment(self,degrees,speed_raw):
+        # No automatic mode change, enable, retry or continuous velocity.
+        if self.identify()!=2 or self.abi!=0x00010003:
+            raise ValueError("Select UART on factory-core ABI 3 before movement")
+        if self.exchange(0x8d,[0xfb],4)!=1 or self.pc_inhibited():
+            raise ValueError("Explicitly disable and enable via Studio first")
+        required={7:1,19:65535,24:1,25:0,26:0,31:1,34:0,35:1,36:1,37:1,39:0}
+        if any(self.query(i)!=v for i,v in required.items()) or self.exchange(0x3a,[],1)!=1:
+            raise ValueError("Motor not ready, calibrated, protected, enabled and idle")
+        args,count=plan_increment(degrees,self.query(11),self.query(3),speed_raw)
+        if self.exchange(0xfd,list(args),1)!=1:
+            raise IOError("Native finite move rejected; no automatic retry")
+        return count
+
     def disabled(self):
         # Factory refresh can re-enable after menu changes outside CR_UART.
         # Require the actual UART mode, not the EN label alone.
         mode=self.identify()
-        guarded=self.abi==0x00010002 and self.pc_inhibited()
+        guarded=self.abi in (0x00010002,0x00010003) and self.pc_inhibited()
         if (not guarded and mode!=2) or any(self.query(i)!=0 for i in (24,25,31)) or self.exchange(0x3a,[],1)!=2:
             raise ValueError("Refused: select CR_UART, stop motion and disable the drive at the controller.")
     def stop_disable(self):
         mode=self.identify()
-        if self.abi==0x00010002:
+        if self.abi in (0x00010002,0x00010003):
             self.inhibit();return
         if mode!=2:raise ValueError("Software stop is available in CR_UART only; use independent hardware stop in other modes.")
         # Disable first rather than waiting for a motion stop acknowledgement.
@@ -201,7 +219,16 @@ def gui(c, parent=None, on_close=None):
     picker.pack(side="left")
     mode_readback=tk.StringVar(value="PC inhibit: unknown")
     ttk.Label(dash,textvariable=mode_readback).pack(anchor="w")
-    ttk.Label(dash,text="Calibration uses the original controller menu. Position/velocity commands are not available on this factory build yet.",wraplength=720).pack(anchor="w",pady=8)
+    ttk.Label(dash,text="FOC / OPEN follow external STEP/DIR. For PC rotation select UART, disable, apply mode and explicitly enable. Calibration uses the controller menu.",wraplength=720).pack(anchor="w",pady=8)
+    motion=ttk.LabelFrame(dash,text="Manual rotation — finite native UART move",padding=8);motion.pack(fill="x",pady=8)
+    degrees=tk.StringVar(value="10");raw_speed=tk.StringVar(value="1")
+    ttk.Label(motion,text="Degrees").pack(side="left")
+    ttk.Entry(motion,textvariable=degrees,width=8).pack(side="left",padx=4)
+    ttk.Label(motion,text="Native speed (raw)").pack(side="left")
+    ttk.Entry(motion,textvariable=raw_speed,width=5).pack(side="left",padx=4)
+    move_state=tk.StringVar(value="No move commanded")
+    ttk.Label(dash,textvariable=move_state,wraplength=720).pack(anchor="w")
+    motion_ready=False
     tree=ttk.Treeview(diag,columns=("name","value"),show="headings")
     tree.heading("name",text="Controller field");tree.heading("value",text="Value")
     tree.column("name",width=350);tree.column("value",width=160)
@@ -233,10 +260,10 @@ def gui(c, parent=None, on_close=None):
                 variables[i].set(text)
     def read_full():
         data=c.report()
-        inhibited=c.pc_inhibited() if c.abi==0x00010002 else None
+        inhibited=c.pc_inhibited() if c.abi in (0x00010002,0x00010003) else None
         return data,inhibited
     def display_full(result):
-        nonlocal healthy
+        nonlocal healthy,motion_ready
         data,inhibited=result
         cache[:]=data
         for i,v in enumerate(data):tree.item(str(i),values=(FIELDS[i],show(i,v)))
@@ -244,17 +271,22 @@ def gui(c, parent=None, on_close=None):
         mode_choice.set(modes[data[0]])
         mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
         healthy=True
+        motion_ready=(c.abi==0x00010003 and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
         status.set(c.interface+" — live read complete; fields sampled sequentially.")
     def refresh():
         submit(read_full,display_full,"Reading controller…",True)
     def read_monitor():
-        data={i:c.query(i) for i in variables}
-        inhibited=c.exchange(0x8d,[0xfc],4) if c.abi==0x00010002 else None
+        data={i:c.query(i) for i in set(variables)|{25}}
+        inhibited=c.exchange(0x8d,[0xfc],4) if c.abi in (0x00010002,0x00010003) else None
         if data[0] not in (0,1,2) or data[24] not in (0,1) or inhibited not in (None,0,1):
             raise IOError("Invalid controller monitor state")
         return data,inhibited
     def monitor_done(result):
+        nonlocal motion_ready
         data,inhibited=result;render_fields(data)
+        motion_ready=(c.abi==0x00010003 and data[0]==2 and data[24]==1 and data[25]==0 and not inhibited and data[26]==0)
+        if data[25]:move_state.set("Native motion active")
+        elif move_state.get()=="Native motion active":move_state.set("Native motion idle — physical position not independently verified")
         mode_readback.set("PC inhibit: "+("unsupported" if inhibited is None else "active" if inhibited else "released"))
     def copy():
         if not cache:return
@@ -300,12 +332,30 @@ def gui(c, parent=None, on_close=None):
             actual,full=result;display_full(full)
             status.set("Readback matched: {}. Power-cycle persistence not yet verified.".format(actual))
         submit(work,done,"Applying setting and reading back…")
+    def move(direction):
+        if not healthy or not motion_ready or pending is not None:return
+        try:
+            from decimal import Decimal
+            angle=abs(Decimal(degrees.get()))*direction
+            speed=int(raw_speed.get())
+            if not angle.is_finite() or not 0<abs(angle)<=360 or not 1<=speed<=127:raise ValueError()
+        except Exception:
+            status.set("Enter 0–360 nonzero degrees and raw speed 1–127.");return
+        if not messagebox.askyesno("Finite motor move","Experimental hardware. Confirm unloaded secured motor, clearance, current-limited supply and independent cutoff. Send one finite move?"):return
+        def work():return c.start_increment(angle,speed)
+        def done(count):
+            nonlocal motion_ready
+            motion_ready=False
+            move_state.set("Move accepted: {} commanded pulses. Waiting for native motion state.".format(count))
+        submit(work,done,"Sending one finite move…")
     def button(frame,label,fn,side="left"):
         b=ttk.Button(frame,text=label,command=fn);b.pack(side=side,padx=4);controls.append(b)
         return b
     mode_button=button(control,"Apply mode",select)
     enable_button=button(control,"Enable",enable)
     stop_button=button(control,"Disable output",stop,"right")
+    reverse_button=button(motion,"Reverse",lambda:move(-1))
+    forward_button=button(motion,"Forward",lambda:move(1))
     button(edit,"Apply & read back",apply)
     button(header,"Refresh",refresh,"right")
     button(header,"Copy report",copy,"right")
@@ -334,9 +384,10 @@ def gui(c, parent=None, on_close=None):
                 for var in variables.values():var.set("—")
                 mode_readback.set("PC inhibit: unknown")
             for b in controls:b.configure(state="normal")
-            if not healthy or getattr(c,"abi",0)!=0x00010002:
+            if not healthy or getattr(c,"abi",0) not in (0x00010002,0x00010003):
                 mode_button.configure(state="disabled");enable_button.configure(state="disabled")
             if stop_queued:stop()
+        for b in (reverse_button,forward_button):b.configure(state="normal" if healthy and motion_ready and pending is None else "disabled")
         if pending is None and healthy and time.monotonic()-last_poll>=1.0:
             last_poll=time.monotonic()
             pending=(worker.submit(read_monitor),monitor_done)
@@ -344,6 +395,7 @@ def gui(c, parent=None, on_close=None):
     root.factory_close=close
     if standalone:root.protocol("WM_DELETE_WINDOW",confirm_close)
     mode_button.configure(state="disabled");enable_button.configure(state="disabled")
+    reverse_button.configure(state="disabled");forward_button.configure(state="disabled")
     root.after_idle(refresh);root.after(40,pump)
     if standalone:root.mainloop()
     return root

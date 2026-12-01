@@ -40,3 +40,7 @@ From the normal Studio connection bar, choose **Factory core** with the selected
 ## Remaining integration gates
 
 Finite UART moves and dashboard jog, bounded motion scheduling, travel limits, trace capture, profile/auto-tuning and flash persistence verification still require native factory-core integration and qualification. Do not expose custom-framed protocol values as if they were factory commands. The December 1 diagnostic report shows ADC rail excursions with inactive compare readback and missed full-rate deadlines in the independently implemented BRINGUP; the factory-based migration addresses the scheduling architecture, but the analog cause has not been established and the new candidate has not demonstrated successful physical calibration or motion.
+
+## ABI 3 development: native finite movement
+
+ABI 3 adds a volatile Studio ownership flag after explicit inhibit. While owned, the original finite command 0xFD uses the factory auxiliary timer and position loop, and requires enabled/idle/no stall; continuous 0xF6 is rejected in that session. Unowned legacy UART retains its original behavior and asynchronous completion reply. Studio polls motion state, never automatically enables or changes modes, and offers finite forward/reverse commands only on ABI 3. The host caps each increment at one nominal revolution, which is not a physical travel limit. Speed remains raw until calibrated. This is development source, not proof of physical motion or a passed build. Existing factory startup behavior remains unchanged.

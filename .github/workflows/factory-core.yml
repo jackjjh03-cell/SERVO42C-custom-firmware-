@@ -38,7 +38,7 @@ jobs:
         run: |
           python3 tools/factory_core/apply_studio_interface.py 'factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
           git -C factory-upstream diff --stat
-          test "$(git -C factory-upstream diff --name-only | wc -l)" -eq 4
+          test "$(git -C factory-upstream diff --name-only | wc -l)" -eq 6
       - name: Build factory-derived core with Studio interface and run its tests
         run: |
           cd 'factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
@@ -55,7 +55,7 @@ jobs:
           python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA"
           cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" factory-core-artifacts/
           cp "$src/tools/config_editor.py" factory-core-artifacts/
-          cp tools/factory_core/factory_studio.py tools/factory_core/apply_studio_interface.py tools/factory_core/README.md factory-core-artifacts/
+          cp tools/factory_core/factory_studio.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/README.md factory-core-artifacts/
           python3 tools/factory_core/test_factory_studio.py
       - uses: actions/upload-artifact@v4
         with:

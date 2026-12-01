@@ -9,16 +9,18 @@ import argparse
 from pathlib import Path
 
 IDENTITY = 0x4F533432  # OS42
-ABI = 0x00010002      # interface revision 2; guarded PC mode selection
+ABI = 0x00010003      # interface revision 3; guarded finite motion
 SOURCE_OLD = "uint32_t sysinfo_read(uint32_t index){\n"
 SOURCE_NEW = SOURCE_OLD + """    if(index==0xfeu)return 0x4f533432u;
-    if(index==0xfdu)return 0x00010002u;
+    if(index==0xfdu)return 0x00010003u;
     if(index==0xfcu){extern volatile uint8_t studio_inhibit;return studio_inhibit;}
+    if(index==0xfbu){extern volatile uint8_t studio_owned;return studio_owned;}
 """
 TEST_OLD = "  assert value==want,(idx,payload.hex(),hex(want))"
 TEST_NEW = """  if idx==0xfe:want=0x4f533432
-  if idx==0xfd:want=0x00010002
+  if idx==0xfd:want=0x00010003
   if idx==0xfc:want=w.ram[syms["studio_inhibit"]-BASE]
+  if idx==0xfb:want=w.ram[syms["studio_owned"]-BASE]
 """ + TEST_OLD
 
 # Factory's normal mode refresh can otherwise energize immediately on mode
@@ -26,7 +28,7 @@ TEST_NEW = """  if idx==0xfe:want=0x4f533432
 # This is a software interlock, not an independent hardware safety circuit.
 HELPER_OLD = "extern volatile uint8_t magnet_lock;\nvoid set_timer_output_field(void) {\n    if(magnet_lock)return;"
 HELPER_NEW = """extern volatile uint8_t magnet_lock;
-volatile uint8_t studio_inhibit;
+volatile uint8_t studio_inhibit,studio_owned;
 void set_timer_output_field(void) {
     if(magnet_lock||studio_inhibit)return;"""
 ENABLE_OLD = "uint32_t read_enable_state(void) {\n    if(magnet_lock)return 0;"
@@ -36,7 +38,7 @@ DISPATCH_NEW = DISPATCH_OLD + """
     case 0x8E: {
         extern volatile uint8_t magnet_lock;
         if(v==0){
-            studio_inhibit=1;
+            studio_owned=studio_inhibit=1;
             if(LIVE->control_mode==2)factory_stop();
             RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=0;
             factory_refresh_mode();
@@ -63,9 +65,11 @@ DISPATCH_NEW = DISPATCH_OLD + """
         break;
     }"""
 MOTION_OLD = "    case 0xF6:case 0xFD: if (LIVE->control_mode==2) {"
-MOTION_NEW = "    case 0xF6:case 0xFD: if (LIVE->control_mode==2 && !studio_inhibit) {"
+MOTION_NEW = """    case 0xF6:case 0xFD: if (LIVE->control_mode==2 && !studio_inhibit &&
+            (!studio_owned || (op==0xFD && (v&127u) && !MOTION_MODE && !CONTROL_ACTIVE &&
+             RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))))) {"""
 DECL_OLD = "#include \"sysinfo.h\""
-DECL_NEW = DECL_OLD + "\nextern volatile uint8_t studio_inhibit;"
+DECL_NEW = DECL_OLD + "\nextern volatile uint8_t studio_inhibit,studio_owned;"
 CAL_OLD = "case 0x80: if (v==0 && LIVE->control_mode)"
 CAL_NEW = "case 0x80: if (v==0 && LIVE->control_mode && !studio_inhibit)"
 
@@ -73,6 +77,7 @@ CONTROL_TEST_OLD = " if a.baseline:"
 CONTROL_TEST_NEW = """ # Execute compiled PC inhibit/mode/release dispatch against modeled factory
  # callbacks. Validate the actual gate and read-enable functions separately.
  latch=syms['studio_inhibit']-BASE
+ owner=syms['studio_owned']-BASE
  magnet=syms['magnet_lock']-BASE
  ram=bytearray(8192)
  def refresh(v):
@@ -96,7 +101,7 @@ CONTROL_TEST_NEW = """ # Execute compiled PC inhibit/mode/release dispatch again
   w.execute(addr('uart_dispatch'))
   return w.ram[0x6b5]
  assert command(0x8e,2)==0 and w.ram[latch]==0
- assert command(0x8e,0)==1 and w.ram[latch]==1 and w.ram[0x5e2]==0 and w.ram[0x13]==0
+ assert command(0x8e,0)==1 and w.ram[owner]==1 and w.ram[latch]==1 and w.ram[0x5e2]==0 and w.ram[0x13]==0
  w.execute(addr('read_enable_state'));assert w.r[0]==0
  w.mmio[0x40000c30]=0;w.mmio[0x40000d30]=0
  w.execute(addr('set_timer_output_field'))
@@ -113,7 +118,15 @@ CONTROL_TEST_NEW = """ # Execute compiled PC inhibit/mode/release dispatch again
  w.ram[0x649]=0
  assert command(0x8e,3)==1 and w.ram[0x735]==2 and w.ram[0x607]==0
  assert command(0x8e,4)==1 and w.ram[latch]==0 and w.ram[0x607]==1
- print('PASS: factory-core PC mode inhibit, disabled gate, motion/calibration rejection and guarded release.')
+ # The real finite dispatcher must reject motion before enable and while busy.
+ assert w.ram[owner]==1
+ assert command(0xf6,1)==0 and command(0xfd,1)==0
+ w.ram[0x5e2]=1;w.ram[0x13]=2
+ assert command(0xfd,1)==0 and w.ram[0x13]==2
+ w.ram[0x13]=0
+ assert command(0xf6,1)==0
+ assert command(0xfd,0)==0
+ print('PASS: factory-core PC inhibit, guarded release and native motion rejection.')
 """ + CONTROL_TEST_OLD
 
 # Keep the stock OLED menu and live motor/settings pages. Move duplicate
@@ -122,6 +135,17 @@ OLED_OLD = "    }else if(category==6){\n#ifdef SYSINFO_PROFILE\n        text(row
 OLED_NEW = "    }else if(category==6||category==7){\n        text(rows[0],\"See Studio\");\n        text(rows[1],\"Build info\");\n"
 HARDWARE_OLD = "        text(rows[0],\"HC32L130\");text(rows[1],\"Cortex M0+\");number(rows[2],\"MHz\",factory_divide(RAM32(WORK_RAM(0)),1000000u),0);"
 HARDWARE_NEW = "        text(rows[0],\"HC32L130\");text(rows[1],\"Cortex M0+\");text(rows[2],\"See Studio\");"
+
+# Keep the legacy completion notification outside Studio ownership. Studio
+# polls native motion state and cannot mistake unsolicited completion for a reply.
+AUX_DECL_OLD = "extern void uart_start_reply(void);"
+AUX_DECL_NEW = AUX_DECL_OLD + "\nextern volatile uint8_t studio_owned;"
+AUX_OLD = "            if (RAM32(count)==25) {"
+AUX_NEW = "            if (RAM32(count)==25 && !studio_owned) {"
+UART_DECL_OLD = '#include "firmware_api.h"'
+UART_DECL_NEW = UART_DECL_OLD + "\nextern volatile uint8_t studio_owned;"
+UART_OLD = "if (RAM8(WORK_RAM(WS_UART_MOTION_STATE))==2 && (UART->rx[1]==0xFD || UART->rx[1]==0xF6))"
+UART_NEW = "if (!studio_owned && RAM8(WORK_RAM(WS_UART_MOTION_STATE))==2 && (UART->rx[1]==0xFD || UART->rx[1]==0xF6))"
 
 def apply(root):
     changes = (
@@ -136,6 +160,10 @@ def apply(root):
         (root / "factory/src/commands.c", DISPATCH_OLD, DISPATCH_NEW),
         (root / "factory/src/commands.c", MOTION_OLD, MOTION_NEW),
         (root / "factory/src/commands.c", CAL_OLD, CAL_NEW),
+        (root / "factory/src/auxiliary_timer.c", AUX_DECL_OLD, AUX_DECL_NEW),
+        (root / "factory/src/auxiliary_timer.c", AUX_OLD, AUX_NEW),
+        (root / "factory/src/uart.c", UART_DECL_OLD, UART_DECL_NEW),
+        (root / "factory/src/uart.c", UART_OLD, UART_NEW),
     )
     # Validate both pinned-source anchors before touching any file.
     pending = {}
