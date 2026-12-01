@@ -508,6 +508,24 @@ uint32_t calibration_run(uint32_t unused) {""")
  refresh_real();verify_off()
  print('PASS: calibration preflight accepts complete cyclic sweeps in both directions, rejects duplicates/out-of-range data, and blocks EN Hold after calibration failure.')
 """)
+        # Flash helpers execute outside the real-time control loops. Share
+        # the repeated native keyed-write and bounded wait sequences rather
+        # than cloning them at each erase/program call site.
+        for name,ret in (("key","void"),("wait_idle","int"),("set_operation","int")):
+            replace(root,src+"flash_driver.c",
+                "static inline __attribute__((always_inline)) "+ret+" "+name+"(",
+                "static __attribute__((noinline)) "+ret+" "+name+"(")
+        # If the CPU traps, do not leave the motor PWM gate enabled while
+        # looping forever. No recovery or automatic restart is attempted.
+        replace(root,src+"reset.c","void default_handler(void) {\n    for (;;) {\n    }\n}\nvoid hardfault_handler(void) {\n    for (;;) {\n    }\n}",
+            """extern void clear_timer_output_field(void),reset_compare_values(void);
+void hardfault_handler(void) {
+    __asm__ volatile("cpsid i":::"memory");
+    clear_timer_output_field();
+    reset_compare_values();
+    for (;;) {}
+}
+void default_handler(void) {hardfault_handler();}""")
         # Safe factory-side persistence: close gates before slow flash writes,
         # never trust a partially programmed record, and preserve the last
         # committed record if power was lost during an append.
