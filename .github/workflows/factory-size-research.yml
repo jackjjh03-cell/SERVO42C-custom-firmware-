@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/factory-size-research.yml'
       - 'tools/factory_core/apply_studio_interface.py'
+      - 'tools/factory_core/research_lto.py'
   workflow_dispatch:
 jobs:
   size:
@@ -24,6 +25,10 @@ jobs:
           - variant: lto
             flags: "-flto"
           - variant: hybrid-lto
+            flags: "-flto"
+          - variant: boundary-lto
+            flags: "-flto"
+          - variant: selective-lto
             flags: "-flto"
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +54,9 @@ jobs:
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
           python3 tools/factory_core/apply_studio_interface.py "$src"
+          case "$VARIANT" in
+            boundary-lto|selective-lto) python3 tools/factory_core/research_lto.py "$src" "$VARIANT" ;;
+          esac
           mkdir -p size-research
           report="$PWD/size-research"
           cd "$src"
