@@ -16,6 +16,7 @@ class Client:
     def report(self):return [self.query(i) for i in range(45)]
     def encoder_sample(self,mode):return (1.,65536) if mode else None
     def exchange(self,op,args,count):
+        if op==0x8d and 0<=args[0]<45:return self.query(args[0])
         if op==0x8d:return {0xed:n.SIGNATURE,0xf1:self.state,0xf5:10,0xf6:self.gates,0xfc:int(self.inhibited),0xfb:1,0xf2:0,0xf0:self.lease}.get(args[0],0)
         if op==0xab:return ((args[0]<<8)|args[1])*81
         self.writes.append((op,args))
