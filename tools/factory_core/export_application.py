@@ -52,12 +52,12 @@ def main():
     if digest!=report["application_sha256"] or extent!=report["loaded_extent_bytes"]:raise ValueError("ELF and build report mismatch")
     hex_text=encode(image)
     if decode(hex_text)!=image:raise ValueError("HEX roundtrip mismatch")
-    a.output.mkdir(parents=True,exist_ok=True)
-    path=a.output/"FACTORY-CORE-R02-application.hex"
-    path.write_text(hex_text,encoding="ascii")
+    # Do not create or replace the exported HEX until all verification
+    # (including the actual linked memory layout) succeeds.
+    hex_bytes=hex_text.encode("ascii")
     manifest={"source_repository":"jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation","upstream_commit":a.upstream,
               "integration_commit":a.commit,"application_sha256":digest,
-              "hex_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"application_extent":extent,
+              "hex_sha256":hashlib.sha256(hex_bytes).hexdigest(),"application_extent":extent,
               "application_limit":LIMIT,"reserved_start":LIMIT,"status":"Factory-derived R02 candidate; physical motor operation unverified"}
     if a.profiled_candidate:
         manifest.update(trajectory_profiles=True, travel_limits=False, compiler_configuration=a.compiler_configuration, control_model_parity=True)
@@ -78,7 +78,10 @@ def main():
         "extra_bss_bytes":bss_end-bss_start,"sine_table_ram_bytes":2560,
         "ram_after_globals_bytes":sine_start-stack_top,
         "stack_high_water_measured":False})
-    (a.output/"FACTORY-CORE-BUILD.json").write_text(json.dumps(manifest,indent=2)+"\n")
+    # A failed resource check must leave previously published files alone.
+    a.output.mkdir(parents=True,exist_ok=True)
+    (a.output/"FACTORY-CORE-R02-application.hex").write_bytes(hex_bytes)
+    (a.output/"FACTORY-CORE-BUILD.json").write_text(json.dumps(manifest,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(manifest,indent=2))
 
 if __name__=="__main__":main()
