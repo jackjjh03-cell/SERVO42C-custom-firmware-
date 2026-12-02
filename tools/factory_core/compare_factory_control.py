@@ -110,6 +110,60 @@ def main():
         compare("current_adc_irq",ram,mmio,rng.randrange(16384),k)
     for name,(ref,new,delta) in peaks.items():
         print("PASS: 96 "+name+" comparisons; legacy workspace, MMIO and modeled calls identical. Peak modeled instructions: reference={}, candidate={}, max paired increase={}.".format(ref,new,delta))
+    # Run active torque separately from the disabled-feature parity vectors.
+    syms,ins,flash,legacy=images[-1]
+    if "studio_torque_command" in syms:
+        base=0x20000000
+        def off(name):return syms[name]-base
+        def addr(name):return syms[name]&~1
+        def torque_case(demand,delta=0,protection=1,stall=False):
+            ram=bytearray(8192)
+            encoder=123
+            angle=encoder*4+1234
+            for o,v,n in ((0xb,1,1),(0x13,1,1),(0x5e2,1,1),
+                          (0x607,1,1),(0x5e8,50,2),(0x654,1638,4),
+                          (0x658,3000,4),(0x65c,-3000,4),(0x72c,16,2),
+                          (0x732,3276,2),(0x735,2,1),(0x737,protection,1),
+                          (0x690,angle,8),(0x698,angle-delta,8),
+                          (0x678,123456,4),(0x674,999 if stall else 0,4),
+                          (0x6dc,5000 if stall else 0,4)):
+                put(ram,o,v,n)
+            put(ram,off("studio_owned"),1,1)
+            put(ram,off("studio_lease_ticks"),20,2)
+            put(ram,off("studio_lease_left"),20,2)
+            put(ram,off("studio_torque_command"),demand,2)
+            if id(syms) in sine_tables:
+                offset,table=sine_tables[id(syms)]
+                ram[offset:offset+len(table)]=table
+            gates=(0x40000c30,0x40000d30)
+            compares=(0x40000c3c,0x40000c40,0x40000d3c,0x40000d40)
+            mmio={a:0x1000 for a in gates}
+            mmio.update({a:100 for a in compares})
+            mmio[0x40021014]=0x80000
+            cb={addr("factory_read_encoder"):("encoder",lambda v:v.r.__setitem__(0,encoder)),
+                addr("factory_irq_config"):("irq",lambda v:None)}
+            vm=VM(flash,ins,ram,mmio,callbacks=cb)
+            vm.execute(addr("motion_timer_irq"),limit=200000)
+            def read(o,n=4,signed=False):return int.from_bytes(vm.ram[o:o+n],"little",signed=signed)
+            assert vm.mmio.get(0x40005814)==0xfe,("torque IRQ acknowledge",demand,delta,protection,stall)
+            if abs(delta)>512 or not protection or stall:
+                assert vm.ram[off("studio_inhibit")]==1 and vm.ram[0x13]==vm.ram[0x607]==vm.ram[0x5e2]==0
+                assert not read(off("studio_torque_command"),2) and not read(off("studio_lease_left"),2)
+                assert read(0x6dc)==0 and all(not(vm.mmio.get(a,0)&0x1000) for a in gates)
+                assert all((vm.mmio.get(a,0)&65535)==1200 for a in compares)
+            else:
+                assert read(0x6dc,signed=True)==demand and read(0x678)==0
+                assert read(0x670)==read(0x66c)
+                assert not vm.ram[off("studio_inhibit")] and vm.ram[0x13]==1
+                assert all(vm.mmio.get(a,0)&0x1000 for a in gates)
+                assert vm.mmio.get(0x40021014,0)&0x80000
+        for demand in (-1000,-1,1,1000):
+            torque_case(demand)
+        for delta in (-513,513):
+            torque_case(100,delta=delta)
+        torque_case(100,protection=0)
+        torque_case(100,stall=True)
+        print("PASS: active compiled torque demand in both directions; excessive movement, protection loss and native stall close gates and clear demand.")
     if temp is not None:
         print("PASS: 192 exact stock-machine-code comparisons against both factory-derived images using synthetic calibrated LUT; legacy RAM, MMIO and modeled calls identical.")
         temp.cleanup()

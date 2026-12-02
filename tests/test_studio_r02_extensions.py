@@ -37,6 +37,21 @@ class ExtensionTests(unittest.TestCase):
         c.motion=0;cancel.set()
         with self.assertRaises(ValueError):n.leased_motion(c,2,100,1,False,cancel)
         self.assertEqual(len(c.writes),3)
+    def test_rejected_renewal_is_not_retried(self):
+        class ExpiringClient(Client):
+            def exchange(self,op,args,count):
+                if op==0xf6 and self.motion==1:
+                    self.lease=0;self.motion=0;self.inhibited=True
+                    self.writes.append((op,args))
+                    return 0
+                return super().exchange(op,args,count)
+        c=ExpiringClient();cancel=Event()
+        n.leased_motion(c,2,100,1,False,cancel)
+        with self.assertRaises(IOError):n.renew(c,2,1,cancel)
+        self.assertEqual(c.writes,[(0xa0,[0,100]),(0xf6,[130]),(0xf6,[130])])
+        with self.assertRaises(IOError):n.renew(c,2,1,cancel)
+        self.assertEqual(len(c.writes),3)
+
     def test_torque(self):
         c=Client();n.leased_motion(c,100,100,-1,True,Event());self.assertEqual(c.writes[-1],(0xaa,[255,156]))
         c.motion=0

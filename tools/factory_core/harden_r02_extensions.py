@@ -11,7 +11,7 @@ def apply(root):
                 MOTION_DIR==(v>>7) && MOTION_SPEED==(v&127u)))){
                 TIMER_GATE &= ~TIMER_GATE_MASK;
                 studio_lease_left=studio_lease_ticks;motion_command(op,v);result=1;
-            }''','''               LIVE->motion_saved_raw==65535u && !studio_inhibit && !CONTROL_ACTIVE){
+            }''','''               LIVE->motion_saved_raw==65535u && !studio_inhibit && !CONTROL_ACTIVE && LIVE->protection==1){
                 if(MOTION_MODE==1){
                     if(studio_lease_left && MOTION_DIR==(v>>7) && MOTION_SPEED==(v&127u)){
                         studio_lease_left=studio_lease_ticks;
@@ -25,9 +25,10 @@ def apply(root):
  # Lease setup is a new explicit authorization. A stopped lease must not
  # reuse a prior authorization, even after a subsequent explicit enable.
  r('factory/src/application_flow.c','studio_lease_left=0;studio_torque_command=0;',
-   'studio_lease_ticks=0;studio_lease_left=0;studio_torque_command=0;')
+   '''if(studio_torque_command)RAM32(WORK_RAM(WS_CONTROL_OUTPUT))=0;
+    studio_lease_ticks=0;studio_lease_left=0;studio_torque_command=0;''')
  r('factory/src/commands.c','studio_owned && LIVE->control_mode==2 && !MOTION_MODE && be16()>=1',
-   'studio_owned && LIVE->control_mode==2 && !studio_inhibit && !CONTROL_ACTIVE && !MOTION_MODE && be16()>=1')
+   'studio_owned && LIVE->control_mode==2 && !studio_inhibit && !CONTROL_ACTIVE && LIVE->protection==1 && !MOTION_MODE && be16()>=1')
  # Exercise renewal with a sentinel timer register: only the lease counter
  # may be refreshed. The old implementation would set bit 0x400 here.
  r('tools/test_sysinfo.py',' assert command(0xf6,0x81)==1 and word(left,2)==3\n # Run the native shutdown',
@@ -40,20 +41,31 @@ def apply(root):
    "put(v.ram,left,0,2);put(v.ram,torque,0,2);put(v.ram,syms['studio_lease_ticks']-BASE,0,2)")
  r('tools/test_sysinfo.py',' assert cmd16(0xaa,1001)==0 and cmd16(0xaa,-100)==1',
    ''' assert command(0xf6,0x81)==0 and cmd16(0xaa,-100)==0
+ w.ram[0x737]=0
+ assert cmd16(0xa0,3)==0
+ w.ram[0x737]=1
  assert cmd16(0xa0,3)==1
+ w.ram[0x737]=0
+ assert command(0xf6,0x81)==0 and cmd16(0xaa,-100)==0
+ w.ram[0x737]=1
  assert cmd16(0xaa,1001)==0 and cmd16(0xaa,-100)==1''')
  # Make pending calibration progress reset atomically at admission.
  r('factory/src/commands.c','extern volatile uint8_t studio_cal_state;', 'extern volatile uint8_t studio_cal_state;\nextern volatile uint16_t studio_cal_progress;')
  r('factory/src/commands.c','studio_local_busy=1;studio_cal_state=1;result=1;', 'studio_local_busy=1;studio_cal_progress=0;studio_cal_state=1;result=1;')
  # On a native stall, do not admit a fresh experimental torque command.
  r('factory/src/commands.c','studio_owned && LIVE->control_mode==2 && !MOTION_MODE && !studio_trial_active &&',
-   'studio_owned && LIVE->control_mode==2 && !studio_inhibit && !CONTROL_ACTIVE && !MOTION_MODE && !studio_trial_active &&')
- r('factory/src/motion_controller.c','        if(studio_torque_command && mode==2){','        if(studio_torque_command && mode==2 && !FEEDBACK->stalled){')
+   'studio_owned && LIVE->control_mode==2 && !studio_inhibit && !CONTROL_ACTIVE && LIVE->protection==1 && !MOTION_MODE && !studio_trial_active &&')
+ r('factory/src/motion_controller.c','        if(studio_torque_command && mode==2){','''        if(studio_torque_command && mode==2){
+            /* Do not fall through to position PID after a torque fault. */
+            if(FEEDBACK->stalled || LIVE->protection!=1){
+                CONTROL_OUTPUT=0;studio_abort_lease();
+                RAM32(0x40005814u)=0xfeu;return;
+            }''')
  # Torque demand is a restricted bench command. Fault protection still
  # applies; excessive encoder movement per motion tick stops the command.
  r('factory/src/motion_controller.c','extern volatile int16_t studio_torque_command;','extern volatile int16_t studio_torque_command;\nextern void studio_abort_lease(void);')
  r('factory/src/motion_controller.c','        POSITION->previous_encoder=POSITION->encoder;', '''        if(studio_torque_command && mode==2 && abs_word((uint32_t)(POSITION->encoder-POSITION->previous_encoder))>512u){
-            studio_abort_lease();RAM32(0x40005814u)=0xfeu;return;
+            CONTROL_OUTPUT=0;studio_abort_lease();RAM32(0x40005814u)=0xfeu;return;
         }
         POSITION->previous_encoder=POSITION->encoder;''')
  # Don't change the historical parity vectors when this new feature is off.
@@ -64,6 +76,7 @@ def apply(root):
  cutoff.ram[owner]=1;cutoff.ram[0x735]=2;cutoff.ram[0x13]=1;cutoff.ram[0x607]=cutoff.ram[0x5e2]=1
  put(cutoff.ram,left,3,2);put(cutoff.ram,torque,100,2)
  put(cutoff.ram,syms['studio_lease_ticks']-BASE,3,2)
+ put(cutoff.ram,0x6dc,100,4)
  for a0 in gates:cutoff.mmio[a0]=0x1000
  for a0 in compares:cutoff.mmio[a0]=100
  cutoff.execute(addr('studio_abort_lease'),limit=100000)
@@ -72,5 +85,6 @@ def apply(root):
  assert all((cutoff.mmio.get(a0,0)&65535)==1200 for a0 in compares)
  assert not int.from_bytes(cutoff.ram[left:left+2],'little') and not int.from_bytes(cutoff.ram[torque:torque+2],'little')
  assert not int.from_bytes(cutoff.ram[syms['studio_lease_ticks']-BASE:syms['studio_lease_ticks']-BASE+2],'little')
+ assert not int.from_bytes(cutoff.ram[0x6dc:0x6e0],'little')
  print('PASS: native leased velocity/jog, bounded raw torque admission, conflicting-write rejection, calibration knot read and actual gate shutdown.')''')
 if __name__=='__main__':apply(Path(sys.argv[1]))
