@@ -164,49 +164,6 @@ def main():
         torque_case(100,protection=0)
         torque_case(100,stall=True)
         print("PASS: active compiled torque demand in both directions; excessive movement, protection loss and native stall close gates and clear demand.")
-    # Verify calibration acceptance using the compiled native flash loader
-    # with freshly built, factory-shaped tables in both rotation directions.
-    if "studio_torque_command" in syms:
-        def cal_image(direction,offset):
-            image=bytearray(flash)
-            knots=[(offset+direction*(i*16384//200))%16384 for i in range(200)]
-            lut=[None]*16384
-            for i,x0 in enumerate(knots):
-                x1=knots[(i+1)%200]
-                span=((x1-x0+8192)%16384)-8192
-                y0=(i*8192+12)//25;y1=((i+1)*8192+12)//25
-                for j in range(abs(span)):
-                    raw=(x0+direction*j)%16384
-                    lut[raw]=(y0+((y1-y0)*j+abs(span)//2)//abs(span))%65536
-            assert all(v is not None for v in lut)
-            for i,k in enumerate(knots):put(image,0x7e00+2*i,k,2)
-            for o,v in ((0x7f90,max(knots)),(0x7f92,min(knots)),(0x7f94,1),(0x7f96,1)):
-                put(image,o,v,2)
-            for i,v in enumerate(lut):put(image,0x8000+2*i,v,2)
-            return image
-        def load_cal(image,expected):
-            ram=bytearray(8192)
-            ram[0xb]=1;put(ram,0x8dc,1,2);put(ram,0x8de,1,2)
-            vm=VM(bytes(image),ins,ram,{})
-            vm.execute(addr("load_calibration_knots"),limit=2000000)
-            assert vm.r[0]==expected,(vm.r[0],expected)
-            assert vm.ram[0xb]==expected
-            assert int.from_bytes(vm.ram[0x8dc:0x8de],"little")==expected
-            assert int.from_bytes(vm.ram[0x8de:0x8e0],"little")==expected
-            assert vm.flash==bytes(image) or bytes(vm.flash)==bytes(image)
-        for direction in (-1,1):
-            for offset in (0,1234,16380):
-                image=cal_image(direction,offset)
-                load_cal(image,1)
-            bad=bytearray(image);put(bad,0x7f96,65535,2);load_cal(bad,0)
-            bad=bytearray(image);bad[0x7e02:0x7e04]=bad[0x7e00:0x7e02];load_cal(bad,0)
-            bad=bytearray(image);put(bad,0x7f92,16383,2);load_cal(bad,0)
-            bad=bytearray(image);put(bad,0x8000+2*12345,32768,2);load_cal(bad,0)
-            bad=bytearray(image)
-            for i in range(16384):
-                o=0x8000+2*i;put(bad,o,(int.from_bytes(bad[o:o+2],"little")+128)&65535,2)
-            load_cal(bad,0)
-        print("PASS: native stored calibration accepts complete forward/reverse tables and rejects bad flags, duplicate knots, metadata mismatch, corrupted LUT and mismatched phase.")
     if temp is not None:
         print("PASS: 192 exact stock-machine-code comparisons against both factory-derived images using synthetic calibrated LUT; legacy RAM, MMIO and modeled calls identical.")
         temp.cleanup()

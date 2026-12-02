@@ -44,6 +44,7 @@ jobs:
         run: |
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
+          cp -a "$src/factory" "$PWD/factory-pristine"
           cp -a "$src" "$PWD/factory-reference"
           python3 tools/factory_core/apply_studio_interface.py "$PWD/factory-reference"
           cmake -S "$PWD/factory-reference" -B "$PWD/factory-reference/build/compare" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake
@@ -58,6 +59,8 @@ jobs:
           python3 tools/factory_core/apply_r02_extensions.py "$src"
           python3 tools/factory_core/harden_r02_extensions.py "$src"
           test ! -f "$src/factory/src/factory_limits.c"
+          python3 tools/factory_core/check_factory_source.py "$PWD/factory-pristine" "$src/factory" > factory-source-audit.log
+          cat factory-source-audit.log
           cmake -S "$src" -B "$src/build/custom" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
           cmake --build "$src/build/custom"
           cmake --build "$src/build/custom" --target verify
@@ -71,7 +74,7 @@ jobs:
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
           python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate --compiler-configuration boundary-lto
-          cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" control-parity.log factory-core-artifacts/
+          cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" control-parity.log factory-source-audit.log factory-core-artifacts/
           # Preserve source for direct local inspection, including generated patches and tests.
           tar --exclude=build -czf factory-core-artifacts/r02-generated-source.tar.gz -C "$src" .
           cp "$src/tools/config_editor.py" factory-core-artifacts/
@@ -122,7 +125,7 @@ jobs:
           git archive HEAD studio tools docs README.md LICENSE NOTICE.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
           cp factory-core-artifacts/FACTORY-CORE-R02-application.hex package/firmware/r02-development/R02-application.hex
           cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/r02-development/R02-BUILD.json
-          cp factory-core-artifacts/control-parity.log package/firmware/r02-development/
+          cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log package/firmware/r02-development/
           cp factory-core-artifacts/r02-generated-source.tar.gz package/firmware/r02-development/
           test "$(find package -iname '*.hex' | wc -l)" -eq 1
           printf '%s\n' 'OpenSERVO42C R02 integration candidate — physical validation required.' 'Use only the included R02-application.hex and Studio. Never erase reserved pages.' 'Restore the verified same-board R02 backup first if returning from MOTOR.' 'Use the native R02 connection, 115200 / E0. Initial calibration before UART startup is local.' 'Torque is experimental raw demand, not calibrated N·m. Independent hardware power cutoff is required.' 'Travel limits intentionally omitted.' > package/START-HERE.txt
