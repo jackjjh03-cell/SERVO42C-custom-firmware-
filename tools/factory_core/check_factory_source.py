@@ -97,6 +97,16 @@ def audit(original, generated):
     if native_motion(normalized(b[motion]))!=normalized(a[motion]):
         raise AssertionError("Factory motion implementation changed outside torque-only hooks")
     print("PASS: native motion body unchanged outside exact torque hooks")
+    # Neither a silent reduction of the factory Ma interface nor an
+    # unqualified extension beyond this image is acceptable.
+    for source in (a,b):
+        commands=normalized(source["src/commands.c"])
+        if "case 0x83: MENU(menu_current, 12);" not in commands:
+            raise AssertionError("Pinned factory OPEN Ma UART range changed")
+        menu=normalized(source["src/menu.c"])
+        for fragment in ("uint32_t current=v*200u;", "RECORD->motor.half_current_raw=(uint16_t)(v*100u);"):
+            if fragment not in menu:raise AssertionError("Factory Ma setting scaling changed")
+    print("PASS: factory Ma UART range and stored current scaling preserved")
     print("PASS: factory source preservation; {} unchanged files, {} changed integration boundaries, {} new extension files".format(len(a)-len(changed),len(changed),len(ADDED)))
 
 

@@ -72,6 +72,7 @@ def main():
         assert a[:3]==b[:3],(name,k,[(hex(i),x,y) for i,(x,y) in enumerate(zip(a[0],b[0])) if x!=y][:12],a[2],b[2])
         old,new,delta=peaks.get(name,(0,0,0))
         peaks[name]=(max(old,a[3]),max(new,b[3]),max(delta,b[3]-a[3]))
+        return results[-1][0]
     def fixture():
         # Zero the C global area so new optional travel guards are inactive; randomize
         # the legacy workspace only, as an independent control regression.
@@ -90,7 +91,10 @@ def main():
                 (0x660,[0,1,2000,65535],4),(0x674,[0,998,999,1000,1001],4),
                 (0x6dc,[0,4000,4001,8000,-8000],4)]:
             put(ram,o,values[k%len(values)],n)
-        for o,v,n in [(0x5e4,k*8,2),(0x658,3000,4),(0x65c,-3000,4),
+        # Include the complete legal OPEN Ma range, including the upper
+        # endpoint, in stock/reference/candidate machine-code parity.
+        ma=200*((k//3)%13)
+        for o,v,n in [(0x5e4,ma,2),(0x658,3000,4),(0x65c,-3000,4),
                       (0x5ea,1638,2),(0x5ec,1,2),(0x5ee,1638,2)]:
             put(ram,o,v,n)
         for o in (0x680,0x688,0x690,0x698,0x6a0):put(ram,o,rng.randrange(-100000,100001),8)
@@ -99,7 +103,10 @@ def main():
             put(ram,0x674,999,4);put(ram,0x6dc,5000,4)
             ram[0x737]=1;ram[0x735]=1
             angle=(encoder*4+1234)&65535;put(ram,0x690,angle,8);put(ram,0x698,angle,8)
-        compare("motion_timer_irq",ram,mmio,encoder,k)
+        result=compare("motion_timer_irq",ram,mmio,encoder,k)
+        if ram[0x735]==0:
+            # This is a factory raw command, not a calibrated mA reading.
+            assert int.from_bytes(result[0x6d8:0x6dc],"little")== (ma+600 if ma else 0),("OPEN Ma command",k,ma)
     for k in range(96):
         ram,mmio=fixture()
         put(ram,0x8e0,[0,744,745,2048,4095][k%5],4)

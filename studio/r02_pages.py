@@ -145,6 +145,7 @@ class NativePages:
             state=tk.StringVar(value="No saved profile");self.mode_status[name]=state
             ttk.Label(frame,textvariable=state,wraplength=620).pack(anchor="w",pady=4)
             ttk.Label(frame,text="Read active values or load factory defaults. Edit and apply to the controller, or save for the next mode switch. Undo and Redo above affect only this tab's editor.",wraplength=620).pack(anchor="w",pady=4)
+            ttk.Label(frame,text=("Hardware rating: 3 A. Factory OPEN Ma is 0–2400 in 200-unit steps; native command adds 600 raw units when nonzero." if name=="OPEN" else "Factory closed-loop current regulation is automatic. OPEN Ma is retained in profiles for compatibility; it is not a FOC/UART current limit. Raw demand and ADC feedback are not amperes."),wraplength=620).pack(anchor="w",pady=(0,4))
             chooser=ttk.Frame(frame);chooser.pack(fill="x",pady=(2,4))
             ttk.Label(chooser,text="Profile").pack(side="left")
             initial=next(iter(self.library[name]),"")
@@ -173,7 +174,7 @@ class NativePages:
                 var=tk.StringVar(value=str(self.library[name].get(initial,{}).get(key,"")))
                 self.mode_vars[name][key]=var
                 label=ttk.Label(fields,text=LABELS[key]);label.grid(row=row,column=0,sticky="w",padx=4,pady=3)
-                # Present nominal mA while retaining the exact native index
+                # Present the stored OPEN Ma value while retaining its native index
                 # in the stored profile and serial protocol.
                 if key==modes.MODE_KEYS[0]:
                     shown=tk.StringVar()
@@ -506,7 +507,7 @@ class NativePages:
         if kind=='Read knots':self.knots=result['action_value'];self.draw_knots()
         elif kind=='Calibration' or ext and ext['cal_state'] in (4,5) and self.s.cal_busy:self.knots=[];self.draw_knots()
         self.planner.refresh_if_changed()
-        self.phase_info.set("Current feedback 1: {} raw\nCurrent feedback 2: {} raw\nElectrical phase: {} / 1024\nNative control demand: {} raw\nCurrent command: {} raw".format(show(42,data[42]),show(43,data[43]),data[44],show(32,data[32]),data[4]))
+        self.phase_info.set("Current feedback 1: {} raw\nCurrent feedback 2: {} raw\nElectrical phase: {} / 1024\nNative closed-loop demand: {} raw\nStored OPEN Ma: {} (not measured current)".format(show(42,data[42]),show(43,data[43]),data[44],show(32,data[32]),data[4]))
         self.details.set("PC inhibit: {} | Storage fault: {} | Calibration fault: {}".format(result["inhibit"],result["storage"],result["calibration"]))
         if kind=="PID trial":
             report=result["action_value"];self.recommendation=report["recommended"]["gains"]

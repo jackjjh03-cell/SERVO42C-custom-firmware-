@@ -493,7 +493,7 @@ class NativeDashboard:
         if result["storage"]:faults.append("Flash/storage fault")
         if data[39]:faults.append("Startup state "+str(data[39]))
         a.setup_state.set(" / ".join(faults) if faults else "Output "+("enabled" if data[24] else "disabled (readback)"))
-        a.setup_detail.set("PC inhibit: {} | Protection: {} | Current command: {}".format("unknown" if result["inhibit"] is None else "active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
+        a.setup_detail.set("PC inhibit: {} | Protection: {} | Stored OPEN Ma: {}".format("unknown" if result["inhibit"] is None else "active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
         a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC feedback raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43])))
         if faults:state="FAULT / CHECK OUTPUT"
         elif not result.get("verified"):state="Read only / control unknown"
