@@ -6,7 +6,7 @@ Studio is the PC application for setting up and controlling the SERVO42C. It als
 
 Download and extract a [matching firmware and Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml).
 
-On Windows, install Python with Tk support, run `setup_studio.cmd` once and launch `Start Studio.vbs`. If it fails to open, try `start_studio.cmd` to see the startup output. Python 3.8 is used for Windows 7 compatibility, although testing on Windows 7 itself is still pending.
+On Windows, install Python with Tk support, run `setup_studio.cmd` once and launch `Start Studio.vbs`. If it fails to open, try `start_studio.cmd` to see the startup output. Python 3.8 is the intended version for Windows 7.
 
 On Linux or from a terminal in the project directory:
 

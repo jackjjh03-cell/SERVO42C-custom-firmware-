@@ -40,13 +40,13 @@ The position PID uses the original Q9 gains. Current-loop gain and PWM limit are
 | `0x7E00–0x7FFF` | Calibration knots and metadata |
 | `0x8000–0xFFFF` | Encoder lookup table |
 
-The current build uses 30,428 bytes of application space, leaving 804 bytes. Check the manifest for the size of newer builds.
+See the build manifest for the current application size and remaining flash space.
 
 ## Building and testing
 
 See the [build tools](../tools/factory_core/README.md) for the source and build procedure. Generated source, build reports and the linker map are included with successful builds.
 
-Physical testing is ongoing. Start with a secured, unloaded motor, a current-limited supply and a separate way to cut motor power. Stored settings can energize the motor at startup, and the PC inhibit does not survive a reboot. See the [test procedure](../docs/factory-candidate-validation.md).
+Start with a secured, unloaded motor, a current-limited supply and a separate way to cut motor power. Stored settings can energize the motor at startup, and the PC inhibit does not survive a reboot. See the [test procedure](../docs/factory-candidate-validation.md).
 
 Travel limits and calibrated torque control are not currently supported.
 

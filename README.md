@@ -46,7 +46,7 @@ The default connection is 115200 baud, address E0. Both can be changed in the co
 
 ## Development
 
-The project is still under development. Automated builds and regression tests run through GitHub Actions, but testing on the actual controller is not complete.
+The project is under active development. Builds and regression tests run through GitHub Actions.
 
 If you run into a problem, open an [issue](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues) with your firmware build, hardware setup and a report from Studio. Do not share full controller backups.
 
