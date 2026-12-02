@@ -17,6 +17,18 @@ def pulses_per_revolution(geometry, microsteps):
     return geometry * 8 * microsteps
 
 
+def native_pulse_scale(geometry,microsteps):
+    """Factory settings.c integer scale, not an ideal microstep fraction."""
+    pulses_per_revolution(geometry,microsteps)
+    return (8192+microsteps//2)//microsteps
+
+def nominal_encoder_delta(pulses,geometry,microsteps):
+    """Rounded displacement estimate; actual ISR also rounds endpoints."""
+    if type(pulses) is not int:raise ValueError("Expected integer pulse count")
+    scale=native_pulse_scale(geometry,microsteps)
+    magnitude=(abs(pulses)*scale+geometry//2)//geometry
+    return magnitude if pulses>=0 else -magnitude
+
 def plan_increment(degrees, geometry, microsteps, speed_raw):
     """Return native argument bytes and nominal pulse count; never send."""
     if type(speed_raw) is not int or not 1 <= speed_raw <= 127:

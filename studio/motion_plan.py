@@ -1,7 +1,7 @@
 """Offline trajectory calculations. Never transmit controller commands."""
 import math
 import csv
-from tools.factory_core.factory_motion import plan_increment,pulses_per_revolution
+from tools.factory_core.factory_motion import plan_increment,pulses_per_revolution,native_pulse_scale
 
 CURVES=("Constant","Trapezoid","S-curve")
 DESIGN_CURVES=("Trapezoid","S-curve")
@@ -50,8 +50,13 @@ def native_plan(degrees,geometry,microsteps,rate,curve,shift,down_shift=None):
         points.append((i+len(chunk),direction*total/ppr,speed,(speed-previous)/len(chunk)))
         previous=speed
     points.append((len(schedule)+1,direction*total/ppr,0.,-previous))
+    # Keep pulse-domain preview/export and packet encoding unchanged.
+    # Physical-axis view accounts for the integer scaling in the native ISR.
+    scale=native_pulse_scale(geometry,microsteps)
+    factor=scale*microsteps/8192
     return {"kind":"native","points":points,"pulses":count,"schedule":schedule,"ticks":len(schedule),
-            "peak":max(schedule),"revolutions":direction*count/ppr,"stride":stride,"ppr":ppr,"direction":direction}
+            "peak":max(schedule),"revolutions":direction*count/ppr,"stride":stride,"ppr":ppr,"direction":direction,
+            "factory_scale_factor":factor,"target_revolutions":direction*count/ppr*factor}
 
 def design_plan(distance,rpm,accel,decel,curve="Trapezoid"):
     """Ideal symmetric-shape ramps with independent peak accel/decel limits.

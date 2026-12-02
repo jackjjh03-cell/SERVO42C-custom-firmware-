@@ -45,6 +45,17 @@ class TimingTests(unittest.TestCase):
             self.assertEqual(points[-1][1],p["revolutions"])
         for invalid in (None,0,float("nan"),float("inf"),20001):
             with self.assertRaises(ValueError):physical_points(p,invalid)
+    def test_factory_rounded_scaling(self):
+        for geometry in (25,50):
+            for microsteps in (3,37,127,255):
+                plan=native_plan(360,geometry,microsteps,5,"Constant",0)
+                factor=((8192+microsteps//2)//microsteps)*microsteps/8192
+                self.assertEqual(plan["pulses"],geometry*8*microsteps)
+                self.assertAlmostEqual(plan["target_revolutions"],factor)
+                self.assertAlmostEqual(physical_points(plan,500)[-1][1],factor)
+                self.assertAlmostEqual(physical_summary(plan,500)["peak_rpm"],60*500*5*factor/plan["ppr"])
+                conversion=rpm_to_native(5*60*500*factor/plan["ppr"]+.00001,geometry,microsteps,500)
+                self.assertEqual(conversion["rate"],5)
     def test_confirmed_rpm_conversion(self):
         # 3200 pulses/rev, 500 Hz => 9.375 RPM per rate unit.
         result=rpm_to_native(50,25,16,500)

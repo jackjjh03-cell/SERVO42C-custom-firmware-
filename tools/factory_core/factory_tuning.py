@@ -4,9 +4,9 @@ control-rate system identifier. No flash writes, no automatic gain application.
 import math
 import time
 try:
-    from .factory_motion import plan_increment
+    from .factory_motion import plan_increment,nominal_encoder_delta
 except ImportError:
-    from factory_motion import plan_increment
+    from factory_motion import plan_increment,nominal_encoder_delta
 
 PROFILES=("Precision","Balanced","Speed","Quiet (effort proxy)")
 WEIGHTS=((5,4,1,1),(3,3,2,1),(2,1,5,1),(2,2,1,5))
@@ -28,9 +28,7 @@ def expected_increment(degrees,geometry,microsteps):
     # The position ISR scales accumulated pulses by this integer and motor
     # geometry. Relative displacement is approximate within endpoint rounding;
     # the emitted pulse count itself is exact.
-    scale=(8192+microsteps//2)//microsteps
-    magnitude=(count*scale+geometry//2)//geometry
-    return count,magnitude if args[0]&128 else -magnitude
+    return count,nominal_encoder_delta(count if args[0]&128 else -count,geometry,microsteps)
 
 # Settings that affect the native trial, not changing telemetry.
 CONTEXT_FIELDS=(0,3,4,5,6,7,8,11,12,13,14,19,21,22,23,34,35,36,37)

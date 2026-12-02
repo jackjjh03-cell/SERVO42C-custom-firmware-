@@ -214,7 +214,7 @@ class MotionPlanner:
         self.convert_button.configure(state="normal" if confirmed and self.can_apply() else "disabled")
         if confirmed and self.result and self.result["kind"]=="native":
             summary=physical_summary(self.result,self.confirmed_hz)
-            self.timing_note.set("Confirmed timing: {:.4g} Hz | Nominal command duration {:.4g} s | Peak {:.4g} RPM. Excludes settling; not measured shaft response.".format(self.confirmed_hz,summary["seconds"],summary["peak_rpm"]))
+            self.timing_note.set("Confirmed timing: {:.4g} Hz | Nominal command duration {:.4g} s | Peak {:.4g} RPM. Factory-scaled command, excludes interpolation/settling; not measured shaft response.".format(self.confirmed_hz,summary["seconds"],summary["peak_rpm"]))
         elif not estimate:
             self.timing_note.set("Timing not measured. A stable, operator-started UART Velocity run can provide a passive tick-rate estimate.")
         elif self.result and self.result["kind"]=="native":
@@ -246,7 +246,7 @@ class MotionPlanner:
                 self.result=native_plan(sign*self.native_distance.get(),*self.last_geometry,
                     self.native_rate.get(),self.native_curve.get(),self.native_ramp.get(),self.down_shift())
                 p=self.result
-                self.stats.set("Travel: {:.5g} rev  |  Pulses: {:,}  |  Duration: {:,} ticks  |  Peak: {} pulses/tick".format(p["revolutions"],p["pulses"],p["ticks"],p["peak"]))
+                self.stats.set("Pulse travel: {:.5g} rev | Pulses: {:,} | Duration: {:,} ticks | Peak: {} pulses/tick".format(p["revolutions"],p["pulses"],p["ticks"],p["peak"])+(" | Factory-scaled target ~{:.5g} rev".format(p["target_revolutions"]) if p["factory_scale_factor"]!=1 else ""))
                 self.note.set(("Native constant-rate command pulse schedule; controller completion also waits for position consumption and native settling. " if self.native_curve.get()=="Constant" else "Exact shaped pulse schedule; accel 2^{} and decel 2^{} ticks. ".format(self.native_ramp.get(),self.down_shift()))+"This is commanded motion, not measured shaft response. Apply copies the validated settings into planned jog (one revolution maximum)."+(" Independent ramps are not supported by the connected firmware; preview only." if self.requires_independent() and not self.last_independent else ""))
             else:
                 self.result=design_plan(sign*self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get())
