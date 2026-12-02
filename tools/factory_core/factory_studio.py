@@ -267,6 +267,28 @@ class FactoryClient:
         if raw==0xffffffff:return None
         if raw not in (0,1):raise IOError('Invalid calibration fault readback')
         return bool(raw)
+    def prepare_protected_uart_enable(self,allow_protection=False,cancel=None):
+        # The factory default can be Protection OFF. Do not leave the user
+        # with a permanently disabled Hold button, and never silently change
+        # protection. The caller obtains explicit consent before this path.
+        def check():
+            if cancel is not None and cancel.is_set():raise ValueError("Enable cancelled before transmission")
+        check()
+        self.disabled()
+        if self.query(0)!=2:raise ValueError("Apply UART mode first")
+        protection=self.query(7)
+        if protection==0 and allow_protection:
+            check()
+            self.write_setting("Protection (1=on)",1)
+        elif protection!=1:
+            raise ValueError("Enable Protection before UART holding")
+        check()
+        self.disabled()
+        if self.query(0)!=2 or self.query(7)!=1:
+            raise IOError("UART mode or protection readback changed; no enable")
+        check()
+        return self.release_inhibit(cancel)
+
     def release_inhibit(self,cancel=None):
         if not self.pc_inhibited():raise ValueError("Assert PC inhibit before explicit enable")
         if self.calibration_fault():raise ValueError("Calibration sweep failed. Correct the cause and recalibrate locally before enabling.")
