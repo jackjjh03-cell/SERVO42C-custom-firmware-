@@ -3,6 +3,7 @@
 No interpolated feedback, fake load percentage or control-rate claims.
 """
 from statistics import median, mean
+from math import isfinite, floor, log10
 from bisect import bisect_left
 from .units import scale
 from .preferences import NATIVE_GRAPH_VIEWS as VIEWS
@@ -29,20 +30,24 @@ def window(history,seconds,view,unit="Counts",lead="",origin=None):
     else:specs=[(7,"Electrical phase",BLUE,float)];label="Electrical phase (0–1023)"
     series=[]
     for col,name,color,convert in specs:
-        values=[None if r[col] is None else convert(r[col]) for r in rows]
+        values=[]
+        for r in rows:
+            # A missing or non-finite measurement is not zero or a valid spike.
+            value=None if r[col] is None else convert(r[col])
+            values.append(value if value is not None and isfinite(value) else None)
         if any(v is not None for v in values):series.append((name,color,values))
     return rows,series,label
 
 def segments(rows,values):
     """Do not connect absent samples or prolonged communication gaps."""
     intervals=[b[0]-a[0] for a,b in zip(rows,rows[1:]) if b[0]>a[0]]
-    max_gap=max(2.5,3*median(intervals)) if intervals else 2.5
+    max_gap=max(.05,3*median(intervals)) if len(intervals)>=3 else 2.5
     result=[];current=[]
     for row,value in zip(rows,values):
         stamp=row[0]
-        if value is None or current and stamp-current[-1][0]>max_gap:
+        if value is None or not isfinite(value) or current and not 0<stamp-current[-1][0]<=max_gap:
             if current:result.append(current);current=[]
-        if value is not None:current.append((stamp,value))
+        if value is not None and isfinite(value):current.append((stamp,value))
     if current:result.append(current)
     return result
 
@@ -57,7 +62,7 @@ def caption(rows,series,label):
 def statistics(series):
     result=[]
     for name,_,values in series:
-        valid=[v for v in values if v is not None]
+        valid=[v for v in values if v is not None and isfinite(v)]
         if valid:result.append((name,len(valid),min(valid),max(valid),mean(valid),max(valid)-min(valid)))
     return result
 
@@ -98,15 +103,22 @@ def cursor(canvas,event):
         rect=canvas.create_rectangle(bounds[0]-5,bounds[1]-4,bounds[2]+5,bounds[3]+4,fill="#28313d",outline="#718198",tags="cursor")
         canvas.tag_lower(rect,item)
 
-def draw(canvas,rows,series,label,seconds,scale_mode="Auto"):
+def axis_labels(lo,hi,intervals):
+    """Distinct labels even when a small change sits on a large position offset."""
+    step=(hi-lo)/intervals
+    digits=max(0,min(12,1-floor(log10(step)))) if step>0 else 0
+    return ["{:,.{}f}".format(hi-step*i,digits) for i in range(intervals+1)]
+
+
+def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False):
     canvas.trace_view=None
     canvas.delete("all")
     if not rows or not series:
         canvas.create_text(12,12,text="No valid samples for "+label,fill="#b4c0ce",anchor="nw");return
     width=canvas.winfo_width();height=canvas.winfo_height()
     if width<140 or height<90:return
-    left,top,right,bottom=78,25,20,28
-    w=width-left-right;h=height-top-bottom
+    top,right,bottom=25,20,28
+    h=height-top-bottom
     values=[v for _,_,vs in series for v in vs if v is not None]
     lo,hi=min(values),max(values)
     if label.startswith("Electrical phase"):lo,hi=0,1023
@@ -115,16 +127,28 @@ def draw(canvas,rows,series,label,seconds,scale_mode="Auto"):
         pad=max((hi-lo)*.08,1e-6 if "Position (" in label else .01)
         if hi==lo:pad=max(abs(hi)*.02,1 if "raw" in label else .01)
         lo-=pad;hi+=pad
+    # Label precision follows the visible span, not just magnitude. Add
+    # intermediate gridlines when there is enough vertical space.
+    intervals=max(4,min(10,int(h/34)))
+    labels=axis_labels(lo,hi,intervals)
+    # Use actual font metrics rather than a fixed width that clips large counts.
+    import tkinter.font as tkfont
+    font=tkfont.nametofont("TkDefaultFont",root=canvas)
+    left=min(width//2,max(78,max(font.measure(v) for v in labels)+14))
+    w=width-left-right
+    if w<40:return
     end=rows[-1][0];start=end-seconds
     canvas.trace_view=(rows,series,start,end,left,top,w,h,lo,hi)
     def xy(stamp,value):return left+w*(stamp-start)/seconds,top+h*(hi-value)/(hi-lo)
-    for i in range(5):
-        y=top+h*i/4;value=hi-(hi-lo)*i/4
+    for i,label_text in enumerate(labels):
+        y=top+h*i/intervals
         canvas.create_line(left,y,left+w,y,fill="#303844")
-        canvas.create_text(left-6,y,text="{:.5g}".format(value),fill="#b4c0ce",anchor="e")
-        x=left+w*i/4
+        canvas.create_text(left-6,y,text=label_text,fill="#b4c0ce",anchor="e")
+    time_intervals=max(4,min(12,int(w/80)))
+    for i in range(time_intervals+1):
+        x=left+w*i/time_intervals
         canvas.create_line(x,top,x,top+h,fill="#303844")
-        canvas.create_text(x,top+h+7,text="{:g}s".format(-seconds+seconds*i/4),fill="#b4c0ce",anchor="n")
+        canvas.create_text(x,top+h+7,text="{:.3g}s".format(-seconds+seconds*i/time_intervals),fill="#b4c0ce",anchor="n")
     if lo<0<hi:
         _,y=xy(end,0);canvas.create_line(left,y,left+w,y,fill="#718198",dash=(3,4))
     x=left
@@ -134,5 +158,6 @@ def draw(canvas,rows,series,label,seconds,scale_mode="Auto"):
         for segment in segments(rows,vs):
             points=[v for stamp,value in segment for v in xy(stamp,value)]
             if len(points)>=4:canvas.create_line(*points,fill=color,width=2,dash=(5,3) if name=="Requested target" else ())
-            else:
-                px,py=points;canvas.create_oval(px-2,py-2,px+2,py+2,fill=color,outline=color)
+            if sample_markers or len(points)==2:
+                for px,py in zip(points[::2],points[1::2]):
+                    canvas.create_oval(px-2,py-2,px+2,py+2,fill=color,outline=color)
