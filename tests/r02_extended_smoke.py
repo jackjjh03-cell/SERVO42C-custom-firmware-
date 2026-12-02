@@ -148,6 +148,21 @@ def main():
         assert pages.editor_values("UART")==untouched_uart
         assert not c.writes and not pages.mode_file.exists()
         assert pages.library_file.exists()
+        a.open_motion_planner();root.update()
+        assert pages.selected_editor()=="UART"
+        planner=pages.planner
+        planner.native_distance.set(90);planner.native_rate.set(5);planner.native_ramp.set(4)
+        planner.refresh()
+        assert planner.result["pulses"]==800
+        assert sum(planner.result["schedule"])==800
+        planner.use_native()
+        assert a.rate.get()=="5" and pages.ramp.get()=="4"
+        assert not c.writes
+        planner.kind.set("Design preview");planner.refresh()
+        assert planner.result["kind"]=="design"
+        assert str(planner.use_button.cget("state"))=="disabled"
+        # Restore the conservative inputs for the existing motion regression.
+        a.rate.set("1");pages.ramp.set("6")
         pages.navigate("Dashboard");root.update()
         a.mode_choice.set('UART');a.native.motion_choice.set('Position');a.choose_mode();root.update()
         assert a.increment_row.winfo_manager() and a.native.pages.curve_picker.winfo_manager()

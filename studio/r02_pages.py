@@ -11,6 +11,7 @@ from tools.factory_core.factory_tuning import PROFILES,run_trials
 from . import r02_mode_profiles as modes, native_graph
 from . import preferences, units
 from .setting_help import HELP, LABELS, display_value, valid_value
+from .motion_planner import MotionPlanner
 
 class NativePages:
     def __init__(self,session):
@@ -33,7 +34,7 @@ class NativePages:
         except (ValueError,OSError) as exc:
             self.library={name:{} for name in modes.MODES};self.mode_error=str(exc)
         self.profile_names={};self.profile_pickers={};self.profile_selected={}
-        self.profile_actions={}
+        self.profile_actions={};self.mode_scrolls={}
         self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={};self.mode_save={}
         self.mode_seeded=set()
         self.mode_checkpoint={};self.mode_redo={};self.mode_switch={}
@@ -147,6 +148,7 @@ class NativePages:
             canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0,height=220)
             bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
             bar.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True);canvas.configure(yscrollcommand=bar.set)
+            self.mode_scrolls[name]=canvas
             inner=ttk.Frame(canvas);win=canvas.create_window((0,0),window=inner,anchor="nw")
             inner.bind("<Configure>",lambda _,c=canvas:c.configure(scrollregion=c.bbox("all")))
             canvas.bind("<Configure>",lambda e,c=canvas,w=win:c.itemconfigure(w,width=e.width))
@@ -174,6 +176,8 @@ class NativePages:
                 saved_label=ttk.Label(fields,text="—",width=12);saved_label.grid(row=row,column=3,sticky="w",padx=5)
                 self.mode_rows[name][key]=(label,w,live_label,saved_label)
                 self.bind_help(key,label,w,live_label,saved_label)
+            if name=="UART":
+                self.planner=MotionPlanner(inner,self)
             row=ttk.Frame(frame);row.pack(fill="x",pady=6)
             self.mode_capture[name]=self.button(row,"Read active values",lambda n=name:self.capture_mode(n))
             self.mode_save[name]=self.button(row,"Save profile",lambda n=name:self.save_mode(n))
@@ -181,6 +185,7 @@ class NativePages:
             self.mode_apply[name]=self.button(row,"Apply to controller",lambda n=name:self.apply_mode_profile(n))
             extra=ttk.Frame(frame);extra.pack(fill="x",pady=2)
             self.mode_switch[name]=self.button(extra,"Activate mode",lambda n=name:self.activate_mode(n))
+            if name=="UART":self.button(extra,"Motion planner",self.show_planner)
             self.mode_checkpoint[name]=self.editor_values(name)
             for var in self.mode_vars[name].values():var.trace_add("write",lambda *_,n=name:self.mode_edited(n))
             self.update_mode_status(name)
@@ -369,6 +374,14 @@ class NativePages:
         b=ttk.Button(parent,text=label,command=fn);b.pack(side="left" if parent.winfo_class()=="TFrame" and parent not in self.frames.values() else "top",anchor="w",padx=3,pady=3)
         if write:self.writes.append(b)
         return b
+    def show_planner(self):
+        self.navigate("Motor setup");self.setup_tabs.select(3)
+        canvas=self.mode_scrolls["UART"]
+        canvas.update_idletasks()
+        top=self.planner.frame.winfo_y()
+        bbox=canvas.bbox("all")
+        if bbox and bbox[3]>0:canvas.yview_moveto(top/bbox[3])
+        self.planner.refresh()
     def navigate(self,name):
         if self.s.hold_active:self.s.hold_release()
         if name=="Dashboard":self.a.workspace_book.select(self.a.workspace_routes[name][1])
@@ -456,6 +469,7 @@ class NativePages:
             self.cal_info.set(self.cal_info.get()+' | Last sweep: '+('idle','queued','sweeping','cancelling','completed','failed/cancelled')[ext['cal_state']])
         if kind=='Read knots':self.knots=result['action_value'];self.draw_knots()
         elif kind=='Calibration' or ext and ext['cal_state'] in (4,5) and self.s.cal_busy:self.knots=[];self.draw_knots()
+        self.planner.refresh_if_changed()
         self.phase_info.set("Current feedback 1: {} raw\nCurrent feedback 2: {} raw\nElectrical phase: {} / 1024\nNative control demand: {} raw\nCurrent command: {} raw".format(show(42,data[42]),show(43,data[43]),data[44],show(32,data[32]),data[4]))
         self.details.set("PC inhibit: {} | Storage fault: {} | Calibration fault: {}".format(result["inhibit"],result["storage"],result["calibration"]))
         if kind=="PID trial":
@@ -771,6 +785,7 @@ class NativePages:
             self.navigate("Motor setup");self.setup_tabs.select(3)
     def close(self):
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
+        self.planner.close()
         self.motion_row.destroy()
         self.s.motion_selector.destroy()
         for widget,label in self.old_labels:widget.configure(text=label)

@@ -57,6 +57,10 @@ Each mode has a named PC profile library. Create a new profile from factory defa
 
 Motor current is selected in nominal mA (200 mA increments, stored as native indices 0–12). This is a controller setting, not a measured current. Position gains use the factory Q9 format; the other gain and PWM values are raw units. Settings show the editor, controller readback and saved profile side by side. Changed values are highlighted and edited tabs are marked with an asterisk. Hover over or focus a field for its purpose and range. Use Import profile or Export profile below the selected mode to transfer an individual profile; import only edits the selected tab.
 
+## Motion planner
+
+Open Motion planner from the Dashboard or the UART settings tab. The Native preview uses the connected controller's geometry and microsteps, the real finite pulse scheduler, the selected pulse rate and symmetric ramp. The velocity/position/acceleration plots show commanded pulse progression in native ticks; they are not a motor-response measurement. Use for next move copies the validated curve, rate and ramp into Dashboard controls. It sends no motion or writes; the next explicitly requested finite move verifies the native curve configuration before sending the motion packet. Distance is a preview only and is not copied into an absolute target. The separate Design preview uses revolutions, RPM and independent acceleration/deceleration, but is intentionally not transferable until native independent ramps and timing have been validated. No firmware change is required.
+
 ## Calibration
 
 Use the onboard Calibrate menu for initial calibration if UART is not yet available. Once connected, Studio can request the factory calibration sweep, display its progress and read back the saved calibration knots.

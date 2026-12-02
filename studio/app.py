@@ -311,6 +311,7 @@ class Studio:
         graph_actions=ttk.Frame(monitor);graph_actions.pack(fill="x",pady=3)
         ttk.Button(graph_actions,text="Open live graphs",command=lambda:self.navigate_workspace("Response trace")).pack(side="left")
         ttk.Button(graph_actions,text="Export CSV",command=self.export_csv).pack(side="left",padx=4)
+        ttk.Button(graph_actions,text="Motion planner",command=self.open_motion_planner).pack(side="left",padx=4)
         settings = ttk.Frame(tabs, padding=8); tabs.add(settings,text="Motor setup")
         # Single scrollable configuration view; common motor controls first.
         bar=ttk.Frame(settings);bar.pack(fill="x",pady=(0,5))
@@ -631,6 +632,9 @@ class Studio:
         self.next_poll = 0
         self.refresh_ports()
 
+    def open_motion_planner(self):
+        if self.native is None:self.message.set("Connect the controller to open its UART motion planner.");return
+        self.native.pages.show_planner()
     def native_disconnected_ui(self):
         if self.native is not None or self.connected:return
         self.workspace_book.select(self.workspace_routes["Dashboard"][1])
