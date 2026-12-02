@@ -195,6 +195,41 @@ class Test(unittest.TestCase):
             c=Native();c.release_inhibit();setattr(c,field,value)
             with self.assertRaisesRegex(IOError,"shutdown or motion stop"):c.inhibit()
             self.assertEqual(c.writes,[(0x8e,[4]),(0x8e,[0])])
+    def test_uart_hold_requires_explicit_protection_and_verified_disabled_state(self):
+        class Native(Fake):
+            def __init__(self):
+                super().__init__()
+                self.events=[]
+                self.cancel=None
+            def disabled(self):
+                self.events.append("disabled")
+                if self.data[24] or self.data[25]:raise ValueError("not disabled")
+            def write_setting(self,name,value):
+                self.events.append((name,value));self.data[7]=value
+                if self.cancel:self.cancel.set()
+                return value
+            def release_inhibit(self,cancel=None):
+                self.events.append("enable")
+                return True
+        c=Native()
+        with self.assertRaisesRegex(ValueError,"Protection"):c.prepare_protected_uart_enable()
+        self.assertEqual(c.events,["disabled"])
+        c=Native()
+        self.assertTrue(c.prepare_protected_uart_enable(True))
+        self.assertEqual(c.events,["disabled",("Protection (1=on)",1),"disabled","enable"])
+        c=Native();c.data[7]=1
+        self.assertTrue(c.prepare_protected_uart_enable())
+        self.assertEqual(c.events,["disabled","disabled","enable"])
+        c=Native();c.data[0]=1
+        with self.assertRaises(ValueError):c.prepare_protected_uart_enable(True)
+        self.assertEqual(c.events,["disabled"])
+        c=Native();c.data[24]=1
+        with self.assertRaises(ValueError):c.prepare_protected_uart_enable(True)
+        self.assertEqual(c.events,["disabled"])
+        c=Native();c.cancel=threading.Event()
+        with self.assertRaisesRegex(ValueError,"cancelled"):c.prepare_protected_uart_enable(True,c.cancel)
+        self.assertNotIn("enable",c.events)
+
     def test_old_abi_cannot_select_or_enable(self):
         c=Fake()
         for fn in (lambda:c.select_mode(1),c.release_inhibit,c.inhibit):
