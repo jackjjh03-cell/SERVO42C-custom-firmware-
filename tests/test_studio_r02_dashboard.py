@@ -43,6 +43,35 @@ class R02Tests(unittest.TestCase):
         self.assertEqual(snap["data"][24],0)
         c.query=lambda i:(_ for _ in ()).throw(IOError("essential timeout")) if i==24 else query(i)
         with self.assertRaisesRegex(IOError,"essential timeout"):read_snapshot(c)
+    def test_wire_snapshot_without_revision_metadata(self):
+        from tools.factory_core.factory_studio import FactoryClient
+        class Port:
+            timeout=.5
+            def __init__(self):self.rx=b"";self.writes=[]
+            def reset_input_buffer(self):self.rx=b""
+            def write(self,frame):
+                self.writes.append(frame)
+                assert frame[0]==0xe0 and (sum(frame[:-1])&255)==frame[-1]
+                if frame[1]==0x8d:
+                    selector=frame[2]
+                    if selector in (0xfe,0xfd):return len(frame)
+                    v={0:1,2:0xe0,7:1,11:25,19:65535,35:1,36:1,37:1,
+                       0xed:0x52303232,0xfc:1,0xfb:1}.get(selector,0)
+                    body=bytes((0xe0,))+v.to_bytes(4,"big")
+                elif frame[1]==0x30:body=bytes((0xe0,))+(65536).to_bytes(6,"big")
+                else:raise AssertionError("Unexpected write")
+                self.rx=body+bytes((sum(body)&255,))
+                return len(frame)
+            def flush(self):pass
+            def read(self,n):out,self.rx=self.rx[:n],self.rx[n:];return out
+        p=Port();c=FactoryClient(p,echo=None)
+        snap=read_snapshot(c,True)
+        self.assertTrue(snap["verified"])
+        self.assertTrue(c.guarded_supported())
+        self.assertTrue(c.finite_supported())
+        self.assertEqual(snap["sample"][1],65536)
+        self.assertIsNone(c.abi)
+        self.assertTrue(all(frame[1] in (0x8d,0x30) for frame in p.writes))
     def test_bad_readback(self):
         c=Fake();c.bad=True
         self.assertFalse(read_snapshot(c)["verified"])
