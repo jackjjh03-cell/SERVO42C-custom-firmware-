@@ -209,7 +209,9 @@ void current_irq(void){
         capture_adc(status,start,0,0,0);
 #endif
     }
-    (void)os_feedback_dma_complete(&io);
+    /* If status changed while the three DMA words were being copied, the
+     * snapshot is not admissible. Do not regulate from a disputed sample. */
+    if(!os_feedback_dma_complete(&io)&&adc_valid){adc_valid=false;count(&adc_errors);}
 #if OS_MOTOR_RUNTIME
     service_enable_edge();
     /* Validate measured current and supply before any SPI wait. Reuse that
@@ -254,7 +256,7 @@ void current_irq(void){
             fast_previous=angle;
             os_pair fb;os_pwm_compare pwm;
             if(os_drive_feedback(&run.drive,adc_valid,(uint16_t)sample.scale,(uint16_t)sample.slot2,(uint16_t)sample.slot1,&fb)&&
-               os_current_step(fb,(os_pair){0,100},os_sine_q14(phase),os_sine_q14((uint16_t)(phase+256u)),
+               os_current_phase_step(fb,(os_pair){0,100},phase,
                    run.drive.cfg.current_gain_q11,(uint16_t)sample.scale,run.drive.cfg.compare_limit,&pwm)){
                 ++fast_math_ok;
                 /* Consume calculated values without writing any PWM register. */
@@ -349,6 +351,19 @@ void os_target_panic(void){
 /* Runs only with output disabled. Pause IRQs and
  * DMA during flash activity; the session invalidates the mechanical reference. */
 #if OS_MOTOR_RUNTIME
+/* Foreground-only: plan with native ADC and EN interrupts running.
+ * The motion configuration is foreground-owned; only ISR state may change.
+ * Return with the caller's lock held. Recheck the live state before publishing. */
+static __attribute__((noinline)) bool move_request(int32_t end,uint32_t saved){
+    os_controller *c=&run.drive.control;
+    if(!run.gate.enabled||c->mode!=OS_POSITION||c->moving)return false;
+    os_motion plan;int32_t origin=c->command;
+    unlock(saved);
+    bool ok=os_motion_plan(&plan,origin,end,&c->motion_cfg);
+    (void)lock();service_enable_edge();
+    if(!ok||!input_enabled()||!run.enable||!run.gate.enabled||!run.adc_good||run.drive.pending_fault||c->command!=origin||!os_move_ready(c,end))return false;
+    c->motion=plan;c->moving=plan.total_ms!=0;return true;
+}
 static size_t storage_request(const uint8_t *in,size_t n,uint8_t *out){
     bool lut=false;
 #if OS_MOTOR_RUNTIME
@@ -420,7 +435,7 @@ __attribute__((noinline)) static size_t diagnostic_request(os_board_result statu
                         len=snapshot_reply(in,n,out,capture_regs+(in[4]==OS_ADC_CAPTURE_REGS1?11:0),44u);
                     break;
                 case OS_HELLO:
-                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=31;out[10]=1;
+                    out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=32;out[10]=1;
                     len=os_frame_reply(in,out,5);break;
                 case OS_GET_BENCH: case OS_STATUS:
                     len=os_bench_dispatch(&run.drive.control,&bench,in,n,out);break;
@@ -540,6 +555,11 @@ void os_target_main(void){
                 else out[6]=OS_REJECTED;
                 payload=true;len=1;
             }
+            else if(in[4]==OS_MOVE_ABS){
+                payload=true;len=1;out[6]=in[5]!=4u?OS_BAD_LENGTH:
+                    move_request((int32_t)os_wire_get32(in+6),m)?OS_OK:OS_REJECTED;
+                start=timing_start();
+            }
             else if(in[4]>=OS_TRACE_START&&in[4]<=OS_TRACE_READ)len=os_trace_dispatch(&trace,in,n,out);
             else if(in[4]==30u)len=timing_reply(in,n,out);
             else if(in[4]==50u&&status==OS_BOARD_OK)len=acquisition_reply(in,n,out);
@@ -555,7 +575,7 @@ void os_target_main(void){
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO){
                 payload=true;len=1;out[6]=OS_BAD_LENGTH;
-                if(!in[5]){out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=31;out[10]=0;len=5;}
+                if(!in[5]){out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=32;out[10]=0;len=5;}
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else{

@@ -9,6 +9,7 @@ static void setup(os_drive *d){
     assert(!os_drive_arm(d));
     for(unsigned i=0;i<100;i++)os_drive_position(d,65530,true,65534,true,false,false);
     assert(os_drive_arm(d));
+    assert(d->fast_phase_valid&&d->previous_angle==65530);
 }
 static bool inactive(os_pwm_compare p){return p.a0==1200&&p.a1==1200&&p.b0==1200&&p.b1==1200;}
 int main(void){
@@ -17,6 +18,7 @@ int main(void){
     os_drive_position(&d,4,true,0,true,false,false);
     assert(d.control.latest.actual==10&&d.pulse_target==40);
     assert(os_drive_current(&d,true,true,4,true,2000,2048,2048,&p)&&!inactive(p));
+    assert(d.phase==os_electrical_phase(4,65530,true,d.control.demand,25));
     os_drive_position(&d,65530,true,65534,true,false,false);
     assert(d.pulse_target==0&&d.remainder==0);
     assert(os_drive_current(&d,true,true,4,true,2000,1500,2048,&p));

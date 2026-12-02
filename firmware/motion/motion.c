@@ -49,7 +49,7 @@ bool os_motion_plan(os_motion *m,int32_t start,int32_t end,const os_motion_confi
     }
     *m=p;return true;
 }
-int32_t os_motion_position(const os_motion *m,uint32_t ms){
+__attribute__((noinline)) int32_t os_motion_position(const os_motion *m,uint32_t ms){
     if(ms>=m->total_ms)return m->end;
     uint64_t d=m->distance, x;
     if(m->curve==OS_S_CURVE){

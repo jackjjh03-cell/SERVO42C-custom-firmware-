@@ -70,6 +70,10 @@ bool os_drive_arm(os_drive *d){
     if(!d->configured||(!d->phase_valid&&!os_open_uncalibrated(&d->control))||d->pending_fault||d->inhibit_requested||!os_arm(&d->control))return false;
     /* Align the commanded field with the measured rotor angle at arm. */
     d->open_offset=d->phase_valid?(uint16_t)((uint32_t)d->encoder.previous-(uint32_t)d->pulse_target):0;
+    /* Factory reset_position_state seeds the previous calibrated angle
+     * before enabling the first predicted commutation. */
+    d->previous_angle=d->encoder.previous;
+    d->fast_phase_valid=d->phase_valid&&d->control.mode!=OS_OPEN_LOOP;
     return true;
 }
 bool os_drive_confirm_reference(os_drive *d,int32_t position,uint16_t angle,uint16_t pulse){
@@ -111,7 +115,7 @@ bool os_drive_current_checked(os_drive *d,bool enable,bool angle_valid,uint16_t 
         target=(os_pair){limit,0};
     }else d->phase=os_electrical_phase(angle,d->previous_angle,d->fast_phase_valid,demand,d->cfg.geometry);
     d->previous_angle=angle;d->fast_phase_valid=!open;
-    if(!os_current_step(feedback,target,os_sine_q14(d->phase),os_sine_q14((uint16_t)(d->phase+256u)),
+    if(!os_current_phase_step(feedback,target,d->phase,
             d->cfg.current_gain_q11,scale,d->cfg.compare_limit,p)){
         d->pending_fault|=OS_F_ELECTRICAL;return false;
     }

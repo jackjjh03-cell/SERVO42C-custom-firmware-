@@ -1,4 +1,5 @@
 #include "current.h"
+#include "phase.h"
 #define ADC_MAX 4095u
 /* The factory current loop uses HC32's hardware unsigned divider. The
  * target has one serialized current/position owner. Bound the peripheral
@@ -49,19 +50,18 @@ static int32_t clamp(int32_t x,int32_t lim){return x>lim?lim:x< -lim?-lim:x;}
 void os_pwm_inactive(os_pwm_compare *out){*out=(os_pwm_compare){1200,1200,1200,1200};}
 static uint16_t compare_value(int32_t v,uint32_t q,uint16_t limit){
     uint32_t mag=(uint32_t)(v<0?-v:v);
-    uint32_t x=(q*mag+512u)>>10;
+    uint32_t x=((q*mag+512u)&0x3ffffffu)>>10;
     if(x>limit)x=limit;
     return (uint16_t)(OS_PWM_PERIOD-x);
 }
-bool os_current_step(os_pair feedback,os_pair target,int16_t sin_q14,int16_t cos_q14,
-                     uint16_t gain_q11,uint16_t scale_raw,uint16_t compare_limit,
-                     os_pwm_compare *out){
-    os_pwm_inactive(out);
-    if(scale_raw<745u || scale_raw>ADC_MAX || compare_limit>OS_PWM_PERIOD ||
-       sin_q14< -16384 || sin_q14>16384 || cos_q14< -16384 || cos_q14>16384 ||
-       feedback.a< -4095 || feedback.a>4095 || feedback.b< -4095 || feedback.b>4095 ||
-       target.a< -8000 || target.a>8000 || target.b< -8000 || target.b>8000)return false;
-    int32_t s=sin_q14,c=cos_q14;
+/* Native factory rotate -> Q11 gain -> inverse rotate -> compare path.
+ * The compact phase table is bit-exact with the original 1280 entries.
+ * This kernel is shared by FOC, OPEN, UART/torque, and the calibration sweep.
+ * The validated phase entry avoids rechecking sine/cosine and writing a
+ * neutral compare structure before overwriting it on every ADC interrupt. */
+static void current_kernel(os_pair feedback,os_pair target,int32_t s,int32_t c,
+                           uint16_t gain_q11,uint16_t scale_raw,uint16_t compare_limit,
+                           os_pwm_compare *out){
     int32_t d=rounded(c*feedback.a+s*feedback.b,14);
     int32_t q=rounded(c*feedback.b-s*feedback.a,14);
     int32_t lim=(int32_t)(((uint32_t)scale_raw*972u+512u)>>10);
@@ -83,7 +83,22 @@ bool os_current_step(os_pair feedback,os_pair target,int16_t sin_q14,int16_t cos
     uint32_t factor=os_current_divide(0x12c000u+scale_raw/2u,scale_raw);
 #endif
     uint16_t x=compare_value(a,factor,compare_limit),y=compare_value(b,factor,compare_limit);
-    if(a<0)out->a1=x;else out->a0=x;
-    if(b<0)out->b0=y;else out->b1=y;
-    return true;
+    *out=(os_pwm_compare){a<0?1200u:x,a<0?x:1200u,b<0?y:1200u,b<0?1200u:y};
+}
+static bool valid_command(os_pair feedback,os_pair target,uint16_t scale_raw,uint16_t compare_limit){
+    return scale_raw>=745u&&scale_raw<=ADC_MAX&&compare_limit<=OS_PWM_PERIOD&&
+           feedback.a>=-4095&&feedback.a<=4095&&feedback.b>=-4095&&feedback.b<=4095&&
+           target.a>=-8000&&target.a<=8000&&target.b>=-8000&&target.b<=8000;
+}
+bool os_current_step(os_pair feedback,os_pair target,int16_t sin_q14,int16_t cos_q14,
+                     uint16_t gain_q11,uint16_t scale_raw,uint16_t compare_limit,os_pwm_compare *out){
+    if(!valid_command(feedback,target,scale_raw,compare_limit)||sin_q14< -16384||sin_q14>16384||cos_q14< -16384||cos_q14>16384){
+        os_pwm_inactive(out);return false;
+    }
+    current_kernel(feedback,target,sin_q14,cos_q14,gain_q11,scale_raw,compare_limit,out);return true;
+}
+bool os_current_phase_step(os_pair feedback,os_pair target,uint16_t phase,
+                           uint16_t gain_q11,uint16_t scale_raw,uint16_t compare_limit,os_pwm_compare *out){
+    if(!valid_command(feedback,target,scale_raw,compare_limit)){os_pwm_inactive(out);return false;}
+    current_kernel(feedback,target,os_sine_q14(phase),os_sine_q14((uint16_t)(phase+256u)),gain_q11,scale_raw,compare_limit,out);return true;
 }

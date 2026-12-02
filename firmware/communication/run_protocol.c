@@ -18,10 +18,12 @@ uint8_t os_run_payload(os_run *r,const os_board_io *io,const uint8_t *in,uint8_t
         if(in[5]!=1u)p[0]=OS_BAD_LENGTH;
         else if(!os_run_select_mode(r,(os_mode)in[6]))p[0]=OS_REJECTED;
         break;
+#if !OS_MOTOR_RUNTIME
     case OS_MOVE_ABS:
         if(in[5]!=4u)p[0]=OS_BAD_LENGTH;
         else if(!r->enable||!r->gate.enabled||r->drive.pending_fault||!os_start_move(c,(int32_t)os_wire_get32(in+6)))p[0]=OS_REJECTED;
         break;
+#endif
     case OS_SET_ENABLE_HOLD:
         if(in[5]!=1u||in[6]>1u)p[0]=OS_BAD_LENGTH;
         else if(r->gate.enabled||r->teaching||c->state==OS_ACTIVE)p[0]=OS_REJECTED;

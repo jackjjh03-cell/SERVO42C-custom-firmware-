@@ -7,7 +7,7 @@ static uint32_t distance(int32_t a,int32_t b){
 static uint16_t dwell(uint16_t n, bool condition) {
     return !condition ? 0u : n==UINT16_MAX ? n : (uint16_t)(n+1u);
 }
-static void stop_demand(os_controller *c){
+static __attribute__((noinline)) void stop_demand(os_controller *c){
     c->demand=0;c->moving=false;c->still_ms=0;c->live_pid=false;c->requested_rate=0;c->rate_milli=0;c->rate_remainder=0;c->jog_ms=0;c->requested_torque=0;c->torque_ms=0;c->torque_cutoff=0;os_pid_reset(&c->pid);
 }
 void os_init(os_controller *c) {
@@ -78,13 +78,15 @@ void os_disable(os_controller *c) {
     stop_demand(c);
     if(c->state!=OS_FAULT) c->state=OS_OFF;
 }
+bool os_move_ready(const os_controller *c,int32_t end){
+    return c->state==OS_ACTIVE&&c->mode==OS_POSITION&&!c->moving&&!c->faults&&!c->observed&&
+       c->latest.reference_valid&&c->latest.feedback_valid&&c->latest.enable_input&&
+       !c->latest.travel_violation&&c->latest.speed_counts_s==0&&
+       distance(c->command,c->latest.actual)<=c->pid_cfg.deadband&&
+       within(&c->limits,end)&&within(&c->limits,c->latest.actual)&&within(&c->limits,c->command);
+}
 bool os_start_move(os_controller *c,int32_t end){
-    if(c->state!=OS_ACTIVE || c->mode!=OS_POSITION || c->moving ||
-       !c->latest.reference_valid || !c->latest.feedback_valid || !c->latest.enable_input ||
-       c->latest.travel_violation || c->latest.speed_counts_s!=0 ||
-       distance(c->command,c->latest.actual)>c->pid_cfg.deadband)return false;
-    if(!within(&c->limits,end)||!within(&c->limits,c->latest.actual)||!within(&c->limits,c->command))return false;
-    if(!os_motion_plan(&c->motion,c->command,end,&c->motion_cfg))return false;
+    if(!os_move_ready(c,end)||!os_motion_plan(&c->motion,c->command,end,&c->motion_cfg))return false;
     c->moving=c->motion.total_ms!=0;return true;
 }
 static bool rate_mode(const os_controller *c){return c->mode==OS_VELOCITY||c->mode==OS_JOG;}

@@ -1,4 +1,5 @@
 #include "current.h"
+#include "phase.h"
 #include <assert.h>
 #include <stdio.h>
 static bool inactive(os_pwm_compare p){return p.a0==1200 && p.a1==1200 && p.b0==1200 && p.b1==1200;}
@@ -65,5 +66,16 @@ int main(void){
         assert(p.a0>=1200u-cap&&p.a1>=1200u-cap&&p.b0>=1200u-cap&&p.b1>=1200u-cap);
         assert((p.a0==1200||p.a1==1200)&&(p.b0==1200||p.b1==1200));
     }
+    /* All electrical phases, both feedback polarities and both drive axes.
+     * The factory phase entry must produce identical PWM compares to the
+     * independent fixed-point oracle, including the startup calibration axis. */
+    for(unsigned phase=0;phase<1024u;phase++)for(unsigned i=0;i<4u;i++){
+        os_pair fb={i&1u?350:-350,i&2u?200:-200};
+        os_pair cmd=i&1u?(os_pair){3000,0}:(os_pair){0,-800};
+        os_pwm_compare expected=reference(fb,cmd,os_sine_q14((uint16_t)phase),os_sine_q14((uint16_t)(phase+256u)),286,1351,300);
+        assert(os_current_phase_step(fb,cmd,(uint16_t)phase,286,1351,300,&p));
+        assert(p.a0==expected.a0&&p.a1==expected.a1&&p.b0==expected.b0&&p.b1==expected.b1);
+    }
+    assert(!os_current_phase_step(zero,target,0,286,744,300,&p)&&inactive(p));
     puts("Current regulation tests passed");return 0;
 }
