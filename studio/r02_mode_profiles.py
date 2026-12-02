@@ -4,6 +4,7 @@ import os
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values
 
 MODES=("OPEN","FOC","UART")
+_UNCHECKED=object()
 MODE_KEYS=("Current index (0–12)",)+tuple(TUNING)
 SYSTEM_KEYS=tuple(k for k in SETTINGS if k not in MODE_KEYS)
 
@@ -49,7 +50,12 @@ def load(path):
     if set(doc["modes"])-set(MODES):raise ValueError("Unknown mode")
     return {key:validate_mode(value) for key,value in doc["modes"].items()}
 
-def save(path,profiles):
+def save(path,profiles,expected=_UNCHECKED):
+    # Never overwrite an unreadable existing file. An expected snapshot
+    # also detects changes made since the editor opened.
+    current=load(path)
+    if expected is not _UNCHECKED and current!=expected:
+        raise ValueError("Local restore profiles changed on disk; reconnect to reload")
     if set(profiles)-set(MODES):raise ValueError("Unknown mode")
     doc={"schema":"native-mode-profiles-1","modes":{k:validate_mode(v) for k,v in profiles.items()}}
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -85,7 +91,13 @@ def load_library(path,legacy=None):
         raise ValueError("Invalid named profile file")
     return copy_library(doc["modes"])
 
-def save_library(path,library):
+def save_library(path,library,expected=_UNCHECKED):
+    # A missing file can be migrated from legacy profiles, but an existing
+    # malformed file is not an empty library.
+    if path.exists():
+        current=load_library(path)
+        if expected is not _UNCHECKED and current!=expected:
+            raise ValueError("Named profiles changed on disk; reconnect to reload")
     doc={"schema":"named-mode-profiles-1","modes":copy_library(library)}
     path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_suffix(".tmp")
@@ -132,9 +144,14 @@ def switch(client,target,profiles,cancel,location,progress=None):
     config=configuration_values(before)
     captured=capture(config)
     local={key:validate_mode(value) for key,value in profiles.items()}
+    # Check the disk snapshot even when nothing needs to be saved, before
+    # changing controller mode or applying potentially stale restore values.
+    if load(location)!=local and location.exists():
+        raise ValueError("Local restore profiles changed on disk; reconnect to reload")
     if MODES[source] not in local:
+        original=dict(local)
         local[MODES[source]]=captured
-        save(location,local)
+        save(location,local,expected=original if location.exists() else {})
     if cancel.is_set():raise ValueError("Mode change cancelled")
     desired=local.get(MODES[target])
     if desired is not None:validate_mode(desired)

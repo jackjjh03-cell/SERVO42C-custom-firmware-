@@ -50,6 +50,30 @@ class TestModes(unittest.TestCase):
             lib["OPEN"]["quiet"]=defaults
             m.save_library(path,lib)
             self.assertEqual(m.load_library(path),lib)
+    def test_profile_files_protected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=pathlib.Path(folder)/"profiles.json"
+            values=m.factory_defaults()
+            path.write_text("broken",encoding="utf-8")
+            with self.assertRaises(ValueError):m.save(path,{"FOC":values})
+            self.assertEqual(path.read_text(),"broken")
+            with self.assertRaises(ValueError):m.save_library(path,{mode:{} for mode in m.MODES})
+            self.assertEqual(path.read_text(),"broken")
+            path.unlink()
+            m.save(path,{"FOC":values},expected={})
+            with self.assertRaises(ValueError):m.save(path,{"UART":values},expected={})
+            self.assertEqual(m.load(path),{"FOC":values})
+            c=Fake()
+            with self.assertRaises(ValueError):m.switch(c,2,{},Event(),path)
+            self.assertEqual(c.data[0],1)
+            self.assertFalse(any(isinstance(x,tuple) for x in c.calls))
+            path.unlink()
+            library={mode:{} for mode in m.MODES}
+            m.save_library(path,library)
+            newer=m.copy_library(library);newer["UART"]["Fast"]=values
+            m.save_library(path,newer,expected=library)
+            with self.assertRaises(ValueError):m.save_library(path,library,expected=library)
+            self.assertEqual(m.load_library(path),newer)
     def test_factory_defaults(self):
         values=m.factory_defaults()
         self.assertEqual(values,{"Current index (0–12)":6,"Kp raw":1638,"Ki raw":1,"Kd raw":1638,

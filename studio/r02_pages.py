@@ -29,13 +29,14 @@ class NativePages:
         self.diagnostic_result=tk.StringVar(value="No manual read requested.")
         a=self.a
         self.mode_file=a.preferences_path.with_name("native-mode-profiles.json")
-        self.mode_error=""
+        self.mode_error="";self.restore_error="";self.library_error=""
         try:self.mode_profiles=modes.load(self.mode_file)
-        except (OSError,ValueError) as exc:self.mode_profiles={};self.mode_error=str(exc)
+        except (OSError,ValueError) as exc:self.mode_profiles={};self.restore_error=str(exc)
         self.library_file=a.preferences_path.with_name("named-mode-profiles.json")
         try:self.library=modes.load_library(self.library_file,self.mode_profiles)
         except (ValueError,OSError) as exc:
-            self.library={name:{} for name in modes.MODES};self.mode_error=str(exc)
+            self.library={name:{} for name in modes.MODES};self.library_error=str(exc)
+        self.mode_error="; ".join(x for x in (self.restore_error,self.library_error) if x)
         self.profile_names={};self.profile_pickers={};self.profile_selected={}
         self.profile_actions={};self.mode_scrolls={}
         self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={};self.mode_save={}
@@ -557,8 +558,12 @@ class NativePages:
             if name in modes.MODES:
                 values=result["action_value"]
                 local=dict(self.mode_profiles);local[name]=values
-                try:modes.save(self.mode_file,local);self.mode_profiles=local
-                except OSError as exc:self.a.message.set("Controller applied; PC restore profile not saved: "+str(exc))
+                try:
+                    if self.restore_error:raise ValueError("Restore file unreadable; repair or move it before reconnecting")
+                    modes.save(self.mode_file,local,expected=self.mode_profiles);self.mode_profiles=local
+                except (OSError,ValueError) as exc:
+                    self.restore_error=str(exc)
+                    self.a.message.set("Controller applied; PC restore profile not saved: "+str(exc))
                 self.set_editor(name,values,checkpoint=True)
         for name in modes.MODES:self.update_mode_status(name)
         for i,v in data.items():self.tree.item(self.ids[i],values=(FIELDS[i],show(i,v)))
@@ -646,6 +651,8 @@ class NativePages:
         status+=("No named profile selected." if saved is None else "Profile: "+selected+". " + ("Saved on PC." if current is None else "Matches controller." if saved==current else "Differs from controller."))
         if self.mode_profiles.get(name) is not None:
             status+=" Mode switch restores last applied/captured settings."
+        if self.restore_error:status+=" Restore file unavailable; mode switching blocked until repaired and reconnected."
+        if self.library_error:status+=" Named library unavailable; original file protected."
         if edited:status+=" Unsaved edits."
         elif current is not None and draft==current:status+=" Editor matches controller."
         elif current is not None and draft is not None:status+=" Editor differs from controller."
@@ -663,10 +670,11 @@ class NativePages:
             w.configure(state=("readonly" if key==modes.MODE_KEYS[0] else "normal") if self.s.available() else "disabled")
         available=self.s.available()
         self.update_edit_toolbar()
-        self.mode_save[name].configure(state="normal" if available and draft is not None else "disabled")
-        self.profile_pickers[name].configure(state="readonly" if available else "disabled",values=tuple(sorted(self.library[name],key=str.casefold)))
+        library_available=available and not self.library_error
+        self.mode_save[name].configure(state="normal" if library_available and draft is not None else "disabled")
+        self.profile_pickers[name].configure(state="readonly" if library_available else "disabled",values=tuple(sorted(self.library[name],key=str.casefold)))
         for i,button in enumerate(self.profile_actions[name]):
-            button.configure(state="normal" if available and (i==0 or selected in self.library[name]) else "disabled")
+            button.configure(state="normal" if library_available and (i==0 or selected in self.library[name]) else "disabled")
         live=self.s.live
         can_apply=bool(available and not self.s.cal_busy and active and live.get("verified") and live["inhibit"]==1 and not live["data"][24] and not live["data"][25] and (not live.get("extension") or live["extension"]["gates"]==0) and self.baseline is not None and draft is not None)
         self.mode_apply[name].configure(state="normal" if can_apply else "disabled")
@@ -746,7 +754,8 @@ class NativePages:
     def profile_name_dialog(self,title,initial=""):
         return simpledialog.askstring(title,"Profile name",initialvalue=initial,parent=self.a.root)
     def persist_library(self,library):
-        modes.save_library(self.library_file,library)
+        if self.library_error:raise ValueError("Named library unavailable; repair or move the file, then reconnect")
+        modes.save_library(self.library_file,library,expected=self.library)
         self.library=library
     def choose_library(self,name,profile):
         self.profile_selected[name]=profile;self.profile_names[name].set(profile)

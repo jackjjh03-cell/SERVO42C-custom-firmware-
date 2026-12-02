@@ -340,6 +340,8 @@ class NativeDashboard:
         else:self.run_action("manual-read",fn,False)
         return True
     def apply_mode(self):
+        if self.pages.restore_error:
+            self.app.message.set("Restore profiles unavailable; repair or move the local file and reconnect.");return
         mode=MODE_LABELS.index(self.app.mode_choice.get())
         profiles={k:dict(v) for k,v in self.pages.mode_profiles.items()}
         location=self.pages.mode_file
