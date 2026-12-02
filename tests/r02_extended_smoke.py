@@ -18,7 +18,7 @@ class Fake(Client):
         self.inhibited=True;self.gates=0;self.motion=0;self.lease=0
     def release_inhibit(self,cancel):self.inhibited=False;self.gates=3
     def select_mode(self,m):self.mode=m
-    def start_increment(self,*a):return 16
+    def start_increment(self,*a):self.events.append(("finite",a[:3]));return 16
 
 def main():
     root=tk.Tk();errors=[];root.report_callback_exception=lambda *a:errors.append(a)
@@ -157,6 +157,7 @@ def main():
         assert sum(planner.result["schedule"])==800
         planner.use_native()
         assert a.rate.get()=="5" and pages.ramp.get()=="4"
+        assert pages.jog_kind.get()=="Planned distance" and float(pages.jog_distance.get())==90
         assert not c.writes
         planner.kind.set("Design preview");planner.refresh()
         assert planner.result["kind"]=="design"
@@ -197,6 +198,13 @@ def main():
         assert a.native.pages.trace_canvas.trace_view is not None
         a.native.pages.navigate("Dashboard")
         a.native.motion_choice.set('Jog');a.choose_mode();root.update()
+        assert pages.jog_row.winfo_manager() and pages.jog_distance_entry.winfo_manager() and pages.curve_picker.winfo_manager()
+        a.native.enable();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
+        a.native.move_steps(-1);wait(lambda:a.native.kind=="Move" and a.native.future is None)
+        assert c.events[-1]==("finite",(-90,1,(1,6)))
+        assert not any(op==0xf6 for op,args in c.writes)
+        a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
+        pages.jog_kind.set("Timed lease");a.choose_mode();root.update()
         assert not a.increment_row.winfo_manager() and not a.native.pages.curve_picker.winfo_manager()
         assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()
         assert [a.native.pages.editor_tabs[t] for t in a.native.pages.setup_tabs.tabs()]==['System','OPEN','FOC','UART']

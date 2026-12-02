@@ -264,7 +264,9 @@ class NativeDashboard:
         elif disabled:hint="Output disabled. Settings can be changed; enable the motor when ready."
         elif not d[24]:hint="PC inhibit released; waiting for native EN input or motor readiness."
         else:hint="Motor enabled. Disable before changing mode or settings."
-        a.dashboard_hint.set(hint+" "+hints[selected])
+        if selected==4 and self.pages.jog_kind.get()=="Planned distance":
+            a.dashboard_hint.set(hint+" Planned jog: each direction click runs one finite move using the selected distance, speed and curve.")
+        else:a.dashboard_hint.set(hint+" "+hints[selected])
         self.pages.native_motion_controls(selected,extended,move)
         self.pages.controls(online,disabled,ready)
     def action(self,kind,fn,confirm=None,full=False):
@@ -343,6 +345,12 @@ class NativeDashboard:
     def move_steps(self,direction):
         selected=self.selected_motion()
         if selected<2:return
+        if selected==4 and self.pages.jog_kind.get()=="Planned distance":
+            try:distance=self.pages.planned_jog_values()
+            except ValueError as exc:self.app.message.set(str(exc));return
+            if not (self.live and self.live.get("extension")):
+                self.app.message.set("Planned jog requires native trajectory support.");return
+            self.move(direction*distance);return
         if selected>=3:
             self.start_leased(selected,direction);return
         if self.app.step_increment.get()=="Hold":return

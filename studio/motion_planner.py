@@ -51,7 +51,7 @@ class MotionPlanner:
         self.note=tk.StringVar(value="")
         ttk.Label(self.frame,textvariable=self.note,wraplength=570,justify="left").pack(anchor="w",pady=4)
         actions=ttk.Frame(self.frame);actions.pack(fill="x",pady=3)
-        self.use_button=ttk.Button(actions,text="Use for next move",command=self.use_native)
+        self.use_button=ttk.Button(actions,text="Apply to motion / jog",command=self.use_native)
         self.use_button.pack(side="left")
         self.export_button=ttk.Button(actions,text="Export preview CSV",command=self.export)
         self.export_button.pack(side="left",padx=6)
@@ -103,6 +103,8 @@ class MotionPlanner:
         return (live["data"].get(11),self.pages.s.full.get(3))
     def refresh_if_changed(self):
         if self.geometry()!=self.last_geometry:self.refresh()
+        elif self.pending is None:
+            self.use_button.configure(state="normal" if self.result and self.result["kind"]=="native" and self.can_apply() else "disabled")
     def refresh(self):
         if self.pending is not None:
             self.frame.after_cancel(self.pending);self.pending=None
@@ -122,22 +124,27 @@ class MotionPlanner:
                     self.native_rate.get(),self.native_curve.get(),self.native_ramp.get())
                 p=self.result
                 self.stats.set("Travel: {:.5g} rev  |  Pulses: {:,}  |  Duration: {:,} ticks  |  Peak: {} pulses/tick".format(p["revolutions"],p["pulses"],p["ticks"],p["peak"]))
-                self.note.set("Exact finite pulse schedule; one revolution maximum. Shared ramp = 2^{} ticks (shaped curves). Timing is in native ticks, not verified seconds. Acceleration shows averaged pulse-rate differences. Use copies rate/curve/ramp only.".format(self.native_ramp.get()))
+                self.note.set("Exact finite pulse schedule; one revolution maximum. Shared ramp = 2^{} ticks (shaped curves). Timing is in native ticks, not verified seconds. Acceleration shows averaged pulse-rate differences. Apply copies distance, rate, curve and ramp into planned jog; position moves share rate/curve/ramp.".format(self.native_ramp.get()))
             else:
                 self.result=design_plan(sign*self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get())
                 p=self.result
                 self.stats.set("Time: {:.3f} s  |  Peak: {:.1f} RPM  |  Accel: {:.3f} s  |  Cruise: {:.3f} s  |  Decel: {:.3f} s".format(p["seconds"],p["peak"],p["accel_time"],p["cruise_time"],p["decel_time"]))
                 self.note.set("Design only: independent peak acceleration/deceleration. "+("Smooth velocity ramps; acceleration starts and ends at zero. " if p["curve"]=="S-curve" else "Ideal linear velocity ramps. ")+"Not transferable to current firmware.")
         except (ValueError,TypeError,ArithmeticError) as exc:self.stats.set(str(exc));self.note.set("Preview unavailable.")
-        self.use_button.configure(state="normal" if native and self.result is not None else "disabled")
+        self.use_button.configure(state="normal" if native and self.result is not None and self.can_apply() else "disabled")
         self.export_button.configure(state="normal" if self.result is not None else "disabled")
         self.draw()
+    def can_apply(self):
+        s=self.pages.s
+        return bool(s.live and s.live.get("verified") and s.live.get("extension") and s.available() and not s.hold_active and not s.live["data"].get(25))
     def use_native(self):
         self.refresh()
-        if not self.result or self.result["kind"]!="native":return
+        if not self.result or self.result["kind"]!="native" or not self.can_apply():return
         self.a.rate.set(str(self.native_rate.get()))
         self.pages.curve.set(self.native_curve.get());self.pages.ramp.set(str(self.native_ramp.get()))
-        self.a.message.set("Motion settings copied to Dashboard. The next explicit finite move verifies and applies the curve; no command sent.")
+        self.pages.jog_distance.set(str(self.native_distance.get()))
+        self.pages.jog_kind.set("Planned distance")
+        self.a.message.set("Planned jog distance, speed and curve applied to Dashboard. Select UART and Jog; direction buttons choose direction. No command sent.")
         self.pages.s.controls()
     def export(self):
         self.refresh()

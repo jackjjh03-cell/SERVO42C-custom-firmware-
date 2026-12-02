@@ -62,6 +62,15 @@ class NativePages:
             if isinstance(child,ttk.Label) and child.cget('text') in ('Hold speed (RPM)','Hold: press and release   Steps: click once'):
                 self.old_labels.append((child,child.cget('text')))
                 child.configure(text='Speed (pulses/tick)' if child.cget('text')=='Hold speed (RPM)' else '')
+        self.jog_kind=tk.StringVar(value="Timed lease")
+        self.jog_distance=tk.StringVar(value="90")
+        self.jog_row=ttk.Frame(a.dashboard_motion)
+        ttk.Label(self.jog_row,text="Jog type").pack(side="left")
+        self.jog_picker=ttk.Combobox(self.jog_row,textvariable=self.jog_kind,values=("Timed lease","Planned distance"),state="readonly",width=17)
+        self.jog_picker.pack(side="left",padx=4)
+        self.jog_picker.bind("<<ComboboxSelected>>",lambda _:self.s.controls())
+        self.jog_distance_label=ttk.Label(self.jog_row,text="Distance (deg)")
+        self.jog_distance_entry=ttk.Entry(self.jog_row,textvariable=self.jog_distance,width=10)
         self.motion_row=ttk.Frame(a.dashboard_motion)
         self.speed_label=ttk.Label(self.motion_row,text='Speed (pulses/tick)')
         self.speed_entry=ttk.Entry(self.motion_row,textvariable=a.rate,width=7)
@@ -298,15 +307,31 @@ class NativePages:
         log.pack(fill="both",expand=True);refresh()
     def native_motion_controls(self,selected,extended,move):
         # Repack only when the movement type changes, not on every poll.
-        layout=(selected,extended)
+        planned=selected==4 and extended and self.jog_kind.get()=="Planned distance"
+        finite=selected==2 or planned
+        # Changing the local jog selector never sends a controller command.
+        idle=bool(self.s.available() and not self.s.hold_active and not (self.s.live and self.s.live["data"].get(25)))
+        self.jog_picker.configure(state="readonly" if idle else "disabled")
+        self.jog_distance_entry.configure(state="normal" if idle else "disabled")
+        layout=(selected,extended,planned)
         if getattr(self,"motion_layout",None)==layout:
-            if selected==2:self.ramp_picker.configure(state="readonly" if extended and self.curve.get()!="Constant" else "disabled")
+            if finite:self.ramp_picker.configure(state="readonly" if extended and self.curve.get()!="Constant" else "disabled")
             return
+        if selected==4 and extended:
+            if not self.jog_row.winfo_manager():self.jog_row.pack(fill="x",pady=(0,3),before=self.a.motion_panels[1].master)
+            if planned:
+                self.jog_distance_label.pack(side="left",padx=(8,2))
+                self.jog_distance_entry.pack(side="left",padx=4)
+            else:
+                self.jog_distance_label.pack_forget();self.jog_distance_entry.pack_forget()
+        else:self.jog_row.pack_forget()
         self.motion_layout=layout
         for widget in (self.speed_label,self.speed_entry,self.motion_label,self.lease_entry,self.torque_label,self.torque_entry,
                        self.curve_label,self.curve_picker,self.ramp_label,self.ramp_picker):widget.pack_forget()
-        if selected==2:
+        if finite:
             if not self.motion_row.winfo_manager():self.motion_row.pack(fill="x",pady=(0,5),before=self.a.motion_panels[1].master)
+            if planned:
+                self.speed_label.pack(side="left");self.speed_entry.pack(side="left",padx=4)
             self.curve_label.pack(side="left");self.curve_picker.pack(side="left",padx=4)
             self.ramp_label.pack(side="left",padx=(8,2));self.ramp_picker.pack(side="left",padx=4)
             self.curve_picker.configure(state="readonly" if extended else "disabled")
@@ -475,6 +500,12 @@ class NativePages:
         if kind=="PID trial":
             report=result["action_value"];self.recommendation=report["recommended"]["gains"]
             self.trial_info.set("Baseline: {}\nRecommended native gains: {}\nTrials: {}".format(report["baseline"],self.recommendation,report["trials"]))
+    def planned_jog_values(self):
+        from decimal import Decimal,InvalidOperation
+        try:distance=Decimal(self.jog_distance.get())
+        except InvalidOperation:raise ValueError("Enter a planned jog distance in degrees")
+        if not distance.is_finite() or not 0<distance<=360:raise ValueError("Planned jog distance must be greater than zero and at most 360 degrees")
+        return distance
     def motion_values(self):
         speed=int(self.speed.get());curve=("Constant","Trapezoid","S-curve").index(self.curve.get());shift=int(self.ramp.get())
         if not 1<=speed<=127 or not 0<=shift<=12:raise ValueError("Speed 1–127; ramp 0–12.")

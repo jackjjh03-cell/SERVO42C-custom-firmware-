@@ -29,3 +29,7 @@ Compiled and Python regressions accompany these corrections. The original curren
 ## Next checks
 
 After these regressions pass, measure actual serial response and lease renewal timing, verify a complete OPEN/FOC/UART mode/profile round trip, check the UI's actual direction and Hold behavior, and verify calibration/enable/disable on the bench. The current firmware has limited application flash; keep additions small and prefer PC-side improvements. The compiled model is not a measurement of electrical UART timing or motor behavior.
+
+### Planned jog integration
+
+Baseline: `2ec1ad72032496686feabb69169f9cf3d71f1f56` (published build after precision planner). This increment is Studio-only: planner application selects a finite-distance jog, and the Dashboard dispatches it through the same `start_increment` path as Position. The legacy timed lease remains selectable; no native command handler, motion IRQ, EN logic or factory path changed. The existing firmware accepts profiled finite motion in UART only. OPEN/FOC retain external STEP/DIR; do not bypass the mode checks or switch modes automatically. Independent RPM ramps remain design-only. GUI tests cover local application without writes and reverse finite jog versus timed lease; physical motion remains to be checked on the bench. Revert the Studio integration commit independently if needed.
