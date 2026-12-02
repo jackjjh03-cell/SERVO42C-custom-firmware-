@@ -1,8 +1,5 @@
 # OpenSERVO42C Firmware
 
-> [!WARNING]
-> Experimental firmware. Physical motor operation and electrical behavior of the current build still require verification.
-
 ## Download
 
 - [Current application HEX](r02-development/R02-application.hex)

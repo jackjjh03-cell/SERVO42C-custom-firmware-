@@ -1,8 +1,5 @@
 # OpenSERVO42C
 
-> [!WARNING]
-> This project is experimental and still under development. Automated testing has passed, but the current firmware and Studio have not completed physical motor testing. Do not use this firmware on working machinery.
-
 OpenSERVO42C is custom firmware for the original MKS SERVO42C closed-loop stepper controller, with a desktop application for configuration, motor control, tuning and diagnostics. It builds on the original factory motor-control and encoder calibration routines.
 
 ## Features
@@ -51,6 +48,8 @@ Studio does not enable or write to the controller automatically on connection. I
 | [Bench qualification](docs/factory-candidate-validation.md) | Physical test procedure |
 
 ## Development and support
+
+The project remains under development; physical motor testing of the current build is incomplete.
 
 The firmware is built from a pinned factory reconstruction with project-specific integration changes. Automated verification checks the compiled motor-control behavior, application size, reserved flash boundaries and Studio on Linux and Windows. [View build results](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/runs/46878100883).
 
