@@ -103,6 +103,46 @@ class ExtensionTests(unittest.TestCase):
         c.query=lambda i:255 if i==35 else Client.query(c,i)
         with self.assertRaisesRegex(IOError,"LUT ready=255"):
             read_snapshot(c)
+    def test_identify_retains_discovered_extension_on_timeout(self):
+        from tools.factory_core.factory_studio import FactoryClient
+        c=Client();c.address=0xe0
+        query=c.query;c.query=lambda i:c.address if i==2 else query(i)
+        self.assertEqual(FactoryClient.identify(c),2)
+        self.assertTrue(c.rework)
+        exchange=c.exchange
+        def timeout(op,args,count):
+            if op==0x8d and args==[0xed]:raise IOError("signature timeout")
+            return exchange(op,args,count)
+        c.exchange=timeout
+        self.assertEqual(FactoryClient.identify(c),2)
+        self.assertTrue(c.rework)
+        self.assertFalse(read_snapshot(c)["verified"])
+        self.assertEqual(c.writes,[])
+    def test_finite_motion_checks_native_faults_and_gates_before_dispatch(self):
+        from tools.factory_core.factory_studio import FactoryClient
+        class Finite(Client):
+            start_increment=FactoryClient.start_increment
+            def __init__(self):
+                super().__init__();self.rework=True;self.override={};self.after_profile={}
+            def finite_supported(self):return True
+            def profiles_supported(self):return True
+            def configure_profile(self,*args,**kwargs):
+                self.override.update(self.after_profile)
+            def exchange(self,op,args,count):
+                if op==0x3a:return 1
+                if op==0x8d and args[0] in self.override:return self.override[args[0]]
+                return super().exchange(op,args,count)
+        for selector,value in ((0xed,0xffffffff),(0xf2,1),(0xf3,1),(0xf6,1),(0xf1,1),(0xf1,5)):
+            for after in (False,True):
+                with self.subTest(selector=selector,value=value,after_profile=after):
+                    c=Finite()
+                    (c.after_profile if after else c.override)[selector]=value
+                    with self.assertRaises(ValueError):
+                        c.start_increment(45,3,(1,2),Event())
+                    self.assertEqual(c.writes,[])
+        c=Finite()
+        self.assertEqual(c.start_increment(45,3,(1,2),Event()),400)
+        self.assertEqual(c.writes,[(0xfd,[131,0,0,1,144])])
     def test_motion_and_cancel(self):
         c=Client();cancel=Event();n.leased_motion(c,2,100,-1,False,cancel)
         self.assertEqual(c.writes,[(0xa0,[0,100]),(0xf6,[2])]);n.renew(c,2,-1,cancel)
