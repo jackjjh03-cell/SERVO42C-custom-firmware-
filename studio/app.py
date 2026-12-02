@@ -24,7 +24,7 @@ from . import console
 from .console_ui import ConsolePanel
 from .factory_calibration import load_factory_calibration
 from .recovery_image import prepare_image_file
-from .r02_recovery import prepare_native_image
+from .r02_recovery import prepare_native_image,verify_programmed_files
 from .lut_transfer import LutTransfer
 from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning, config_units
 from .presentation import (MODE_LABELS, MODE_FAMILIES, UART_MODES, MODE_DESCRIPTIONS,
@@ -621,6 +621,8 @@ class Studio:
         self.workspace_buttons["Travel limits"].pack_forget()
         self.recovery_button=ttk.Button(self.sidebar,text="Recovery HEX",command=self.create_recovery_image)
         self.recovery_button.pack(fill="x",pady=(12,2))
+        self.verify_flash_button=ttk.Button(self.sidebar,text="Verify flash readback",command=self.verify_flash_readback)
+        self.verify_flash_button.pack(fill="x",pady=2)
         self.workspace_books=(tabs,advanced_tabs)
         # Show direct destinations instead of duplicate nested navigation.
         advanced_tabs.configure(style="Workspace.TNotebook")
@@ -652,7 +654,7 @@ class Studio:
         self.graph_picker.configure(values=native_graph.VIEWS)
         self.port_picker.configure(state="normal");self.baud_picker.configure(state="readonly");self.address_picker.configure(state="readonly")
         self.disconnect_button.configure(state="disabled");self.connect_button.configure(text="Connect controller")
-        self.recovery_button.configure(state="normal")
+        self.recovery_button.configure(state="normal");self.verify_flash_button.configure(state="normal")
         self.draw_graph()
     def navigate_workspace(self,name):
         if self.native is not None:
@@ -839,7 +841,7 @@ class Studio:
         self.native=NativeDashboard(self,device,opener)
         self.port_picker.configure(state="disabled");self.baud_picker.configure(state="disabled");self.address_picker.configure(state="disabled")
         self.disconnect_button.configure(state="normal");self.connect_button.configure(text="Reconnect")
-        self.recovery_button.configure(state="disabled")
+        self.recovery_button.configure(state="disabled");self.verify_flash_button.configure(state="disabled")
         self.native.start()
 
     def open_factory_core(self):
@@ -2116,6 +2118,23 @@ class Studio:
             except OSError as exc:self.message.set(str(exc));return
             self.message.set("Calibration LUT exported. Not programmed to the controller.")
 
+    def verify_flash_readback(self):
+        if self.native is not None or self.connected or self.future is not None:return
+        if not messagebox.askyesno("Verify programmed flash","Select two matching full pre-flash reads and a full post-flash read of the same board, taken before starting the new firmware. Boot can legitimately modify reserved settings. This is an offline comparison; it does not control the programmer.",parent=self.root):return
+        files=[]
+        for title in ("First pre-flash backup","Second independent pre-flash backup","Post-flash readback before boot"):
+            path=filedialog.askopenfilename(title=title,parent=self.root,filetypes=[("Complete flash read","*.hex *.bin"),("All files","*")])
+            if not path:return
+            files.append(path)
+        try:result=verify_programmed_files(*files)
+        except (ValueError,OSError) as exc:messagebox.showerror("Verification unavailable",str(exc),parent=self.root);return
+        detail="Application mismatched bytes: {}\nReserved-region mismatched bytes: {}\nBuild: {}\nThis verifies stored bytes only, not motor operation.".format(result["application_differences"],result["reserved_differences"],result["integration_commit"])
+        if result["matches"]:
+            self.message.set("Flash readback matches application and original reserved region.")
+            messagebox.showinfo("Flash verification passed",detail,parent=self.root)
+        else:
+            self.message.set("Flash verification failed; do not energize the motor.")
+            messagebox.showerror("Flash verification failed",detail,parent=self.root)
     def create_recovery_image(self):
         if self.native is not None or self.connected or self.future is not None:
             self.message.set("Disconnect and power off before preparing a private R02 recovery file.");return

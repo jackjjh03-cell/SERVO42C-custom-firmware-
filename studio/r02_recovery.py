@@ -16,9 +16,7 @@ CALIBRATED_R02="c35fb73952e6c90da40f493aa45f01e2193b51efd2bfe0d5e32d0694b3dd152b
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
-def make_native_image(first,second,application_hex,manifest):
-    if len(first)!=65536 or first!=second:
-        raise ValueError("Two complete independent reads of the same board must match exactly")
+def verified_application(application_hex,manifest):
     if (manifest.get("upstream_commit")!=UPSTREAM or manifest.get("application_limit")!=LIMIT
         or manifest.get("reserved_start")!=LIMIT or manifest.get("control_model_parity") is not True
         or manifest.get("travel_limits") is not False):
@@ -28,6 +26,35 @@ def make_native_image(first,second,application_hex,manifest):
     app=decode(application_hex.decode("ascii"))
     if digest(app)!=manifest.get("application_sha256"):
         raise ValueError("Application bytes do not match manifest")
+    return app
+
+def verify_programmed(first,second,readback,application_hex,manifest):
+    """Compare complete external readbacks BEFORE boot, not runtime data."""
+    if len(first)!=65536 or first!=second or len(readback)!=65536:
+        raise ValueError("Require two matching independent pre-flash backups and one complete post-flash read")
+    app=verified_application(application_hex,manifest)
+    application_differences=sum(a!=b for a,b in zip(app,readback[:LIMIT]))
+    reserved_differences=sum(a!=b for a,b in zip(first[LIMIT:],readback[LIMIT:]))
+    return {"application_matches":application_differences==0,
+            "reserved_matches":reserved_differences==0,
+            "application_differences":application_differences,
+            "reserved_differences":reserved_differences,
+            "integration_commit":manifest.get("integration_commit"),
+            "matches":not (application_differences or reserved_differences)}
+
+def verify_programmed_files(first_path,second_path,readback_path,firmware_dir=None):
+    paths=list(map(Path,(first_path,second_path,readback_path)))
+    if len({p.resolve() for p in paths})!=3:
+        raise ValueError("Select three distinct independently read files")
+    root=Path(firmware_dir) if firmware_dir else Path(__file__).resolve().parents[1]/"firmware"/"r02-development"
+    raw=(root/"R02-application.hex").read_bytes()
+    manifest=json.loads((root/"R02-BUILD.json").read_text(encoding="utf-8"))
+    return verify_programmed(*(load(p) for p in paths),raw,manifest)
+
+def make_native_image(first,second,application_hex,manifest):
+    if len(first)!=65536 or first!=second:
+        raise ValueError("Two complete independent reads of the same board must match exactly")
+    app=verified_application(application_hex,manifest)
     known={CALIBRATED_R02,manifest.get("factory_application_sha256"),digest(app)}
     if digest(first[:LIMIT]) not in known:
         raise ValueError("Backup application is not the exact stock reference, calibrated baseline or matching R02 build; never reuse MOTOR/BRINGUP data")

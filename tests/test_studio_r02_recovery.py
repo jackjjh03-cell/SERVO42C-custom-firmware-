@@ -4,7 +4,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
-from studio.r02_recovery import make_native_image, prepare_native_image, UPSTREAM
+from studio.r02_recovery import make_native_image, prepare_native_image, verify_programmed, UPSTREAM
 from tools.factory_core.export_application import encode,LIMIT
 from tools.inspect_factory_backup import parse_hex
 
@@ -31,6 +31,17 @@ class NativeRecoveryTests(unittest.TestCase):
         other=bytearray(stock);other[0x7600]=0
         for a,b,r,manifest in ((stock,other,raw,m),(other,other,raw,m),(stock,stock,raw+b" ",m),(stock,stock,raw,dict(m,reserved_start=0x7600))):
             with self.assertRaises(ValueError):make_native_image(a,b,r,manifest)
+    def test_post_flash_verification(self):
+        stock,raw,m=self.fixture()
+        out,_=make_native_image(stock,stock,raw,m)
+        readback=parse_hex(out)
+        self.assertTrue(verify_programmed(stock,stock,readback,raw,m)["matches"])
+        for offset,field in ((300,"application_differences"),(LIMIT,"reserved_differences")):
+            wrong=bytearray(readback);wrong[offset]^=1
+            result=verify_programmed(stock,stock,wrong,raw,m)
+            self.assertFalse(result["matches"])
+            self.assertEqual(result[field],1)
+        with self.assertRaises(ValueError):verify_programmed(stock,stock,readback[:-1],raw,m)
     def test_no_overwrite(self):
         stock,raw,m=self.fixture()
         with tempfile.TemporaryDirectory() as directory:
