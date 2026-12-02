@@ -109,27 +109,40 @@ void render_telemetry(void){
  def native_cal_menu(v):
   cal_menu_calls.append(v.r[0]);v.r[0]=1
  vm.callbacks[addr('factory_calibrate')]=('native calibration',native_cal_menu)
- for table in (0x358,0x4fc):
-  put(vm.ram,0x62c,BASE+table,4);put(vm.ram,0x628,0,1)
+ for table,index in ((0x358,1),(0x4fc,0)):
+  put(vm.ram,0x62c,BASE+table,4);put(vm.ram,0x628,index,1)
   put(vm.ram,0x630,0,4);poll()
-  assert display[-1]==['*Calibrate',' MotType',' Mode'],display[-1]
+  assert display[-1]==(['*Calibrate',' UartBaud',' UartAddr'] if table==0x358 else ['*Calibrate',' MotType',' Mode']),display[-1]
   press(1)
   assert cal_menu_calls[-1]==255
-  assert vm.ram[0x628]==0
+  assert vm.ram[0x628]==index
  assert len(cal_menu_calls)==2
  # All native rows must have a separate NUL and fit the original display.
- for index in range(20):
+ for index in range(6):
   put(vm.ram,0x62c,BASE+0x358,4);put(vm.ram,0x628,index,1);poll()
   assert len(display[-1])==3 and all(len(row)<=10 for row in display[-1])
  vm.callbacks=saved_menu_callbacks
- put(vm.ram,0x628,19,1);put(vm.ram,0x5dd,0,1)
- print('PASS: full Calibrate label in normal and initial-calibration menus, native Enter dispatch and bounded OLED rows.')
- press(0);assert vm.ram[0x628]==20""")
+ # Verify exact visible menu and wrap at Exit, with native callback identity.
+ labels=('Mode','Calibrate','UartBaud','UartAddr','En','Exit')
+ for index,label in enumerate(labels):
+  put(vm.ram,0x62c,BASE+0x358,4);put(vm.ram,0x628,index,1);put(vm.ram,0x630,0,4);poll()
+  assert display[-1][0]=='*'+label,(index,display[-1])
+ press(0);assert vm.ram[0x628]==0
+ # Retain the upstream diagnostic-path test via its internal entry;
+ # ordinary menu navigation no longer exposes the virtual SysInfo row.
+ put(vm.ram,0x628,20,1);poll()
+ print('PASS: six-item controller menu, full Calibrate label, native Enter dispatch and bounded OLED rows.')""")
     # The normal factory menu already has UART items. The restricted
     # calibration/encoder-error tables do not. Map extra rows to the existing
     # factory descriptors; never enlarge or relocate the native RAM tables.
     replace(root,"factory/src/remaining_helpers.c","void render_menu_rows(void) {",
         """__attribute__((used,noinline)) uint32_t studio_menu_row(uint32_t table,unsigned index){
+    if(table==WORK_RAM(0x358u)){
+        /* Keep the original callback descriptors; expose only essentials. */
+        static const uint8_t rows[]={2,0,10,11,5,19};
+        if(index>=sizeof(rows))return 0;
+        return table+20u*rows[index];
+    }
     if(table==WORK_RAM(0x4fcu) && index>=3){
         if(index<5)return WORK_RAM(0x358u)+20u*(index+7u);
         if(index==5)return WORK_RAM(0x358u)+380u;
@@ -151,6 +164,9 @@ void render_menu_rows(void) {""")
         "else {uint32_t row=studio_menu_row(RAM32(MENU_BASE+4),i);if(!row || !RAM8(row))RAM8(MENU_BASE)=0;}")
     replace(root,"factory/src/menu_navigation.c","uint32_t row=RAM32(MENU_BASE+4)+20u*RAM8(MENU_BASE);",
         "uint32_t row=studio_menu_row(RAM32(MENU_BASE+4),RAM8(MENU_BASE));\n        if(!row)return;")
+    replace(root,"factory/src/menu_navigation.c","if(i>20)RAM8(MENU_BASE)=0;","if(i>=6)RAM8(MENU_BASE)=0;")
+    # Keep the diagnostic self-test reachable only through its internal
+    # index; the physical Next button wraps at the six visible entries.
     # Zero baud is the original factory default. Make the development
     # controller reachable after startup, retaining all nonzero saved baud
     # and address choices and the magnet lockout.
@@ -166,7 +182,7 @@ void render_menu_rows(void) {""")
  uart_calls=[]
  for name in ('menu_uart_baud','menu_uart_address'):
   vm.callbacks[addr(name)]=(name,lambda v,n=name:(uart_calls.append((n,v.r[0])),v.r.__setitem__(0,0)))
- for table,first in ((0x358,10),(0x4fc,3),(0x560,2)):
+ for table,first in ((0x358,2),(0x4fc,3),(0x560,2)):
   for idx,name,label in ((first,'menu_uart_baud','*UartBaud'),(first+1,'menu_uart_address','*UartAddr')):
    put(vm.ram,0x62c,BASE+table,4);put(vm.ram,0x628,idx,1);put(vm.ram,0x630,0,4)
    poll();assert display[-1][0]==label,display[-1]
