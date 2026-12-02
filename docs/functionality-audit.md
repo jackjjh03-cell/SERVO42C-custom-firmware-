@@ -17,6 +17,8 @@ Compiled and Python regressions accompany these corrections. The original curren
 
 - Native finite motion now independently validates protection, enable state, calibration/fault state and absence of saved motion before accepting the PC-owned command. The new compiled cases inject invalid readiness while the drive flag still reports enabled.
 
+- Studio-owned microstep changes use the original persistent settings transaction even when reselecting the previous custom value. Standalone factory handling is retained. Compiled UART-to-flash tests check valid and bad-checksum requests, saved settings after reload, native pulse scale and reserved-region preservation in OPEN, FOC and UART.
+
 ## Next checks
 
 After these regressions pass, measure actual serial response and lease renewal timing, verify a complete OPEN/FOC/UART mode/profile round trip, check the UI's actual direction and Hold behavior, and verify calibration/enable/disable on the bench. The current firmware has limited application flash; keep additions small and prefer PC-side improvements. The compiled model is not a measurement of electrical UART timing or motor behavior.

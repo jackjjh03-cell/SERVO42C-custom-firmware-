@@ -243,4 +243,90 @@ def apply(root):
  assert finite(True,17)==1
  w.ram[0x649]=1''')
 
+ # The native alternate-microsteps shortcut only changes RAM and skips
+ # derived pulse-scale calculation. Keep it for standalone legacy
+ # clients, but use the same factory persistent transaction as the
+ # menu for a Studio-owned setting. Do not introduce a new record.
+ r('factory/src/commands.c','''    unsigned steps=v?v:256u;
+    unsigned index=0;''','''    unsigned steps=v?v:256u;
+    if(studio_owned){
+        unsigned alt=(steps&(steps-1u))?steps:0;
+        if(LIVE->microsteps!=steps || LIVE->alternate_microsteps!=alt){
+            copy_runtime_settings();
+            RECORD->runtime.microsteps=(uint16_t)steps;
+            RECORD->runtime.alternate_microsteps=(uint16_t)alt;
+            factory_commit();
+        }
+        return;
+    }
+    unsigned index=0;''')
+ r('tools/test_sysinfo.py'," print('PASS: PC-owned native firmware refuses legacy persistent/endpoint/motion bypasses in every operating mode.')",
+   """ print('PASS: PC-owned native firmware refuses legacy persistent/endpoint/motion bypasses in every operating mode.')
+ # Execute complete serial RX/TX, native menu callbacks, settings record
+ # commit, low-level flash primitives and fresh-boot reload. The upstream
+ # FlashVM models NOR storage, not physical write timing. Keep the motor
+ # chain unpowered (native timer gate bit zero).
+ def settings_board(mode,owned):
+  image=bytearray(flash);image[0x7c00:0x7e00]=b'\\xff'*512
+  v=FlashVM(image,ins,bytearray(8192),{0x4000580c:0,0x40000004:1})
+  v.execute(addr('initialize_factory_data'))
+  v.execute(addr('load_or_initialize_settings'))
+  v.execute(addr('studio_uart_defaults'))
+  v.ram[0x735]=mode;v.ram[owner]=v.ram[latch]=owned
+  return v
+ def setting_packet(v,op,args,bad=False):
+  address=v.read(BASE+0x740,2)
+  body=bytes((address,op,*args))
+  for byte in body+bytes(((sum(body)+int(bad))&255,)):
+   v.mmio[0x40000010]=1;v.mmio[0x40000000]=byte
+   v.execute(addr('uart0_irq'),limit=500000)
+  if bad:
+   assert not v.ram[0x6a9]
+   return None
+  reply=[v.mmio[0x40000000]&255]
+  for _ in range(2):
+   v.mmio[0x40000010]=2;v.execute(addr('uart0_irq'))
+   reply.append(v.mmio[0x40000000]&255)
+  v.mmio[0x40000010]=2;v.execute(addr('uart0_irq'))
+  assert reply[0]==address and reply[2]==(sum(reply[:2])&255),reply
+  return reply[1]
+ for mode in (0,1,2):
+  for owned in (0,1):
+   board=settings_board(mode,owned)
+   # Native current, EN, microsteps and PID gain commands are retained.
+   # Choose values different from factory defaults.
+   for op,args,offset,width,want in (
+    (0x83,[3],0x5e4,2,600),(0x85,[2],0x734,1,2),
+    (0x84,[32],0x72c,2,32),(0xa1,[7,208],0x5ea,2,2000)):
+    before=bytes(board.flash);initial=board.read(BASE+offset,width)
+    assert setting_packet(board,op,args,True) is None
+    assert bytes(board.flash)==before and board.read(BASE+offset,width)==initial
+    assert setting_packet(board,op,args)==1,(mode,owned,op)
+    assert board.read(BASE+offset,width)==want,(mode,owned,op,board.read(BASE+offset,width))
+    reload=FlashVM(board.flash,ins,bytearray(8192),{})
+    reload.execute(addr('load_or_initialize_settings'))
+    assert reload.read(BASE+offset,width)==want,(mode,owned,op)
+    assert reload.ram[0x735]==mode
+    assert not board.ram[0x5e2]
+    assert board.flash[:0x7c00]==before[:0x7c00] and board.flash[0x7e00:]==before[0x7e00:]
+   if owned:
+    assert setting_packet(board,0x84,[37])==1
+    # Onboard selection retains the alternate custom value.
+    board.r[0]=4;board.execute(addr('menu_microsteps'),limit=500000)
+    assert board.read(BASE+0x72c,2)==16
+    assert board.read(BASE+0x72e,2)==37
+    assert setting_packet(board,0x84,[37])==1
+    assert board.read(BASE+0x654,4)==(8192+37//2)//37
+    reload=FlashVM(board.flash,ins,bytearray(8192),{})
+    reload.execute(addr('load_or_initialize_settings'))
+    assert reload.read(BASE+0x72c,2)==37
+    assert setting_packet(board,0x84,[0])==1
+    assert board.read(BASE+0x72c,2)==256
+    count=len(board.operations)
+    assert setting_packet(board,0x84,[0])==1 and len(board.operations)==count
+    reload=FlashVM(board.flash,ins,bytearray(8192),{})
+    reload.execute(addr('load_or_initialize_settings'))
+    assert reload.read(BASE+0x72c,2)==256 and reload.read(BASE+0x72e,2)==0
+ print('PASS: native serial settings persist and reload in every mode, both standalone and Studio-owned; alternate microsteps and derived scale verified.')""")
+
 if __name__=='__main__':apply(Path(sys.argv[1]))

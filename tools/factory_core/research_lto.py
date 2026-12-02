@@ -25,7 +25,7 @@ if (root/"factory/src/factory_profile.c").exists():boundaries.update(control)
 # Preserve the original encoder sampling and calibration commit boundaries
 # for the complete R02 sweep test; no change to their source bodies.
 if (root/"factory/src/calibration_work.c").read_text().find("studio_cal_poll")>=0:
-    boundaries.update({"encoder_trimmed_mean","calibration_record_bounds","factory_apply_uart","uart_configure","peripheral_clock_frequency"})
+    boundaries.update({"encoder_trimmed_mean","calibration_record_bounds","factory_apply_uart","uart_configure","peripheral_clock_frequency","load_or_initialize_settings","menu_microsteps"})
 found=set()
 for path in (root/"factory/src").glob("*.c"):
     body=path.read_text()
