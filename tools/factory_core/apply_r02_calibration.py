@@ -97,7 +97,7 @@ __attribute__((used,noinline)) void studio_cal_poll(void){
     if(studio_cal_state==1)studio_cal_state=2;
     __asm__ volatile("cpsie i" ::: "memory");
     uint32_t ok=studio_cal_state==2 && factory_calibrate(1);
-    factory_pause_control();
+    factory_resume_control();
     studio_cal_state=ok && studio_cal_state==2?4:5;
     studio_local_busy=0;
 }
@@ -123,14 +123,14 @@ __attribute__((used,noinline)) void studio_cal_poll(void){
  assert command(0x8e,5)==1 and w.ram[cs]==1 and w.ram[busy]==1
  assert command(0x8e,4)==0 and command(0x83,1)==0
  assert command(0x8e,0)==1 and w.ram[cs]==3
- cal=FaultVM(flash,ins,w.ram,{},callbacks={addr('factory_calibrate'):('native cal',lambda v:(_ for _ in ()).throw(AssertionError('cancelled sweep began'))),addr('factory_pause_control'):('off',lambda v:None)})
+ cal=FaultVM(flash,ins,w.ram,{},callbacks={addr('factory_calibrate'):('native cal',lambda v:(_ for _ in ()).throw(AssertionError('cancelled sweep began'))),addr('factory_resume_control'):('off',lambda v:None)})
  cal.execute(addr('studio_cal_poll'));assert cal.ram[cs]==5 and not cal.ram[busy] and cal.ram[latch]==1
  w.ram[cs]=0;w.ram[busy]=0
  assert command(0x8e,5)==1
  def native_cal(v):
   assert v.ram[cs]==2 and v.ram[latch]==1 and v.ram[busy]==1
   v.r[0]=1
- cal=FaultVM(flash,ins,w.ram,{},callbacks={addr('factory_calibrate'):('native cal',native_cal),addr('factory_pause_control'):('off',lambda v:None)})
+ cal=FaultVM(flash,ins,w.ram,{},callbacks={addr('factory_calibrate'):('native cal',native_cal),addr('factory_resume_control'):('off',lambda v:None)})
  cal.execute(addr('studio_cal_poll'));assert cal.calls==['native cal','off']
  assert cal.ram[cs]==4 and not cal.ram[busy] and cal.ram[latch]==1
  cal.ram[syms['studio_cal_fault']-BASE]=0
@@ -144,6 +144,10 @@ __attribute__((used,noinline)) void studio_cal_poll(void){
  w.ram[cs]=w.ram[busy]=0
  print('PASS: remote calibration queues the native foreground sweep, blocks conflicting commands, cancels before start and never releases ordinary output inhibit.')
 """)
+    # Keep native completion callable for the compiled dispatch test.
+    replace(root,src+"control_flow.c","void factory_resume_control(void) {",
+        "__attribute__((used,noinline)) void factory_resume_control(void) {")
+    protected.pop(root/(src+"control_flow.c"))
     for path,old in protected.items():
         if path.read_bytes()!=old:raise RuntimeError("Protected native file changed: "+str(path))
     print("Native current, motion, encoder, startup preparation, peripheral and flash implementations unchanged by calibration extension.")

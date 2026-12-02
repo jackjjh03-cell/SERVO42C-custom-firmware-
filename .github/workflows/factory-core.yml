@@ -50,6 +50,7 @@ jobs:
           python3 tools/factory_core/apply_trajectory_research.py "$src" --without-limits
           # Record the protected, already-tested factory implementation before feature additions.
           python3 tools/factory_core/apply_r02_calibration.py "$src"
+          python3 tools/factory_core/apply_r02_oled.py "$src"
           python3 tools/factory_core/research_lto.py "$src" boundary-lto
           test ! -f "$src/factory/src/factory_limits.c"
           cmake -S "$src" -B "$src/build/custom" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
