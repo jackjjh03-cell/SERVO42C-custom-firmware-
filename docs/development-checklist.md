@@ -40,3 +40,5 @@ A checked implementation item does not imply physical qualification. CI must pas
 Studio editor conflict handling: preserve unsaved System drafts across link recovery, distinguish applied controller settings from saved named profiles, and confirm discard on disconnect (software verified; hardware pending).
 
 Resource audit: publish linked flash/RAM reservations and enforce the minimum 2 KiB stack reservation. Actual stack high-water and interrupt timing remain hardware-dependent. Add every-tick PC-versus-C parity for the primary independent ramp scheduler (regression pending).
+
+Physical-unit design conversion: supported native ramp search, quantized command preview and separate Apply implemented (regression pending). Native pulse acceleration is discrete; the displayed weighted-envelope slope is not measured shaft acceleration.

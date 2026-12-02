@@ -1,5 +1,5 @@
 import unittest
-from studio.native_timing import TimingObservation,physical_summary,physical_points,rpm_to_native
+from studio.native_timing import TimingObservation,physical_summary,physical_points,rpm_to_native,design_to_native
 from studio.motion_plan import native_plan
 
 class TimingTests(unittest.TestCase):
@@ -68,3 +68,17 @@ class TimingTests(unittest.TestCase):
         for hz in (0,None,float("nan"),20001):
             with self.assertRaises(ValueError):rpm_to_native(50,25,16,hz)
         self.assertEqual(rpm_to_native(127*60*100/3200,25,16,100)["rate"],127)
+
+    def test_design_conversion(self):
+        for curve in ("Trapezoid","S-curve"):
+            for independent in (False,True):
+                v=design_to_native(.25,60,300,150,curve,25,16,500,independent)
+                self.assertLessEqual(v["peak_rpm"],60)
+                self.assertLessEqual(v["accel_envelope"],300)
+                self.assertLessEqual(v["decel_envelope"],150)
+                if not independent:self.assertEqual(v["ramp"],v["decel"])
+                p=native_plan(v["distance"],25,16,v["rate"],curve,v["ramp"],v["decel"])
+                self.assertEqual(p["pulses"],800)
+                self.assertAlmostEqual(v["seconds"],p["ticks"]/500)
+        for distance,rpm,a,b in ((2,60,300,150),(.25,1,300,150),(.25,60,.000001,.000001)):
+            with self.assertRaises(ValueError):design_to_native(distance,rpm,a,b,"Trapezoid",25,16,500,True)

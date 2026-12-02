@@ -3,7 +3,8 @@ from collections import deque
 from statistics import median
 import math
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
-from tools.factory_core.factory_motion import native_pulse_scale
+from tools.factory_core.factory_motion import native_pulse_scale,plan_increment
+from .motion_plan import native_plan
 
 class TimingObservation:
     def __init__(self):
@@ -86,3 +87,58 @@ def rpm_to_native(requested,geometry,microsteps,confirmed_hz):
     rate=int((rpm/step).to_integral_value(rounding=ROUND_FLOOR))
     if not 1<=rate<=127:raise ValueError("Requested rate outside native range")
     return {"rate":rate,"rpm":float(step*rate),"rpm_per_step":float(step)}
+
+def design_to_native(distance_rev,rpm,accel,decel,curve,geometry,microsteps,hz,independent):
+    """Translate physical design ceilings into a quantized native draft.
+
+    Speed is bounded by the exact integer pulse rate. Accel/decel are
+    bounds on the *weighted command envelope*, not instantaneous pulse
+    jumps, interpolation, measured shaft acceleration or hardware limits.
+    Search the supported power-of-two ramp lengths; no IO or auto-apply.
+    """
+    if not valid_frequency(hz) or curve not in ("Trapezoid","S-curve"):
+        raise ValueError("Confirmed timing and a supported curve are required")
+    if not all(type(v) in (int,float) and math.isfinite(v) and v>0 for v in (distance_rev,rpm,accel,decel)):
+        raise ValueError("Positive finite design values are required")
+    degrees=distance_rev*360
+    if not .001<=degrees<=360 or rpm>1000:
+        raise ValueError("Native design conversion supports 0.001–360 degrees and at most 1000 RPM")
+    _,count=plan_increment(degrees,geometry,microsteps,1)
+    unit=60*hz*native_pulse_scale(geometry,microsteps)/(geometry*65536)
+    max_rate=min(127,math.floor(rpm/unit+1e-12))
+    if max_rate<1:raise ValueError("Requested RPM is below one native pulse per tick")
+    # Native midpoint weights and their largest increment, including
+    # the boundaries at rest and full weight. No ideal cubic assumption.
+    ramps=[]
+    for shift in range(13):
+        length=1<<shift;weights=[0]
+        for i in range(length):
+            u=((2*i+1)<<7)>>shift
+            if curve=="S-curve":
+                x=min(u,256-u);y=x*x>>7;u=y if u<=128 else 256-y
+            weights.append(u)
+        weights.append(256)
+        ramps.append((length,sum(weights[1:-1]),max(b-a for a,b in zip(weights,weights[1:]))))
+    best=None
+    for rate in range(1,max_rate+1):
+        needed=((count+rate-1)//rate)<<8
+        for up,(nu,su,du) in enumerate(ramps):
+            for down,(nd,sd,dd) in enumerate(ramps):
+                if not independent and up!=down:continue
+                weight=su+256*nd-sd
+                cruise=max(0,(needed-weight+255)//256)
+                denom=weight+256*cruise
+                # Command envelope slopes from the actual native weights.
+                a=count*du/denom*unit*hz
+                b=count*dd/denom*unit*hz
+                if a>accel or b>decel:continue
+                key=(nu+nd+cruise,-rate,up+down,up,down)
+                if best is None or key<best[0]:best=(key,rate,up,down,a,b)
+    if best is None:raise ValueError("Requested ramp ceilings cannot be represented by the native exponents at this timing")
+    _,rate,up,down,a,b=best
+    plan=native_plan(degrees,geometry,microsteps,rate,curve,up,down)
+    summary=physical_summary(plan,hz)
+    if summary["peak_rpm"]>rpm+1e-9:raise ValueError("Quantized peak exceeds requested RPM")
+    return {"distance":degrees,"rate":rate,"curve":curve,"ramp":up,"decel":down,
+            "peak_rpm":summary["peak_rpm"],"seconds":summary["seconds"],"accel_envelope":a,"decel_envelope":b,
+            "target_rev":plan["target_revolutions"]}

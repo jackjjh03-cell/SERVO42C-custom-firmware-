@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from . import motion_presets
-from .native_timing import physical_summary,physical_points,valid_frequency,rpm_to_native
+from .native_timing import physical_summary,physical_points,valid_frequency,rpm_to_native,design_to_native
 from .motion_plan import CURVES,DESIGN_CURVES,native_plan,design_plan,parse_control,export_preview
 
 class MotionPlanner:
@@ -80,6 +80,10 @@ class MotionPlanner:
         self.slider(self.design_box,"Max speed (RPM)",self.rpm,1,600,10)
         self.slider(self.design_box,"Accel (RPM/s)",self.accel,1,1200,30)
         self.slider(self.design_box,"Decel (RPM/s)",self.decel,1,1200,30)
+        self.design_convert=ttk.Button(self.design_box,text="Convert to native draft",command=self.convert_design,state="disabled")
+        self.design_convert.pack(anchor="w",pady=4)
+        self.design_conversion_note=tk.StringVar(value="Confirm timing in Native preview first. Conversion uses native weighted ramp envelopes, not measured acceleration.")
+        ttk.Label(self.design_box,textvariable=self.design_conversion_note,wraplength=570).pack(anchor="w")
         self.canvas=tk.Canvas(self.frame,background="#151a21",height=220,highlightthickness=0)
         self.canvas.pack(fill="x",pady=5);self.canvas.bind("<Configure>",lambda _:self.draw())
         self.stats=tk.StringVar(value="")
@@ -212,6 +216,7 @@ class MotionPlanner:
         confirmed=valid_frequency(self.confirmed_hz)
         self.physical_toggle.configure(state="normal" if confirmed else "disabled")
         self.convert_button.configure(state="normal" if confirmed and self.can_apply() else "disabled")
+        self.design_convert.configure(state="normal" if confirmed and self.can_apply() and self.result and self.result["kind"]=="design" else "disabled")
         if confirmed and self.result and self.result["kind"]=="native":
             summary=physical_summary(self.result,self.confirmed_hz)
             self.timing_note.set("Confirmed timing: {:.4g} Hz | Nominal command duration {:.4g} s | Peak {:.4g} RPM. Factory-scaled command, excludes interpolation/settling; not measured shaft response.".format(self.confirmed_hz,summary["seconds"],summary["peak_rpm"]))
@@ -252,12 +257,23 @@ class MotionPlanner:
                 self.result=design_plan(sign*self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get())
                 p=self.result
                 self.stats.set("Time: {:.3f} s  |  Peak: {:.1f} RPM  |  Accel: {:.3f} s  |  Cruise: {:.3f} s  |  Decel: {:.3f} s".format(p["seconds"],p["peak"],p["accel_time"],p["cruise_time"],p["decel_time"]))
-                self.note.set("Design only: independent peak acceleration/deceleration. "+("Smooth velocity ramps; acceleration starts and ends at zero. " if p["curve"]=="S-curve" else "Ideal linear velocity ramps. ")+"Not transferable to current firmware.")
+                self.note.set("Design only: independent peak acceleration/deceleration. "+("Smooth velocity ramps; acceleration starts and ends at zero. " if p["curve"]=="S-curve" else "Ideal linear velocity ramps. ")+"Convert to a quantized native draft after confirming timer frequency; exact pulse graph must be reviewed.")
         except (ValueError,TypeError,ArithmeticError) as exc:self.stats.set(str(exc));self.note.set("Preview unavailable.")
         self.use_button.configure(state="normal" if native and self.result is not None and self.can_apply_native() else "disabled")
         self.export_button.configure(state="normal" if self.result is not None else "disabled")
         self.refresh_timing()
         self.draw()
+    def convert_design(self):
+        self.refresh()
+        if not self.result or self.result["kind"]!="design" or not valid_frequency(self.confirmed_hz) or not self.can_apply():return
+        try:
+            values=design_to_native(self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get(),
+                                    *self.confirmed_geometry,self.confirmed_hz,self.pages.independent_ramps())
+        except (ValueError,TypeError,ArithmeticError) as exc:self.design_conversion_note.set(str(exc));return
+        detail="Native rate {} | accel 2^{} / decel 2^{} ticks | actual quantized peak {:.4g} RPM | {:.4g} s | factory-scaled travel {:.5g} rev. Weighted ramp envelopes {:.4g} / {:.4g} RPM/s, not instantaneous pulse acceleration or measured motion. Review and Apply; no command sent.".format(values["rate"],values["ramp"],values["decel"],values["peak_rpm"],values["seconds"],values["target_rev"],values["accel_envelope"],values["decel_envelope"])
+        self.kind.set("Native preview");self.preset_name.set("")
+        self.set_preset({key:values[key] for key in ("distance","rate","curve","ramp","decel")})
+        self.physical_axes.set(True);self.draw();self.preset_note.set(detail)
     def can_apply(self):
         s=self.pages.s
         return bool(s.live and s.live.get("verified") and s.live.get("extension") and s.available() and not s.hold_active and not s.live["data"].get(25))
