@@ -52,7 +52,9 @@ def main():
         assert a.dashboard_motion.winfo_ismapped()
         assert not c.writes
         assert a.metric_vars[0].get()=="1.000 rev" or a.metric_vars[0].get()=="1.000 rev"
-        assert a.metric_vars[1].get()=="—" and a.metric_vars[4].get()=="—"
+        assert a.metric_vars[1].get()=="—" and a.metric_vars[4].get()=="0 raw"
+        assert a.baud_picker.cget("state")=="disabled" and a.address_picker.cget("state")=="disabled"
+        assert "Load" not in a.graph_picker.cget("values")
         assert not a.workspace_buttons["Travel limits"].winfo_manager()
         a.native.pages.navigate("Motor setup");root.update()
         assert a.native.pages.frames["Motor setup"].winfo_ismapped()
@@ -76,6 +78,8 @@ def main():
         wait(lambda:a.native is None)
         assert c.port.closed
         assert str(a.workspace_buttons["Motor setup"].cget("state"))=="normal"
+        assert a.baud_picker.cget("state")=="readonly" and a.address_picker.cget("state")=="readonly"
+        assert not a.workspace_buttons["Travel limits"].winfo_manager()
         a.worker.shutdown(wait=True)
     root.destroy()
     print("PASS: pinned R02 connection in full dashboard; no motion or write on connect; verified Disable, clean close and independent UI retained.")

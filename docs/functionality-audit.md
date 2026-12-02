@@ -22,6 +22,8 @@ Compiled and Python regressions accompany these corrections. The original curren
 - Guarded setting writes require actual PC inhibit and (on the current extension) closed PWM gates, not simply an idle UART drive. Capture reads a fresh complete configuration; temporary tuning recommendations are copied only into the active UART profile.
 - Continuous velocity polling shortens the idle gap between snapshots and refuses unrelated serial operations. Uncertain feedback or a failed owned motion/enable transaction cancels renewal and queues a single Disable without retrying motion. Standalone read-only sessions are not stopped automatically.
 
+- Studio presents connection baud/address inline and keeps native controls on their own pages. Position speed/curve/ramp are on the Dashboard; Live graphs is a shared expanded trace with real units, missing-sample gaps, native demand and ADC channels. Unsupported load and travel-limit controls are not presented in the active native workspace.
+
 ## Next checks
 
 After these regressions pass, measure actual serial response and lease renewal timing, verify a complete OPEN/FOC/UART mode/profile round trip, check the UI's actual direction and Hold behavior, and verify calibration/enable/disable on the bench. The current firmware has limited application flash; keep additions small and prefer PC-side improvements. The compiled model is not a measurement of electrical UART timing or motor behavior.

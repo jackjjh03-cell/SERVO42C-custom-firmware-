@@ -10,7 +10,8 @@ from tkinter import ttk, messagebox, filedialog, simpledialog
 from . import protocol as p
 from .client import ControllerClient, MODE_NAMES, LinkError, DeviceRejected, WRITE_FORMATS, NO_PAYLOAD
 from .session import probe
-from .r02_dashboard import NativeDashboard, open_r02
+from .r02_dashboard import NativeDashboard, open_r02, NATIVE_BAUDS, NATIVE_ADDRESSES
+from . import native_graph
 from . import preferences
 from .tuning import analyze
 from .tuning_trials import PROFILES, rank_trials
@@ -115,13 +116,21 @@ class Studio:
         self.factory_window=None
         self.native=None
         self.native_opener=native_opener
-        self.native_baud=tk.StringVar(value="115200")
-        self.native_address=tk.StringVar(value="E0")
-        ttk.Button(bar,text="UART settings",command=self.native_uart_settings).pack(side="left",padx=4)
-        ttk.Button(bar, text="Connect controller", command=self.connect_native, style="Primary.TButton").pack(side="left")
-        ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
-        ttk.Button(bar, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
-        ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
+        self.native_baud=tk.StringVar(value=prefs.get("baud","115200"))
+        self.native_address=tk.StringVar(value=prefs.get("address","E0"))
+        ttk.Label(bar,text="Baud").pack(side="left",padx=(8,2))
+        self.baud_picker=ttk.Combobox(bar,textvariable=self.native_baud,values=NATIVE_BAUDS,state="readonly",width=9)
+        self.baud_picker.pack(side="left",padx=3)
+        ttk.Label(bar,text="Address").pack(side="left",padx=(6,2))
+        self.address_picker=ttk.Combobox(bar,textvariable=self.native_address,values=NATIVE_ADDRESSES,state="readonly",width=4)
+        self.address_picker.pack(side="left",padx=3)
+        connection_bar=ttk.Frame(root,padding=(10,0,10,5));connection_bar.pack(fill="x")
+        self.connect_button=ttk.Button(connection_bar,text="Connect controller",command=self.connect_native,style="Primary.TButton")
+        self.connect_button.pack(side="left")
+        self.disconnect_button=ttk.Button(connection_bar,text="Disconnect",command=self.disconnect)
+        self.disconnect_button.pack(side="left",padx=4)
+        ttk.Label(connection_bar,textvariable=self.connection_text).pack(side="left",padx=10)
+        ttk.Button(connection_bar,text="Disable output",command=self.disable,style="Stop.TButton").pack(side="right")
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
         footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
         ttk.Label(footer,textvariable=self.message,wraplength=560).pack(side="left",fill="x",expand=True)
@@ -135,7 +144,20 @@ class Studio:
         style.layout("Workspace.TNotebook.Tab",[])
         tabs = ttk.Notebook(root,style="Workspace.TNotebook"); tabs.pack(side="left",fill="both", expand=True, padx=8, pady=5)
         self.workspace_book=tabs
-        monitor = ttk.Frame(tabs, padding=12); tabs.add(monitor, text="Dashboard")
+        # The dashboard must remain reachable on short Windows displays.
+        dashboard_page=ttk.Frame(tabs);tabs.add(dashboard_page,text="Dashboard")
+        dashboard_scroll=tk.Canvas(dashboard_page,background="#20252d",highlightthickness=0)
+        dashboard_bar=ttk.Scrollbar(dashboard_page,orient="vertical",command=dashboard_scroll.yview)
+        dashboard_bar.pack(side="right",fill="y");dashboard_scroll.pack(side="left",fill="both",expand=True)
+        dashboard_scroll.configure(yscrollcommand=dashboard_bar.set)
+        monitor=ttk.Frame(dashboard_scroll,padding=10)
+        dashboard_window=dashboard_scroll.create_window((0,0),window=monitor,anchor="nw")
+        def dashboard_size(event=None):
+            dashboard_scroll.itemconfigure(dashboard_window,width=max(1,dashboard_scroll.winfo_width()),
+                height=max(dashboard_scroll.winfo_height(),monitor.winfo_reqheight()))
+            dashboard_scroll.configure(scrollregion=dashboard_scroll.bbox("all"))
+        monitor.bind("<Configure>",dashboard_size);dashboard_scroll.bind("<Configure>",dashboard_size)
+        self.dashboard_scroll=dashboard_scroll
         self.status_text = tk.StringVar(value="No controller data")
         self.device_version=None
         self.mode_family=tk.StringVar(value="FOC")
@@ -160,7 +182,7 @@ class Studio:
         ttk.Label(modebar,text="Mode").pack(side="left")
         self.mode_picker=ttk.Combobox(modebar,textvariable=self.mode_choice,values=MODE_LABELS,state="readonly",width=21)
         self.mode_picker.pack(side="left",padx=4);self.mode_picker.bind("<<ComboboxSelected>>",self.choose_mode)
-        self.apply_mode_button=ttk.Button(modebar,text="Apply",command=self.apply_operating_mode)
+        self.apply_mode_button=ttk.Button(modebar,text="Switch mode",command=self.apply_operating_mode)
         self.apply_mode_button.pack(side="left")
         self.save_mode_button=ttk.Button(modebar,text="Save mode",command=lambda:self.apply_operating_mode(True))
         self.save_mode_button.pack(side="left",padx=4)
@@ -222,7 +244,8 @@ class Studio:
         refbar=ttk.Frame(self.dashboard_motion);refbar.pack(fill="x",pady=(3,0))
         self.zero_button=ttk.Button(refbar,text="Set zero",command=self.zero_position)
         self.zero_button.pack(side="left")
-        ttk.Button(refbar,text="Acknowledge fault",command=lambda:self.command(p.ACK)).pack(side="left",padx=4)
+        self.dashboard_ack=ttk.Button(refbar,text="Acknowledge fault",command=lambda:self.command(p.ACK))
+        self.dashboard_ack.pack(side="left",padx=4)
         ttk.Label(refbar,textvariable=self.active_mode).pack(side="right")
         ttk.Label(self.dashboard_motion,textvariable=self.dashboard_hint,wraplength=650,foreground="#92c6f4").pack(anchor="w",pady=(3,0))
         metrics=ttk.Frame(monitor);metrics.pack(fill="x",pady=(0,8))
@@ -231,7 +254,8 @@ class Studio:
             metrics.columnconfigure(i,weight=1,uniform="metric")
             tile=ttk.Frame(metrics,style="Metric.TFrame",padding=8)
             tile.grid(row=0,column=i,sticky="nsew",padx=(0,4))
-            ttk.Label(tile,text=label,style="MetricLabel.TLabel").pack(anchor="w")
+            metric_label=ttk.Label(tile,text=label,style="MetricLabel.TLabel");metric_label.pack(anchor="w")
+            if i==4:self.demand_label=metric_label
             var=tk.StringVar(value="—");self.metric_vars.append(var)
             ttk.Label(tile,textvariable=var,style="MetricValue.TLabel").pack(anchor="w")
         # Full native status remains in Diagnostics/report, not repeated here.
@@ -251,11 +275,13 @@ class Studio:
         ttk.Button(quick,text="Calibrate motor",command=self.open_calibration,style="Primary.TButton").pack(side="left")
         ttk.Button(quick,text="Diagnostics",command=lambda:self.navigate_workspace("Diagnostics")).pack(side="left",padx=4)
         ttk.Button(quick,text="Motor setup",command=lambda:self.navigate_workspace("Motor setup")).pack(side="left",padx=4)
-        self.native_report_button=ttk.Button(quick,text="Copy R02 report",command=lambda:self.copy_diagnostics())
-        self.native_save_button=ttk.Button(quick,text="Save R02 report",command=lambda:self.copy_diagnostics(True))
+        self.quick_bar=quick
+        self.native_report_button=ttk.Button(quick,text="Copy report",command=lambda:self.copy_diagnostics())
+        self.native_save_button=ttk.Button(quick,text="Save report",command=lambda:self.copy_diagnostics(True))
         unit_bar=ttk.Frame(monitor);unit_bar.pack(fill="x",pady=5)
         self.display_unit=tk.StringVar(value="Revolutions");self.travel_per_rev=tk.StringVar(value="")
-        ttk.Label(unit_bar,text="Display units").pack(side="left")
+        self.unit_bar=unit_bar
+        ttk.Label(unit_bar,text="Position units").pack(side="left")
         unit_menu=ttk.Combobox(unit_bar,textvariable=self.display_unit,values=units.UNITS,state="readonly",width=14)
         unit_menu.pack(side="left",padx=4);unit_menu.bind("<<ComboboxSelected>>",lambda _:self.update_units())
         ttk.Label(unit_bar,text="Travel per motor rev (mm)").pack(side="left",padx=4)
@@ -264,21 +290,24 @@ class Studio:
         self.unit_text=tk.StringVar(value="Monitor units are independent of motion inputs. CSV uses counts.")
 
         graph_bar=ttk.Frame(monitor);graph_bar.pack(fill="x",pady=4)
-        self.graph_view=tk.StringVar(value=prefs["graph_view"])
+        self.graph_view=tk.StringVar(value=prefs["graph_view"] if prefs["graph_view"] in native_graph.VIEWS else "Drive demand")
         self.graph_range=tk.StringVar(value=prefs["graph_range"])
         self.graph_paused=tk.BooleanVar(value=False);self.frozen_history=[]
-        for var,options in ((self.graph_view,preferences.VIEWS),(self.graph_range,preferences.RANGES)):
-            picker=ttk.Combobox(graph_bar,textvariable=var,values=options,state="readonly",width=14)
+        for var,options in ((self.graph_view,native_graph.VIEWS),(self.graph_range,preferences.RANGES)):
+            picker=ttk.Combobox(graph_bar,textvariable=var,values=options,state="readonly",width=16)
             picker.pack(side="left",padx=3);picker.bind("<<ComboboxSelected>>",lambda _:self.draw_graph())
+        self.graph_picker=next(w for w in graph_bar.winfo_children() if isinstance(w,ttk.Combobox))
         ttk.Checkbutton(graph_bar,text="Freeze graph",variable=self.graph_paused,command=self.toggle_graph).pack(side="left",padx=5)
         ttk.Button(graph_bar,text="Clear history",command=self.clear_history).pack(side="left")
-        self.graph = tk.Canvas(monitor, background="#151a21", highlightthickness=0, height=130)
+        self.graph = tk.Canvas(monitor, background="#151a21", highlightthickness=0, height=190)
         self.graph.pack(fill="both", expand=True, pady=3)
         self.graph.bind("<Configure>", lambda _: self.draw_graph())
         self.graph.bind("<Map>", lambda _: self.draw_graph())
         self.graph_caption=tk.StringVar(value="Position · counts")
         ttk.Label(monitor,textvariable=self.graph_caption).pack(anchor="w")
-        ttk.Button(monitor, text="Export recent samples to CSV", command=self.export_csv).pack(anchor="w", pady=5)
+        graph_actions=ttk.Frame(monitor);graph_actions.pack(fill="x",pady=3)
+        ttk.Button(graph_actions,text="Open live graphs",command=lambda:self.navigate_workspace("Response trace")).pack(side="left")
+        ttk.Button(graph_actions,text="Export CSV",command=self.export_csv).pack(side="left",padx=4)
         settings = ttk.Frame(tabs, padding=8); tabs.add(settings,text="Motor setup")
         # Single scrollable configuration view; common motor controls first.
         bar=ttk.Frame(settings);bar.pack(fill="x",pady=(0,5))
@@ -572,7 +601,7 @@ class Studio:
         self.lut_progress.pack(side="left",fill="x",expand=True,padx=5)
         # Direct navigation retains the original tab groups for familiar access.
         self.workspace_routes={
-            "Dashboard":(tabs,monitor,None,None),
+            "Dashboard":(tabs,dashboard_page,None,None),
             "Motor setup":(tabs,settings,None,None),
             "PID tuning":(tabs,tuning_page,tune_tabs,pid_panel),
             "Response trace":(tabs,tuning_page,tune_tabs,tuning),
@@ -583,21 +612,46 @@ class Studio:
         }
         self.workspace_buttons={}
         for name in self.workspace_routes:
-            button=ttk.Button(self.sidebar,text=name,width=15,command=lambda n=name:self.navigate_workspace(n))
+            button=ttk.Button(self.sidebar,text="Live graphs" if name=="Response trace" else name,width=15,command=lambda n=name:self.navigate_workspace(n))
             button.pack(fill="x",pady=2);self.workspace_buttons[name]=button
+        self.workspace_buttons["Travel limits"].pack_forget()
+        self.recovery_button=ttk.Button(self.sidebar,text="Recovery HEX",command=self.create_recovery_image)
+        self.recovery_button.pack(fill="x",pady=(12,2))
         self.workspace_books=(tabs,advanced_tabs)
         # Show direct destinations instead of duplicate nested navigation.
         advanced_tabs.configure(style="Workspace.TNotebook")
 
         self.refresh_workspace()
+        self.native_disconnected_ui()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(50, self.pump)
         self.next_poll = 0
         self.refresh_ports()
 
+    def native_disconnected_ui(self):
+        if self.native is not None or self.connected:return
+        self.workspace_book.select(self.workspace_routes["Dashboard"][1])
+        self.mode_picker.configure(values=("OPEN","FOC","UART"),state="disabled")
+        self.mode_choice.set("FOC")
+        self.save_mode_button.pack_forget()
+        self.apply_mode_button.configure(text="Switch mode",state="disabled")
+        self.dashboard_enable.configure(text="Enable motor",state="disabled")
+        self.dashboard_ack.configure(state="disabled")
+        self.increment_row.pack_forget()
+        for panel in self.motion_panels.values():panel.grid_remove()
+        self.active_mode.set("No controller connected")
+        self.dashboard_hint.set("Select the COM port, baud and address above, then Connect controller. Connecting does not change motor settings.")
+        self.demand_label.configure(text="Drive demand")
+        self.graph_picker.configure(values=native_graph.VIEWS)
+        self.port_picker.configure(state="normal");self.baud_picker.configure(state="readonly");self.address_picker.configure(state="readonly")
+        self.disconnect_button.configure(state="disabled");self.connect_button.configure(text="Connect controller")
+        self.recovery_button.configure(state="normal")
+        self.draw_graph()
     def navigate_workspace(self,name):
         if self.native is not None:
             self.native.pages.navigate(name);return
+        if not self.connected and name!="Dashboard":
+            self.message.set("Connect the controller to open "+("Live graphs" if name=="Response trace" else name)+". Use Recovery HEX for offline recovery.");return
         self.cancel_dashboard_press()
         if self.recovery=="Diagnostic firmware" and name!="Diagnostics":return
         book,page,subbook,subpage=self.workspace_routes[name]
@@ -776,6 +830,9 @@ class Studio:
             baud=int(self.native_baud.get());address=int(self.native_address.get(),16)
             opener=lambda port:open_r02(port,baud,address)
         self.native=NativeDashboard(self,device,opener)
+        self.port_picker.configure(state="disabled");self.baud_picker.configure(state="disabled");self.address_picker.configure(state="disabled")
+        self.disconnect_button.configure(state="normal");self.connect_button.configure(text="Reconnect")
+        self.recovery_button.configure(state="disabled")
         self.native.start()
 
     def open_factory_core(self):
@@ -1564,7 +1621,7 @@ class Studio:
         self.encoder_dial.create_oval(36,36,42,42,fill="#aebccd",outline="")
 
     def update_units(self):
-        if self.native is not None:self.native.units();return
+        if self.native is not None:self.native.units();self.native.graph();return
         if not self.snapshot:
             for var in self.metric_vars: var.set("—")
             self.unit_text.set("No current position data. Graph and CSV use counts.");return
@@ -1797,6 +1854,7 @@ class Studio:
 
     def open_calibration(self):
         if self.native is not None:self.native.pages.navigate('Calibration');return
+        if not self.connected:self.message.set("Connect the controller to access calibration. Initial calibration is done onboard.");return
         tabs,advanced,book,page=self.calibration_page
         tabs.select(advanced);book.select(page)
         if self.connected:self.check_calibration()
@@ -2309,7 +2367,12 @@ class Studio:
     def draw_graph(self):
         if self.native is not None:self.native.graph();return
         canvas=self.graph;canvas.delete("all")
-        view=self.graph_view.get();seconds=int(self.graph_range.get().split()[0])
+        if not self.connected:
+            self.graph_caption.set("Live graphs appear after connection.")
+            canvas.create_text(12,12,text="Connect the controller to start recording.",fill="#b4c0ce",anchor="nw");return
+        view=self.graph_view.get()
+        if view not in preferences.VIEWS:view="Position"
+        seconds=int(self.graph_range.get().split()[0])
         history=self.frozen_history if self.graph_paused.get() else self.history
         rows,series=preferences.graph_series(history,seconds,view)
         unit={"Position":"counts","Error":"counts","Speed":"counts/s","Load":"%"}[view]
@@ -2352,7 +2415,7 @@ class Studio:
         if self.cal_active:self.stop_calibration()
         if self.lut_active:self.abort_lut()
         try:
-            preferences.save(self.preferences_path,{"port":self.port.get(),"graph_range":self.graph_range.get(),"graph_view":self.graph_view.get()})
+            preferences.save(self.preferences_path,{"port":self.port.get(),"baud":self.native_baud.get(),"address":self.native_address.get(),"graph_range":self.graph_range.get(),"graph_view":self.graph_view.get()})
         except OSError as exc:
             messagebox.showwarning("Preferences",str(exc))
         self.cancel_trial.set()

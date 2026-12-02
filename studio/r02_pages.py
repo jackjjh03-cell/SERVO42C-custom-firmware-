@@ -8,7 +8,8 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,validate_configuration,profile_text,parse_profile,FIELDS,show
 from tools.factory_core.factory_tuning import PROFILES,run_trials
-from . import r02_mode_profiles as modes
+from . import r02_mode_profiles as modes, native_graph
+from . import preferences
 
 class NativePages:
     def __init__(self,session):
@@ -28,6 +29,9 @@ class NativePages:
         self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={};self.mode_save={}
         self.mode_seeded=False
         self.original_graph_caption=a.graph_caption.get()
+        self.quick_children=[(w,w.pack_info()) for w in a.quick_bar.winfo_children() if w.winfo_manager()]
+        for w,_ in self.quick_children:w.pack_forget()
+        self.system_displays={}
         # Native labels in the existing dashboard, restoring the archived UI
         # unchanged when the R02 session closes.
         self.old_labels=[]
@@ -42,6 +46,11 @@ class NativePages:
         self.lease_entry=ttk.Entry(self.motion_row,textvariable=a.lease,width=7)
         self.torque_label=ttk.Label(self.motion_row,text='Raw demand (1–1000)')
         self.torque_entry=ttk.Entry(self.motion_row,textvariable=a.torque,width=7)
+        self.curve_label=ttk.Label(self.motion_row,text="Motion profile")
+        self.curve_picker=ttk.Combobox(self.motion_row,textvariable=self.curve,values=("Constant","Trapezoid","S-curve"),state="readonly",width=12)
+        self.ramp_label=ttk.Label(self.motion_row,text="Ramp (2^n ticks)")
+        self.ramp_picker=ttk.Combobox(self.motion_row,textvariable=self.ramp,values=tuple(str(i) for i in range(13)),state="readonly",width=4)
+        self.curve_picker.bind("<<ComboboxSelected>>",lambda _:self.s.controls())
         a.lease.set('100');a.torque.set('100')
         # Put the native controls in the same sidebar and main notebook,
         # not an overlay replacing the original Studio.
@@ -56,6 +65,7 @@ class NativePages:
         system=ttk.Frame(self.setup_tabs,padding=6);self.setup_tabs.add(system,text="System")
         self.system_status=tk.StringVar(value="Reading controller…")
         ttk.Label(system,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
+        ttk.Label(system,text="Shared controller settings. Disable output to apply changes; UART baud and address are set on the controller OLED and matched in the connection bar.",wraplength=620).pack(anchor="w",pady=(0,4))
         modebar=ttk.Frame(system);modebar.pack(fill="x",pady=4)
         ttk.Label(modebar,text="Operating mode").pack(side="left")
         self.system_mode=ttk.Combobox(modebar,textvariable=a.mode_choice,values=modes.MODES,width=12,state="readonly")
@@ -72,18 +82,18 @@ class NativePages:
         for row,key in enumerate(modes.SYSTEM_KEYS):self.field(motor,row,key,key)
         buttons=ttk.Frame(system);buttons.pack(fill="x",pady=6)
         self.button(buttons,"Apply system settings",self.apply,True)
-        self.button(buttons,"Reload",self.reload)
+        self.refresh_settings=self.button(buttons,"Read current settings",self.reload)
         for index,name in enumerate(modes.MODES):
             frame=ttk.Frame(self.setup_tabs,padding=8);self.setup_tabs.add(frame,text=name)
             state=tk.StringVar(value="No saved profile");self.mode_status[name]=state
             ttk.Label(frame,textvariable=state,wraplength=620).pack(anchor="w",pady=4)
-            ttk.Label(frame,text="Stored on this PC. Capture actual values from the active mode, edit and save, or apply while that mode is active and disabled.",wraplength=620).pack(anchor="w",pady=4)
+            ttk.Label(frame,text="Read the active controller values, edit this profile, then Apply to controller. Save profile keeps changes on this PC for the next mode switch. Current is a native index; gains and PWM use native raw units.",wraplength=620).pack(anchor="w",pady=4)
             fields=ttk.Frame(frame);fields.pack(anchor="w")
             self.mode_vars[name]={}
             for row,key in enumerate(modes.MODE_KEYS):
                 var=tk.StringVar(value=str(self.mode_profiles.get(name,{}).get(key,"")))
                 self.mode_vars[name][key]=var
-                label="Current index (×200 nominal mA)" if key.startswith("Current index") else key
+                label="Motor current (index 0–12)" if key.startswith("Current index") else key
                 ttk.Label(fields,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=3)
                 ttk.Entry(fields,textvariable=var,width=14).grid(row=row,column=1,sticky="w",padx=4,pady=3)
             row=ttk.Frame(frame);row.pack(fill="x",pady=6)
@@ -92,15 +102,23 @@ class NativePages:
             self.mode_apply[name]=self.button(row,"Apply to controller",lambda n=name:self.apply_mode_profile(n))
             self.update_mode_status(name)
         if self.mode_error:self.a.message.set("Local profile file not loaded: "+self.mode_error)
-        motion=ttk.LabelFrame(self.frames["Response trace"],text="Native motion profile",padding=8);motion.pack(fill="x")
-        for row,(label,var,options) in enumerate((("Speed (pulses / native tick)",self.speed,None),("Curve",self.curve,("Constant","Trapezoid","S-curve")),("Ramp (power-of-two ticks)",self.ramp,None))):
-            ttk.Label(motion,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=4)
-            w=ttk.Combobox(motion,textvariable=var,values=options,state="readonly") if options else ttk.Entry(motion,textvariable=var)
-            w.grid(row=row,column=1,sticky="ew",padx=4,pady=4)
-        ttk.Label(motion,textvariable=self.profile_info,wraplength=650).grid(row=3,column=0,columnspan=2,sticky="w")
-        ttk.Label(self.frames["Response trace"],text="Dashboard plots live position, following error and estimated speed. Export raw samples for analysis.",wraplength=650).pack(anchor="w",pady=8)
-        self.button(self.frames["Response trace"],"Dashboard graph",lambda:self.navigate("Dashboard"))
-        self.button(self.frames["Response trace"],"Export samples",session.export)
+        trace=self.frames["Response trace"]
+        ttk.Label(trace,text="Live graphs",style="Heading.TLabel").pack(anchor="w")
+        graphbar=ttk.Frame(trace);graphbar.pack(fill="x",pady=5)
+        for var,options in ((a.graph_view,native_graph.VIEWS),(a.graph_range,preferences.RANGES)):
+            pick=ttk.Combobox(graphbar,textvariable=var,values=options,state="readonly",width=16)
+            pick.pack(side="left",padx=3);pick.bind("<<ComboboxSelected>>",lambda _:session.graph())
+        ttk.Checkbutton(graphbar,text="Freeze",variable=a.graph_paused,command=session.freeze).pack(side="left",padx=4)
+        ttk.Button(graphbar,text="Clear",command=session.clear).pack(side="left",padx=3)
+        ttk.Button(graphbar,text="Export CSV",command=session.export).pack(side="left",padx=3)
+        self.trace_caption=tk.StringVar(value="Waiting for samples")
+        ttk.Label(trace,textvariable=self.trace_caption,wraplength=680).pack(anchor="w",pady=4)
+        self.trace_canvas=tk.Canvas(trace,background="#151a21",highlightthickness=0,height=300)
+        self.trace_canvas.pack(fill="both",expand=True)
+        self.trace_canvas.bind("<Configure>",lambda _:session.graph())
+        self.trace_canvas.bind("<Map>",lambda _:session.graph())
+        ttk.Label(trace,text="Host-sampled data, not control-loop oscilloscope traces. Missing samples are shown as gaps. Position units follow the dashboard. Demand and ADC feedback are raw, not calibrated torque or current.",wraplength=680).pack(anchor="w",pady=6)
+        ttk.Button(trace,text="Back to dashboard",command=lambda:self.navigate("Dashboard")).pack(anchor="w")
         tune=self.frames["PID tuning"]
         ttk.Label(tune,text="Native PID tuning (Q9)",style="Heading.TLabel").pack(anchor="w")
         ttk.Label(tune,text="Bounded forward/reverse trials of the factory position loop. Temporary gains roll back on Disable. Recommended gains are not saved automatically.",wraplength=650).pack(anchor="w",pady=8)
@@ -112,7 +130,7 @@ class NativePages:
         cal=self.frames["Calibration"]
         ttk.Label(cal,text="Factory encoder calibration",style="Heading.TLabel").pack(anchor="w")
         ttk.Label(cal,textvariable=self.cal_info,wraplength=650).pack(anchor="w",pady=8)
-        ttk.Label(cal,text="The successful R02 sweep and board-specific LUT remain unchanged. Initial calibration is performed using the controller menu before UART startup. Do not import another board's LUT.",wraplength=650).pack(anchor="w")
+        ttk.Label(cal,text="Initial calibration is performed on the controller before UART startup. Studio uses the same native sweep. Do not import another board's LUT.",wraplength=650).pack(anchor="w")
         self.cal_progress=tk.IntVar(value=0)
         ttk.Progressbar(cal,maximum=400,variable=self.cal_progress,length=350).pack(anchor='w',pady=4)
         self.cal_start=self.button(cal,'Start native calibration',session.start_calibration,True)
@@ -129,7 +147,7 @@ class NativePages:
         ttk.Label(phase,textvariable=self.phase_info,wraplength=650,justify="left").pack(anchor="w",pady=8)
         self.button(phase,"Export samples",session.export)
         diag=self.frames["Diagnostics"]
-        ttk.Label(diag,text="R02 diagnostic report",style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(diag,text="Controller diagnostics",style="Heading.TLabel").pack(anchor="w")
         buttons=ttk.Frame(diag);buttons.pack(fill="x")
         self.button(buttons,"Refresh",self.reload);self.button(buttons,"Copy report",session.report);self.button(buttons,"Save report",lambda:session.report(True))
         self.button(buttons,"Acknowledge stall",session.ack)
@@ -147,7 +165,7 @@ class NativePages:
         if self.console_window is not None and self.console_window.winfo_exists():
             self.console_window.lift();return
         win=tk.Toplevel(self.a.root);self.console_window=win
-        win.title("R02 native serial console");win.geometry("720x440")
+        win.title("Native serial console");win.geometry("720x440")
         box=ttk.Frame(win,padding=8);box.pack(fill="both",expand=True)
         ttk.Label(box,text="Diagnostic reads: 8D + hex selector (e.g. 8D 21). Use normal controls for writes.",wraplength=680).pack(anchor="w")
         row=ttk.Frame(box);row.pack(fill="x",pady=4)
@@ -179,16 +197,22 @@ class NativePages:
         ttk.Label(box,textvariable=status).pack(anchor="w")
         log.pack(fill="both",expand=True);refresh()
     def native_motion_controls(self,selected,extended,move):
-        if selected in (3,4,5) and extended:
-            if not self.motion_row.winfo_manager():self.motion_row.pack(fill='x',pady=(0,5),before=self.a.motion_panels[1].master)
-            for widget in (self.speed_label,self.speed_entry,self.motion_label,self.lease_entry,self.torque_label,self.torque_entry):widget.pack_forget()
+        for widget in (self.speed_label,self.speed_entry,self.motion_label,self.lease_entry,self.torque_label,self.torque_entry,
+                       self.curve_label,self.curve_picker,self.ramp_label,self.ramp_picker):widget.pack_forget()
+        if selected==2 and self.a.step_increment.get()!="Hold":
+            if not self.motion_row.winfo_manager():self.motion_row.pack(fill="x",pady=(0,5),before=self.a.motion_panels[1].master)
+            self.curve_label.pack(side="left");self.curve_picker.pack(side="left",padx=4)
+            self.ramp_label.pack(side="left",padx=(8,2));self.ramp_picker.pack(side="left",padx=4)
+            self.curve_picker.configure(state="readonly" if extended else "disabled")
+            self.ramp_picker.configure(state="readonly" if extended and self.curve.get()!="Constant" else "disabled")
+        elif selected in (3,4,5) and extended:
+            if not self.motion_row.winfo_manager():self.motion_row.pack(fill="x",pady=(0,5),before=self.a.motion_panels[1].master)
             if selected==5:
-                self.torque_label.pack(side='left');self.torque_entry.pack(side='left',padx=4)
+                self.torque_label.pack(side="left");self.torque_entry.pack(side="left",padx=4)
             else:
-                self.speed_label.pack(side='left');self.speed_entry.pack(side='left',padx=4)
+                self.speed_label.pack(side="left");self.speed_entry.pack(side="left",padx=4)
             if selected in (4,5):
-                self.motion_label.pack(side='left',padx=4);self.lease_entry.pack(side='left',padx=4)
-            for widget in (self.speed_entry,self.lease_entry,self.torque_entry):widget.configure(state='normal')
+                self.motion_label.pack(side="left",padx=4);self.lease_entry.pack(side="left",padx=4)
         else:self.motion_row.pack_forget()
     def draw_knots(self):
         cv=self.cal_canvas;cv.delete('all')
@@ -207,9 +231,19 @@ class NativePages:
     def field(self,parent,row,key,label):
         var=tk.StringVar(value="");self.fields[key]=var
         ttk.Label(parent,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=3)
-        options=tuple(str(i) for i in range(13)) if key.startswith("Current index") else ()
-        w=ttk.Combobox(parent,textvariable=var,values=options,width=16,state="readonly") if options else ttk.Entry(parent,textvariable=var,width=18)
-        w.grid(row=row,column=1,sticky="w",padx=5);self.editors.append((w,bool(options)))
+        choices={}
+        if key.startswith("EN "):choices={"Active low":0,"Active high":1,"Hold (ignore EN pin)":2}
+        elif key.startswith("Direction"):choices={"CW":0,"CCW":1}
+        elif key.startswith("Protection"):choices={"Enabled":1}
+        elif key.startswith("Interpolation"):choices={"Off":0,"On":1}
+        if choices:
+            shown=tk.StringVar(value="");self.system_displays[key]=(shown,choices)
+            w=ttk.Combobox(parent,textvariable=shown,values=tuple(choices),width=22,state="readonly")
+            def edit(*_):
+                if shown.get() in choices:var.set(str(choices[shown.get()]))
+            shown.trace_add("write",edit)
+        else:w=ttk.Entry(parent,textvariable=var,width=18)
+        w.grid(row=row,column=1,sticky="w",padx=5);self.editors.append((w,bool(choices)))
     def button(self,parent,label,fn,write=False):
         b=ttk.Button(parent,text=label,command=fn);b.pack(side="left" if parent.winfo_class()=="TFrame" and parent not in self.frames.values() else "top",anchor="w",padx=3,pady=3)
         if write:self.writes.append(b)
@@ -222,6 +256,7 @@ class NativePages:
         for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name=="Travel limits" else "normal")
         for b in self.writes:b.configure(state="normal" if disabled and self.baseline is not None else "disabled")
         for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled else "disabled")
+        self.refresh_settings.configure(state="normal" if online and self.s.velocity is None else "disabled")
         self.system_mode.configure(state="readonly" if disabled else "disabled")
         self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
         for name in modes.MODES:
@@ -253,8 +288,12 @@ class NativePages:
                 for key,var in self.fields.items():
                     v=self.baseline[key]
                     var.set("0" if v is None and key.startswith("Protection") else "" if v is None else str(v))
+                    if key in self.system_displays:
+                        shown,choices=self.system_displays[key]
+                        shown.set(next((label for label,index in choices.items() if index==v),"Disabled — select Enabled" if key.startswith("Protection") else ""))
             else:
                 for var in self.fields.values():var.set("")
+                for shown,_ in self.system_displays.values():shown.set("")
         if not self.mode_seeded and self.baseline is not None:
             try:initial=modes.capture(self.baseline)
             except (ValueError,TypeError):pass
@@ -373,7 +412,9 @@ class NativePages:
         self.motion_row.destroy()
         self.s.motion_selector.destroy()
         for widget,label in self.old_labels:widget.configure(text=label)
+        for widget,pack in self.quick_children:
+            widget.pack(**{k:v for k,v in pack.items() if k!="in"})
         for frame in self.frames.values():frame.destroy()
         a=self.a
         # Restore the archived UI's navigation, without enabling its protocol.
-        a.workspace_buttons["Travel limits"].pack(fill="x",pady=2,before=a.workspace_buttons["Phase feedback"])
+        a.workspace_buttons["Travel limits"].pack_forget()

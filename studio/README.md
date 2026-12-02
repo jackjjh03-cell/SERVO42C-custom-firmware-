@@ -17,7 +17,7 @@ python -m studio.app
 
 ## Connecting
 
-Select the COM port for your UART adapter and click **Connect controller**. The default is 115200 baud, address E0. If the controller is set differently, use **UART settings** to match it.
+Select the COM port for your UART adapter and click **Connect controller**. The default is 115200 baud, address E0. Set baud and address directly in the connection bar to match the controller's OLED menu.
 
 Studio can read the controller in OPEN, FOC or UART mode. Connecting does not change settings or enable the motor. If a control status cannot be read reliably, the affected controls stay disabled.
 
@@ -34,9 +34,9 @@ OPEN and FOC are for external STEP/DIR control. In UART mode, select how you wan
 | Jog | Move at a set speed for a set duration |
 | Torque (raw) | Time-limited experimental raw torque command |
 
-Set a local zero for absolute moves. Finite moves are limited to one revolution per command. Motion profiles can be selected under Response trace. Speed is currently entered in pulses per native tick and timed jog duration in native ticks. Releasing a held direction button disables output.
+Set a local zero for absolute moves. Finite moves are limited to one revolution per command. Select speed, motion profile and ramp on the Dashboard, alongside the Position controls. Speed is currently entered in pulses per native tick and timed jog duration in native ticks. Releasing a held direction button disables output.
 
-The dashboard graphs encoder position and estimated speed when valid feedback is available. Some readings are unavailable in OPEN mode.
+The Dashboard and Live graphs page share the same history and controls. Graphs show position, following error, estimated speed in RPM, raw drive demand, both raw ADC feedback channels and electrical phase. Position follows the chosen display units, and an accepted absolute move shows its requested target. OPEN still shows available raw feedback without inventing encoder position or load. Freeze, clear, select a time window or export the native samples to CSV.
 
 ## Motor setup
 

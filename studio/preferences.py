@@ -5,7 +5,8 @@ from pathlib import Path
 
 RANGES = ('10 s', '30 s', '60 s', '120 s', '300 s')
 VIEWS = ('Position', 'Error', 'Speed', 'Load')
-DEFAULTS = {'port':'COM3', 'graph_range':'60 s', 'graph_view':'Position'}
+DEFAULTS = {'port':'COM3', 'baud':'115200', 'address':'E0', 'graph_range':'60 s', 'graph_view':'Position'}
+NATIVE_GRAPH_VIEWS = ('Position','Error','Speed','Drive demand','Current feedback','Electrical phase')
 
 
 def path():
@@ -18,9 +19,11 @@ def validate(value):
         port = value.get('port')
         if isinstance(port, str) and 0 < len(port) <= 260 and all(ord(c)>=32 for c in port):
             result['port'] = port
+        if value.get('baud') in ('9600','19200','25000','38400','57600','115200'):result['baud']=value['baud']
+        if value.get('address') in tuple('{:02X}'.format(i) for i in range(0xe0,0xea)):result['address']=value['address']
         if value.get('graph_range') in RANGES:
             result['graph_range'] = value['graph_range']
-        if value.get('graph_view') in VIEWS:
+        if value.get('graph_view') in set(VIEWS)|set(NATIVE_GRAPH_VIEWS):
             result['graph_view'] = value['graph_view']
     return result
 

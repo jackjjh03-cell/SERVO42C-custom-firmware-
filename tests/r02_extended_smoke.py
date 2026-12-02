@@ -43,8 +43,14 @@ def main():
         a.native.pages.capture_mode("UART")
         wait(lambda:a.native.future is None and a.native.pages.mode_vars["UART"]["Kp raw"].get()=="2345")
         assert not c.writes
-        a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode()
-        assert not a.increment_row.winfo_manager()
+        a.mode_choice.set('UART');a.native.motion_choice.set('Position');a.choose_mode();root.update()
+        assert a.increment_row.winfo_manager() and a.native.pages.curve_picker.winfo_manager()
+        a.native.pages.navigate("Response trace");root.update()
+        assert a.native.pages.trace_canvas.winfo_ismapped()
+        a.graph_view.set("Current feedback");a.native.graph()
+        a.native.pages.navigate("Dashboard")
+        a.native.motion_choice.set('Jog');a.choose_mode();root.update()
+        assert not a.increment_row.winfo_manager() and not a.native.pages.curve_picker.winfo_manager()
         assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()
         assert [a.native.pages.setup_tabs.tab(t,'text') for t in a.native.pages.setup_tabs.tabs()]==['System','OPEN','FOC','UART']
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
