@@ -72,8 +72,12 @@ def packet(address,op,*args):
     return b+bytes((sum(b)&255,))
 
 def parse_reply(data,address,n):
-    if len(data)!=n+2 or data[0]!=address or (sum(data[:-1])&255)!=data[-1]:
-        raise IOError("Invalid or incomplete factory reply. Check R02, baud and address; no write retry.")
+    if len(data)!=n+2:
+        raise IOError("Expected {} reply bytes, received {} ({})".format(n+2,len(data),data.hex(" ").upper() or "no bytes"))
+    if data[0]!=address:
+        raise IOError("Reply address 0x{:02X}, expected 0x{:02X}: {}".format(data[0],address,data.hex(" ").upper()))
+    if (sum(data[:-1])&255)!=data[-1]:
+        raise IOError("Reply checksum mismatch: "+data.hex(" ").upper())
     return int.from_bytes(data[1:-1],"big")
 
 class FactoryClient:
@@ -81,6 +85,7 @@ class FactoryClient:
         self.port=port;self.address=address;self.echo=echo
         self._traffic=deque(maxlen=1500);self._important=deque(maxlen=250)
         self._traffic_lock=threading.Lock()
+        self._next_request=0.0
     def _record(self,kind,frame,detail="",important=False):
         item=(time.monotonic(),kind,bytes(frame).hex(" ").upper(),detail)
         with self._traffic_lock:
@@ -96,9 +101,15 @@ class FactoryClient:
         self._record("TX attempted",f,important=important)
         try:return self._exchange_frame(op,args,n,f,important)
         except Exception as exc:
-            self._record("ERROR",f,str(exc),True)
-            raise
+            detail="TX {}: {}".format(f.hex(" ").upper(),exc)
+            self._record("ERROR",f,detail,True)
+            raise IOError(detail) from exc
+        finally:
+            # Native UART returns to receive on the final TX IRQ.
+            self._next_request=time.monotonic()+.003
     def _exchange_frame(self,op,args,n,f,important):
+        delay=self._next_request-time.monotonic()
+        if delay>0:time.sleep(delay)
         self.port.reset_input_buffer()
         if self.port.write(f)!=len(f):raise IOError("Partial factory write; outcome unknown. No automatic retry.")
         self.port.flush()

@@ -52,6 +52,11 @@ class ExtensionTests(unittest.TestCase):
         result=read_snapshot(c)
         self.assertTrue(result["cal_busy"])
         self.assertNotIn("data",result)
+    def test_snapshot_reports_exact_invalid_field(self):
+        c=Client()
+        c.query=lambda i:255 if i==35 else Client.query(c,i)
+        with self.assertRaisesRegex(IOError,"LUT ready=255"):
+            read_snapshot(c)
     def test_motion_and_cancel(self):
         c=Client();cancel=Event();n.leased_motion(c,2,100,-1,False,cancel)
         self.assertEqual(c.writes,[(0xa0,[0,100]),(0xf6,[2])]);n.renew(c,2,-1,cancel)

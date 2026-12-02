@@ -11,7 +11,12 @@ class Port:
 
 class Client(Fake):
     def __init__(self):
-        super().__init__();self.port=Port();self.inhibited=0;self.writes=[]
+        super().__init__();self.port=Port();self.inhibited=0;self.writes=[];self.read_errors=3
+    def report(self):
+        if self.read_errors:
+            self.read_errors-=1
+            raise IOError("simulated initial read failure")
+        return super().report()
     def exchange(self,op,args,n):
         if op==0x8d and args==[0xfc]:return self.inhibited
         return super().exchange(op,args,n)
@@ -38,6 +43,9 @@ def main():
         messagebox.askyesno=lambda *x,**kw:(_ for _ in ()).throw(AssertionError("unexpected confirmation"))
         b=next(w for w in widgets(root) if isinstance(w,ttk.Button) and w.cget("text")=="Connect controller")
         b.invoke()
+        wait(lambda:a.native is not None and "LINK UNKNOWN" in a.connection_text.get())
+        assert a.native.client is c and not c.port.closed and not c.writes
+        assert "simulated initial read failure" in a.native.last_error
         wait(lambda:a.native is not None and a.native.live is not None)
         assert a.factory_window is None and "R02 ABI 4" in a.connection_text.get()
         assert a.dashboard_motion.winfo_ismapped()

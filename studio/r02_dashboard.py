@@ -27,18 +27,17 @@ def open_r02(device):
     port=serial.Serial(port=None,baudrate=115200,timeout=.5,write_timeout=.5)
     try:
         port.dtr=False;port.rts=False;port.port=device;port.open()
-        client=FactoryClient(port)
-        client.identify()
-        if client.abi!=0x00010004:
-            raise IOError("Use the pinned R02 baseline, native ABI 4; no independent MOTOR commands were sent.")
-        return client
+        return FactoryClient(port)
     except Exception:
         port.close()
         raise
 
 
 def read_snapshot(client,full=False):
-    if client.abi!=0x00010004:raise IOError("Native R02 ABI 4 required")
+    if getattr(client,"abi",None)!=0x00010004:
+        client.identify()
+        if getattr(client,"abi",None)!=0x00010004:
+            raise IOError("Native R02 ABI 4 required; reported {}".format(getattr(client,"abi",None)))
     ext=native.read_extension(client)
     # During the original blocking foreground calibration, never present the
     # temporary gains/mode or ordinary enable state as a synchronized report.
@@ -49,8 +48,11 @@ def read_snapshot(client,full=False):
     storage=client.exchange(0x8d,[0xf2],4)
     calibration=client.calibration_fault()
     owner=client.exchange(0x8d,[0xfb],4)
-    if data[0] not in (0,1,2) or any(data[i] not in (0,1) for i in FLAG_FIELDS) or inhibit not in (0,1) or owner not in (0,1) or storage not in (0,1) or calibration not in (True,False):
-        raise IOError("Invalid R02 native readback")
+    invalid={FIELDS[i]:data[i] for i in FLAG_FIELDS if data[i] not in (0,1)}
+    if data[0] not in (0,1,2):invalid["Control mode"]=data[0]
+    for name,value in (("PC inhibit",inhibit),("PC ownership",owner),("Storage fault",storage),("Calibration fault",calibration)):
+        if value not in (0,1):invalid[name]=value
+    if invalid:raise IOError("Invalid R02 readback: "+", ".join("{}={}".format(k,v) for k,v in invalid.items()))
     sample=client.encoder_sample(data[0])
     if client.query(0)!=data[0] or client.query(24)!=data[24]:
         raise IOError("Native mode/output changed during snapshot; read again")
@@ -98,14 +100,18 @@ class NativeDashboard:
         self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None # Never transfer previous-session readings.
         a.message.set("Native R02 identification and readback — no motion or setting writes.")
         def work():
-            c=self.opener(self.device)
-            try:
-                result=read_snapshot(c,True)
-            except Exception:
-                c.port.close();raise
-            self.client=c
-            return result
+            self.client=self.opener(self.device)
+            return self.read_initial()
         self.schedule("open",work)
+    def read_initial(self):
+        error=None
+        for attempt in range(3):
+            if self.cancel.is_set():raise IOError("Connection read cancelled")
+            try:return read_snapshot(self.client,True)
+            except (IOError,ValueError) as exc:
+                error=exc
+                if attempt<2:time.sleep(.15)
+        raise error
     def ready(self):
         if self.live is None or self.cal_busy or self.future is not None or self.disable_pending or self.close_pending:return False
         d=self.live["data"]
@@ -318,6 +324,9 @@ class NativeDashboard:
         if self.future is not None and self.kind=="open":return
         if self.live is not None:
             self.app.message.set("Already connected to native R02.");return
+        if self.client is not None and self.future is None and not self.close_pending and not self.disable_pending and self.cached is None:
+            self.cancel.clear();self.failures=0
+            self.schedule("open",self.read_initial);return
         # Reconnect uses the same confirmed shutdown path as disconnect;
         # it cannot skip a pending Disable or silently close an owned session.
         self.disconnect()
@@ -363,7 +372,7 @@ class NativeDashboard:
                 self.unknown(exc)
                 if kind=="close":
                     self.finish();return
-                if kind=="open":self.app.message.set("Connection failed: "+str(exc)+". Click Connect controller to retry.")
+                if kind=="open":self.app.message.set("Initial read failed: "+str(exc)+". Copy R02 report or click Connect controller to retry.")
                 if kind=="disable" and self.close_pending:
                     # A broken cable or powered-off board cannot acknowledge.
                     # Do not trap the operator in an unusable COM session.
@@ -403,7 +412,7 @@ class NativeDashboard:
             velocity=self.velocity
             def poll():
                 if velocity is not None:native.renew(self.client,*velocity,self.cancel)
-                return read_snapshot(self.client,full=self.cal_busy)
+                return read_snapshot(self.client,full=self.cal_busy or self.first)
             self.schedule("poll",poll)
     def finish(self):
         a=self.app;self.pages.close();a.native=None
@@ -437,12 +446,13 @@ class NativeDashboard:
         self.history.clear();self.frozen=[];self.previous=None;self.graph()
     def report(self,save=False):
         a=self.app
-        lines=["Native R02 / pinned foundation "+BASELINE+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
+        lines=["Native R02 / pinned foundation "+BASELINE+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / 115200 baud / address E0","Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
         lines.extend(FIELDS[i]+": "+show(i,v) for i,v in sorted(self.full.items()))
         if self.cached:
             lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"])))
         if self.client is not None and hasattr(self.client,"traffic_text"):
-            lines.extend(("", "Recent native writes and errors (bounded history):",self.client.traffic_text()))
+            lines.extend(("", "Recent native writes and errors (bounded history):",self.client.traffic_text(),
+                          "", "Last 40 raw traffic records:", "\n".join(self.client.traffic_text(True).splitlines()[-40:])))
         report="\n".join(lines)
         if save:
             path=filedialog.asksaveasfilename(defaultextension=".txt",initialfile="R02-report.txt",filetypes=[("Text","*.txt")])
