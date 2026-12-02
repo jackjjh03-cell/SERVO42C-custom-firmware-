@@ -1,7 +1,7 @@
 """Motion planner UI on the UART settings page."""
 import tkinter as tk
 from tkinter import ttk
-from .motion_plan import CURVES,native_plan,design_plan
+from .motion_plan import CURVES,DESIGN_CURVES,native_plan,design_plan
 
 class MotionPlanner:
     def __init__(self,parent,pages):
@@ -27,6 +27,11 @@ class MotionPlanner:
         self.slider(self.native_box,"Distance (deg)",self.native_distance,1,360,1)
         self.slider(self.native_box,"Rate (pulses/tick)",self.native_rate,1,127,1)
         self.slider(self.native_box,"Ramp exponent",self.native_ramp,0,12,1)
+        self.design_curve=tk.StringVar(value="Trapezoid")
+        row=ttk.Frame(self.design_box);row.pack(fill="x")
+        ttk.Label(row,text="Curve").pack(side="left")
+        pick=ttk.Combobox(row,textvariable=self.design_curve,values=DESIGN_CURVES,state="readonly",width=14)
+        pick.pack(side="left",padx=4);pick.bind("<<ComboboxSelected>>",lambda _:self.refresh())
         self.distance=tk.DoubleVar(value=2)
         self.rpm=tk.IntVar(value=120)
         self.accel=tk.IntVar(value=240)
@@ -84,10 +89,10 @@ class MotionPlanner:
                 self.stats.set("Travel: {:.5g} rev  |  Pulses: {:,}  |  Duration: {:,} ticks  |  Peak: {} pulses/tick".format(p["revolutions"],p["pulses"],p["ticks"],p["peak"]))
                 self.note.set("Exact finite pulse schedule; one revolution maximum. Shared ramp = 2^{} ticks (shaped curves). Timing is in native ticks, not verified seconds. Acceleration shows averaged pulse-rate differences. Use copies rate/curve/ramp only.".format(self.native_ramp.get()))
             else:
-                self.result=design_plan(self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get())
+                self.result=design_plan(self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get())
                 p=self.result
-                self.stats.set("Time: {:.3f} s  |  Peak: {:.1f} RPM  |  Accel: {:.3f} s  |  Decel: {:.3f} s".format(p["seconds"],p["peak"],p["accel_time"],p["decel_time"]))
-                self.note.set("Design only: independent acceleration/deceleration, ideal trapezoid. Not transferable to current firmware.")
+                self.stats.set("Time: {:.3f} s  |  Peak: {:.1f} RPM  |  Accel: {:.3f} s  |  Cruise: {:.3f} s  |  Decel: {:.3f} s".format(p["seconds"],p["peak"],p["accel_time"],p["cruise_time"],p["decel_time"]))
+                self.note.set("Design only: independent peak acceleration/deceleration. "+("Smooth velocity ramps; acceleration starts and ends at zero. " if p["curve"]=="S-curve" else "Ideal linear velocity ramps. ")+"Not transferable to current firmware.")
         except (ValueError,TypeError,ArithmeticError) as exc:self.stats.set(str(exc));self.note.set("Preview unavailable.")
         self.use_button.configure(state="normal" if native and self.result is not None else "disabled")
         self.draw()
