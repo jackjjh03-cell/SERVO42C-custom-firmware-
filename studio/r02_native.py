@@ -80,9 +80,13 @@ def read_knots(c,cancel,progress=None):
     return out
 
 
+class MotionCancelled(ValueError):
+    """Operator cancellation observed between native serial transactions."""
+
+
 def motion_ready(c,cancel=None):
     def check():
-        if cancel is not None and cancel.is_set():raise ValueError("Motion cancelled before transmission")
+        if cancel is not None and cancel.is_set():raise MotionCancelled("Motion cancelled before transmission")
     def query(i):
         check();return c.query(i)
     def exchange(op,args,num):
@@ -102,9 +106,9 @@ def leased_motion(c,speed,ticks,direction,torque,cancel):
         if not 1<=abs(speed)<=1000:raise ValueError('Raw experimental torque demand: 1–1000')
     elif not 1<=speed<=127:raise ValueError('Native speed: 1–127 pulses/tick')
     motion_ready(c,cancel)
-    if cancel.is_set():raise ValueError('Motion cancelled before transmission')
+    if cancel.is_set():raise MotionCancelled('Motion cancelled before transmission')
     put16(c,0xa0,ticks)
-    if cancel.is_set():raise ValueError('Motion cancelled before transmission')
+    if cancel.is_set():raise MotionCancelled('Motion cancelled before transmission')
     if torque:put16(c,0xaa,abs(speed)*direction)
     elif c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity rejected; no automatic retry')
 
@@ -112,9 +116,29 @@ def leased_motion(c,speed,ticks,direction,torque,cancel):
 def renew(c,speed,direction,cancel):
     # Never restart a stopped motor as part of renewal. Controller admission
     # also checks active ownership, direction, speed, faults, and the lease.
-    if cancel.is_set() or c.query(25)!=1 or c.exchange(0x8d,[0xf0],4)==0:raise IOError('Velocity lease ended; explicit enable required')
-    if cancel.is_set():raise IOError('Motion cancelled')
+    if cancel.is_set():raise MotionCancelled('Motion cancelled')
+    if c.query(25)!=1 or c.exchange(0x8d,[0xf0],4)==0:raise IOError('Velocity lease ended; explicit enable required')
+    if cancel.is_set():raise MotionCancelled('Motion cancelled')
     if c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity renewal rejected')
+
+
+def stop_hold(c):
+    """Normal jog release; never enable or renew during a stop.
+
+    The new owned F6=0 stops pulse progression while retaining native
+    position hold. Old firmware rejects it. If the start was cancelled
+    before motion admission, the existing idle F7 revokes authorization.
+    Callers must use verified Disable on any error or rejected active stop.
+    """
+    if c.exchange(0x8d,[0xfb],4)!=1 or c.identify()!=2:
+        raise IOError('Normal release requires owned UART mode')
+    if c.exchange(0xf6,[0],1)!=1:
+        # F7 remains the existing full shutdown for active owned velocity.
+        # Only use it for clearing an unconsumed idle start authorization.
+        motion_ready(c)
+        if c.exchange(0xf7,[],1)!=1:raise IOError('Idle stop rejected')
+    motion_ready(c)
+    if c.exchange(0x8d,[0xf0],4)!=0:raise IOError('Motion lease still active after release')
 
 
 def parse_diagnostic(text):
