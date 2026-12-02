@@ -48,6 +48,8 @@ jobs:
           cmake --build "$PWD/factory-reference/build/compare"
           cmake --build "$PWD/factory-reference/build/compare" --target verify
           python3 tools/factory_core/apply_trajectory_research.py "$src" --without-limits
+          # Record the protected, already-tested factory implementation before feature additions.
+          python3 tools/factory_core/apply_r02_calibration.py "$src"
           python3 tools/factory_core/research_lto.py "$src" boundary-lto
           test ! -f "$src/factory/src/factory_limits.c"
           cmake -S "$src" -B "$src/build/custom" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
@@ -64,6 +66,8 @@ jobs:
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
           python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate --compiler-configuration boundary-lto
           cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" control-parity.log factory-core-artifacts/
+          # Preserve source for direct local inspection, including generated patches and tests.
+          tar --exclude=build -czf factory-core-artifacts/r02-generated-source.tar.gz -C "$src" .
           cp "$src/tools/config_editor.py" factory-core-artifacts/
           cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
           python3 tools/factory_core/test_factory_studio.py
@@ -114,13 +118,14 @@ jobs:
             exit 0
           fi
           git checkout -B hardware-rework origin/hardware-rework
-          mkdir -p firmware/factory-core
-          cp factory-core-artifacts/FACTORY-CORE-R02-application.hex factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/factory-core/
-          git add -f firmware/factory-core/FACTORY-CORE-R02-application.hex
-          git add firmware/factory-core/FACTORY-CORE-BUILD.json
+          mkdir -p firmware/r02-development
+          cp factory-core-artifacts/FACTORY-CORE-R02-application.hex firmware/r02-development/R02-application.hex
+          cp factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/r02-development/R02-BUILD.json
+          git add -f firmware/r02-development/R02-application.hex
+          git add firmware/r02-development/R02-BUILD.json
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if ! git diff --cached --quiet; then
-            git commit -m 'Publish factory-core R02 application candidate'
+            git commit -m 'Publish incremental R02 candidate without replacing calibrated baseline'
             git push origin HEAD:refs/heads/hardware-rework
           fi
