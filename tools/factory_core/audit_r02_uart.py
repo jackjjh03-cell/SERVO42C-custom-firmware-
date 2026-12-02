@@ -155,6 +155,10 @@ __attribute__((used,noinline)) void factory_startup_diagnostics(void) {""")
  # write. Exercise real menu_enable and its native refresh. The fixture
  # already has the real reference reset and modeled encoder boundaries.
  local_busy=syms['studio_local_busy']-BASE
+ # Earlier storage-failure regression deliberately leaves this fixture
+ # faulted. Establish a clean calibrated board before testing Hold.
+ vm2.ram[syms['studio_storage_fault']-BASE]=0
+ vm2.ram[syms['studio_cal_fault']-BASE]=0
  for owned,inhibited,local in ((0,0,1),(0,0,0),(1,1,1),(1,0,1)):
   vm2.ram[owner]=owned;vm2.ram[latch]=1
   vm2.ram[0x607]=vm2.ram[0x13]=0
