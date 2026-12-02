@@ -907,6 +907,59 @@ volatile uint8_t studio_local_busy;""")
  w.ram[syms['studio_local_busy']-BASE]=0
  print('PASS: local operation interlock rejects conflicting UART commands but preserves Disable.')
 """)
+        # Open firmware must not depend on a factory enrollment word or
+        # the reconstructed hardware identity transform. Leave the original
+        # identity page untouched; normal electrical/encoder diagnostics
+        # and all existing output guards still run.
+        replace(root,src+"application_flow.c","    uint32_t ok=factory_identity_check();\n    factory_config_pins();\n    if (!ok)for (;;)fault_indicator_toggle(255, 1000);",
+            "    factory_config_pins();")
+        # Keep only the physical initialization checkpoints callable in
+        # the linked candidate, so the actual reset path can be executed.
+        import re
+        boot_names={"factory_system_init","factory_board_init","factory_config_pins","factory_startup_diagnostics"}
+        found=set()
+        for boot_file in (root/"factory/src").glob("*.c"):
+            boot_body=boot_file.read_text(encoding="utf-8")
+            for name in boot_names:
+                pattern=r"(?m)^void "+name+r"\(void\)\s*\{"
+                def preserve_boot(m):
+                    found.add(name)
+                    return "__attribute__((used,noinline)) "+m[0]
+                boot_body=re.sub(pattern,preserve_boot,boot_body)
+            boot_file.write_text(boot_body,encoding="utf-8")
+        if found!=boot_names:raise RuntimeError("Missing boot checkpoint "+str(boot_names-found))
+        anchor=" print('PASS: local operation interlock rejects conflicting UART commands but preserves Disable.')"
+        replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ # Run the actual reset vector through the relocated initialization to the
+ # normal diagnostic entry. Neither identity nor enrollment is accessed.
+ # Vary reserved data and poison RAM to catch accidental boot dependencies.
+ from integration import Checkpoint
+ import random
+ rng=random.Random(42)
+ assert 'factory_identity_check' not in syms,'factory identity gate still linked'
+ for pattern in (0,255,165):
+  bootflash=bytearray(flash)
+  bootflash[0x7a00:0x7c00]=bytes([pattern])*512
+  class BootVM(FaultVM):
+   def read(self,a,n):
+    assert not (0x7a00<=a<0x10000),'boot unexpectedly reads reserved identity/settings before diagnostics'
+    return super().read(a,n)
+   def write(self,a,n,v):
+    assert not (0<=a<0x10000),'boot unexpectedly programs flash before diagnostics'
+    return super().write(a,n,v)
+  def reached(v):
+   assert v.ram[12]==1
+   raise Checkpoint
+  names=('factory_system_init','factory_board_init','factory_config_pins')
+  mocks={addr(name):(name,lambda v:None) for name in names}
+  mocks[addr('factory_startup_diagnostics')]=('diagnostics',reached)
+  boot=BootVM(bytes(bootflash),ins,bytearray(rng.getrandbits(8) for _ in range(8192)),{},callbacks=mocks)
+  try:boot.execute(int.from_bytes(bootflash[4:8],'little')&~1,limit=100000)
+  except Checkpoint:pass
+  else:raise AssertionError('startup diagnostics not reached')
+  assert boot.calls==['factory_system_init','factory_system_init','factory_board_init','factory_config_pins','diagnostics'],boot.calls
+ print('PASS: compiled reset reaches normal startup diagnostics with blank, zeroed or arbitrary identity; no identity reads/writes or enrollment.')
+""")
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
     replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
