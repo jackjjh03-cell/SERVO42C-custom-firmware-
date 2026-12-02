@@ -103,6 +103,22 @@ class ExtensionTests(unittest.TestCase):
         c.query=lambda i:255 if i==35 else Client.query(c,i)
         with self.assertRaisesRegex(IOError,"LUT ready=255"):
             read_snapshot(c)
+    def test_initial_partial_extension_read_is_not_legacy_fallback(self):
+        for selector in (0xf1,0xf5,0xf6):
+            with self.subTest(selector=selector):
+                c=Client();exchange=c.exchange
+                def partial(op,args,count):
+                    if op==0x8d and args==[selector]:
+                        raise IOError("first status timeout")
+                    return exchange(op,args,count)
+                c.exchange=partial
+                snap=read_snapshot(c)
+                self.assertTrue(c.rework)
+                self.assertFalse(snap["verified"])
+                self.assertIsNone(snap["extension"])
+                self.assertEqual(c.writes,[])
+                c.exchange=exchange
+                self.assertTrue(read_snapshot(c)["verified"])
     def test_identify_retains_discovered_extension_on_timeout(self):
         from tools.factory_core.factory_studio import FactoryClient
         c=Client();c.address=0xe0
