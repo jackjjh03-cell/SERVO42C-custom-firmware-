@@ -1,31 +1,27 @@
 # SERVO42C Bench Tester
 
-An optional Arduino Uno and CNC Shield signal generator with a standalone desktop application. It provides repeatable STEP/DIR/EN test signals, guided bench tests, observations and report export. It is not required to use OpenSERVO42C Studio.
+A small Arduino Uno and CNC Shield test utility for generating STEP/DIR/EN signals and keeping track of bench tests. It has its own PC application and is separate from Studio.
 
-> Experimental utility. The Arduino sketch has not been AVR-compiled or hardware-tested. Verify its outputs with the servo disconnected before use. Energized tests are intended only for stock or independently qualified controllers.
+## Setup
 
-## Quick start
+1. Upload [SERVO42C_Bench_Tester.ino](SERVO42C_Bench_Tester.ino) to an Arduino Uno. This replaces the sketch already on it.
+2. Install Python with Tk support.
+3. Run **Setup Bench Tester.cmd**, followed by **Start Bench Tester.cmd**.
+4. Select the Arduino's COM port, not the servo controller's UART port.
+5. Test the Arduino outputs with the servo disconnected before connecting the controller.
 
-1. Open [SERVO42C_Bench_Tester.ino](SERVO42C_Bench_Tester.ino) in Arduino IDE and upload it to an Arduino Uno. This replaces its existing sketch.
-2. Install Python with Tcl/Tk and run **Setup Bench Tester.cmd**, then **Start Bench Tester.cmd**.
-3. Select the Arduino's COM port, not the servo controller's UART port.
-4. With the servo disconnected, verify STEP/DIR timing, actual enable polarity, signal levels and safe startup state.
-5. Select a guided test and record measured results. Attach Studio reports or scope photographs and export a session ZIP.
+The sketch still needs AVR compilation and hardware testing. Check the [wiring instructions](README.txt) before using it. Energized tests are for stock or hardware-qualified controllers only.
 
-See the [complete operating and wiring instructions](README.txt) before connecting the controller. Use separate suitable controller power and independent hardware power removal.
+## Using the tester
 
-The application logs generated pulse counts and enable requests, not measured motor movement or current. The firmware selection is entered manually. Older labels still present in the helper are compatibility categories for historical tests, not current firmware downloads.
+Select a guided test to generate pulses or check the enable signal. Record your observations and measurements as you go. Scope photos and Studio reports can be attached and exported in a ZIP with the test results.
 
-## Files
+The tester records the pulses it sends, not the actual motor position or current. Firmware categories in the dropdown are selected manually.
 
-| File | Purpose |
-|---|---|
-| `SERVO42C_Bench_Tester.ino` | Timed test signal generation |
-| `bench_app.py` | Desktop interface and report export |
-| `bench_guides.py` | Guided test descriptions |
-| `bench_protocol.py` | Serial request validation |
-| `test_bench.py` | Protocol and preset tests |
+To run the Python tests from this directory:
 
-Run `python -m unittest test_bench` from this directory to execute the Python tests.
+```sh
+python -m unittest test_bench
+```
 
-[Scope and bench guide](../../docs/bringup-scope.md) | [Project overview](../../README.md)
+[Wiring and commands](README.txt) | [Scope testing](../../docs/bringup-scope.md) | [Project home](../../README.md)

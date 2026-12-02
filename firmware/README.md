@@ -1,53 +1,53 @@
-# OpenSERVO42C Firmware
+# Firmware
 
-## Download
+The firmware is intended for the original MKS SERVO42C using the HC32L130F8UA and MT6816 encoder. It retains the factory motor-control routines, calibration and flash layout.
 
-- [Current application HEX](r02-development/R02-application.hex)
-- [Build manifest and SHA-256 checksums](r02-development/R02-BUILD.json)
+## Downloads
+
+- [Current HEX](r02-development/R02-application.hex)
+- [Build information and checksum](r02-development/R02-BUILD.json)
 - [Matching firmware and Studio packages](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml)
 
-The firmware targets the original MKS SERVO42C equipped with an HC32L130F8UA microcontroller and MT6816 encoder. Other board revisions and controller models have not been qualified.
+## Flashing
 
-## Programming
+Use a compatible HC32 programmer. Read the full 64 KiB flash twice and confirm that both backups match before programming the new application.
 
-1. Verify stock operation and make two independent, identical 64 KiB flash backups of the same controller.
-2. Verify the application HEX checksum against the build manifest.
-3. Use a suitable HC32 programmer to update only the application region. **Do not mass erase.**
-4. Preserve the original board-specific identity, settings and encoder calibration.
-5. Test with a secured, unloaded motor, appropriate current-limited supply and independent power removal.
+**Do not mass erase.** The HEX contains only the application. Leave the original identity, settings and calibration data intact. If an older custom firmware used a different flash layout, restore your original backup first.
 
-If the controller previously ran an incompatible custom flash layout, restore its complete original same-board backup before programming. Never use another board's backup. Studio can prepare a verified private recovery HEX for supported backups, but it does not program the controller.
+Studio can prepare a recovery image using supported backups, but flashing is done with an external programmer.
 
-## Operating modes
+## Modes
 
 | Mode | Description |
 |---|---|
-| OPEN | External STEP/DIR without closed-loop position correction |
-| FOC | External STEP/DIR with native encoder-based position correction |
-| UART | Direct serial position, velocity and jog commands; experimental raw torque |
+| OPEN | Open-loop STEP/DIR |
+| FOC | Closed-loop STEP/DIR with encoder feedback |
+| UART | Position, velocity, jog and experimental raw torque commands |
 
-UART communication is independent of motor-control mode during normal operation. System settings and mode selection are available through Studio while output is inhibited. The controller retains the original shared settings record; Studio manages separate mode profiles on the PC.
+UART remains available for normal monitoring and settings in all three modes. Disable the motor before changing its operating mode or settings in Studio.
 
-The OLED retains its compact native menu and calibration routine. UartBaud and UartAddr are accessible in the normal and restricted menus. A zero saved baud defaults to 115200 at normal startup; other stored baud and address values are retained. Initial calibration may be required before UART becomes available. Do not use OPEN to bypass an encoder fault.
+The OLED menu includes calibration, UartBaud and UartAddr, including in the restricted menu. A saved baud of zero defaults to 115200 at startup. The controller may need its initial onboard calibration before serial communication starts.
 
-The original position loop uses Q9 gains. Current-loop gain and PWM limits are separate raw native settings. Native PWM and ADC values are not calibrated amperes. Finite UART moves use the factory auxiliary timer and selectable motion profiles; velocity/jog/torque use bounded leases. Raw torque is experimental, not a calibrated torque command.
+The position PID uses the original Q9 gains. Current-loop gain and PWM limit are separate settings. Current and torque values are raw controller units, not calibrated amps or Nm.
 
 ## Flash layout
 
 | Address range | Contents |
 |---|---|
 | `0x0000–0x79FF` | Application (31,232 bytes maximum) |
-| `0x7A00–0x7BFF` | Reserved identity |
+| `0x7A00–0x7BFF` | Identity |
 | `0x7C00–0x7DFF` | Factory settings |
 | `0x7E00–0x7FFF` | Calibration knots and metadata |
 | `0x8000–0xFFFF` | Encoder lookup table |
 
-The latest verified build occupies 30,428 application bytes, leaving 804 bytes before the reserved region. Consult the manifest for future build sizes. No additional persistent flash layout is introduced.
+The current build uses 30,428 bytes of application space, leaving 804 bytes. Check the manifest for the size of newer builds.
 
-## Source and verification
+## Building and testing
 
-The firmware is generated from the pinned factory source with the [integration tools](../tools/factory_core/README.md). The matching build includes generated source, linker map, compiled verification and source audit. The original current/position loop, encoder lookup and calibration algorithms remain the foundation.
+See the [build tools](../tools/factory_core/README.md) for the source and build procedure. Generated source, build reports and the linker map are included with successful builds.
 
-A successful build is not hardware qualification. Stored settings can cause torque or movement on boot; the volatile PC inhibit does not survive a reboot. Follow the [bench qualification procedure](../docs/factory-candidate-validation.md). Travel limits and calibrated torque control are not implemented in the current build.
+Physical testing is ongoing. Start with a secured, unloaded motor, a current-limited supply and a separate way to cut motor power. Stored settings can energize the motor at startup, and the PC inhibit does not survive a reboot. See the [test procedure](../docs/factory-candidate-validation.md).
 
-[Project overview](../README.md) | [Studio guide](../studio/README.md)
+Travel limits and calibrated torque control are not currently supported.
+
+[Studio](../studio/README.md) | [Project home](../README.md)

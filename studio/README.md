@@ -1,86 +1,78 @@
 # OpenSERVO42C Studio
 
-OpenSERVO42C Studio is the desktop configuration, monitoring and control application for the custom SERVO42C firmware. It uses a dark interface and communicates through the controller's native UART.
-
-> Experimental software and firmware. Use independent hardware power removal during motor testing. Serial Disable is not an emergency stop.
+Studio is the PC application for setting up and controlling the SERVO42C. It also provides live feedback, tuning tools, calibration and diagnostics over UART.
 
 ## Installation
 
-Download the complete [matching firmware and Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) and extract it into one folder.
+Download and extract a [matching firmware and Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml).
 
-**Windows**
+On Windows, install Python with Tk support, run `setup_studio.cmd` once and launch `Start Studio.vbs`. If it fails to open, try `start_studio.cmd` to see the startup output. Python 3.8 is used for Windows 7 compatibility, although testing on Windows 7 itself is still pending.
 
-1. Install Python with Tcl/Tk support. Python 3.8 is the intended Windows 7 compatibility baseline; actual Windows 7 operation remains to be verified.
-2. Run `setup_studio.cmd` to install the serial dependency.
-3. Open `Start Studio.vbs` to launch without a console. Use `start_studio.cmd` for startup troubleshooting.
-
-**Linux / terminal**
-
-From the project root:
+On Linux or from a terminal in the project directory:
 
 ```sh
 python -m pip install -r studio/requirements.txt
 python -m studio.app
 ```
 
-## Connection
+## Connecting
 
-Select the COM port for the controller's voltage-compatible UART adapter. Use **UART settings** to match the onboard baud rate and address, then **Connect controller**. Defaults are 115200 and E0. Set UartBaud/UartAddr on the controller if necessary, and complete initial onboard calibration before expecting normal UART communication.
+Select the COM port for your UART adapter and click **Connect controller**. The default is 115200 baud, address E0. If the controller is set differently, use **UART settings** to match it.
 
-Monitoring and settings do not require UART motor-control mode. Studio checks actual protocol responses and supported capabilities instead of requiring an exact firmware revision. If essential control state cannot be verified, motion and configuration writes remain disabled. No settings or motor movement are sent automatically on connection.
+Studio can read the controller in OPEN, FOC or UART mode. Connecting does not change settings or enable the motor. If a control status cannot be read reliably, the affected controls stay disabled.
 
 ## Dashboard
 
-The operating mode selector changes the physical controller mode. Disable the output before applying a mode change. OPEN and FOC use external STEP/DIR; UART has a separate movement selector.
+Select the controller mode from the dashboard or the System settings tab. Disable the motor before applying the change.
 
-| UART movement | Direction button behavior |
+OPEN and FOC are for external STEP/DIR control. In UART mode, select how you want the direction buttons to work:
+
+| Movement | Function |
 |---|---|
-| Position | One selected full-step increment; Hold runs while pressed |
-| Velocity | Continuous leased movement until stopped or renewal fails |
-| Jog | Bounded movement using speed and duration |
-| Torque (raw) | Experimental bounded signed demand |
+| Position | Move by a selected number of full steps, or hold the button to move continuously |
+| Velocity | Continuous movement until stopped or the command lease expires |
+| Jog | Move at a set speed for a set duration |
+| Torque (raw) | Time-limited experimental raw torque command |
 
-Position also supports absolute movement relative to a session-local zero. Select constant, trapezoid or S-curve profiles in Response trace. Speed is expressed in native pulses/tick, and jog duration in native ticks, not milliseconds. Finite increments are limited to one revolution per command. Hold release disables output. Enable is an explicit operation; Stop/Disable remains available.
+Set a local zero for absolute moves. Finite moves are limited to one revolution per command. Motion profiles can be selected under Response trace. Speed is currently entered in pulses per native tick and timed jog duration in native ticks. Releasing a held direction button disables output.
 
-Live graphs display native encoder position and estimated speed where valid feedback is available. OPEN does not provide the same calibrated encoder reference as closed-loop operation. Blank readings indicate unavailable data.
+The dashboard graphs encoder position and estimated speed when valid feedback is available. Some readings are unavailable in OPEN mode.
 
 ## Motor setup
 
-| Tab | Editable values |
-|---|---|
-| System | Operating mode, microsteps, EN mode, direction, protection, interpolation |
-| OPEN | Current index, Kp, Ki, Kd, current-loop gain, PWM limit profile |
-| FOC | Independent profile for the same fields |
-| UART | Independent profile for the same fields |
+There are four tabs: **System**, **OPEN**, **FOC** and **UART**.
 
-The mode tabs store profiles on the PC, not as three separate onboard flash records. Values are native raw units: current index 0–12 corresponds to nominal increments of 200, position PID uses Q9, and PWM limit is a native compare cap. Not every field affects every operating mode.
+System contains the shared settings, including microsteps, direction, enable input mode, protection and interpolation. Protection must remain enabled for Studio-controlled motion. The other tabs have separate profiles for motor current, Kp, Ki, Kd, current-loop gain and PWM limit.
 
-### Editing and switching profiles
+To keep your FOC settings while experimenting with UART:
 
-1. Connect in the desired mode and open its settings tab.
-2. Use **Capture active values** to copy its actual current configuration.
-3. Edit the required settings and use **Save profile** to keep them on the PC.
-4. Disable the motor, then use **Apply to controller** to save and write the active mode's selected settings.
+1. Select FOC and use **Capture active values** in the FOC tab.
+2. Click **Save profile**.
+3. Switch to UART through Studio.
+4. Edit the UART profile, then use **Apply to controller** with the motor disabled.
 
-Switching modes through Studio restores the saved target profile, if one exists. The outgoing configuration is captured if no profile for it exists. To preserve an existing FOC tune, capture and save it before tuning UART. Onboard-only mode changes do not restore PC profiles. No profile is applied on connection. Profiles are local to the Studio preferences directory; verify the connected motor before using saved values.
+The profiles are saved on the PC. The controller itself still has one shared settings record. When changing modes through Studio, the saved settings for the selected mode are loaded if a profile exists. Changing modes on the OLED alone does not restore these profiles. Check the profile before applying it to another motor.
 
-## Calibration and tuning
+The current selector uses indices 0–12 (200 nominal units per step). Position gains use the factory Q9 format; the other gain and PWM values are raw units.
 
-The Calibration page uses the original factory sweep. Perform initial calibration onboard if UART is not yet running. Subsequent sweeps can be requested from Studio with ordinary output inhibited; the sweep itself energizes the motor. Use an unloaded motor and independent cutoff. Progress and committed calibration knots can be inspected and exported.
+## Calibration
 
-PID tuning runs bounded native UART trials. Recommendations are not automatically written to flash; copy the recommended gains into the UART profile and review before applying. The motor and current settings must be appropriate for the trial.
+Use the onboard Calibrate menu for initial calibration if UART is not yet available. Once connected, Studio can request the factory calibration sweep, display its progress and read back the saved calibration knots.
 
-## Diagnostics and recovery
+Calibration moves the motor even though normal motor output is inhibited. Uncouple the shaft and have a separate means of cutting motor power.
 
-- Native diagnostic values, connection errors and raw serial traffic.
-- Read-only native serial console, copyable status reports and CSV samples.
-- Calibration knot export and phase/ADC feedback in native units.
-- Offline recovery image preparation from two matching full same-board backups and the verified application manifest.
+## PID tuning
 
-The recovery tool preserves board-specific reserved bytes and never flashes hardware. Review any diagnostic attachments before sharing, and do not upload full backups or device identity.
+Studio runs short forward and reverse trials in UART mode and suggests gains based on the measured response. Recommendations can be copied into the UART profile for review before saving. Trial gains are not saved automatically.
 
-## Troubleshooting
+## Diagnostics
 
-If the link remains unknown, verify controller power, completion of startup, common reference ground, TX/RX wiring, compatible signal levels and matching UART settings. Copy the diagnostic report so the exact failed request or reply can be identified. If a shutdown cannot be confirmed, independently remove motor power before disconnecting.
+The Diagnostics page shows native controller readings and serial traffic. You can copy or save a report, inspect individual read-only commands in the serial console and export available samples to CSV.
 
-[Project overview](../README.md) | [Firmware guide](../firmware/README.md) | [Bench qualification](../docs/factory-candidate-validation.md)
+If Studio cannot connect, check that the controller has finished starting up and calibrating, verify the UART wiring and signal levels, and confirm the baud rate and address. Copy the diagnostic report if the problem continues.
+
+The offline recovery tool can combine a verified application with two matching full backups from the same board, preserving the original reserved flash region. It does not flash the controller.
+
+Use a hardware power cutoff during testing; the serial Stop/Disable button is not an emergency stop.
+
+[Project home](../README.md) | [Firmware](../firmware/README.md)

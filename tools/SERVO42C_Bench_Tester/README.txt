@@ -1,44 +1,71 @@
 SERVO42C BENCH TESTER
-Arduino Uno + CNC Shield V3 / standalone desktop application
+Arduino Uno + CNC Shield V3
 
-PURPOSE
-Generate repeatable external STEP/DIR/EN signals and record test observations.
-This is an optional helper, separate from the controller UART and Studio.
+SETUP
+1. Open SERVO42C_Bench_Tester.ino in Arduino IDE and upload it to an
+   Arduino Uno (16 MHz ATmega328P). This replaces the existing sketch.
+2. Install Python with Tk support. Python 3.8 is intended for Windows 7.
+   Run Setup Bench Tester.cmd, then Start Bench Tester.cmd.
+   Alternatively:
+     python -m pip install pyserial==3.5
+     python bench_app.py
+3. Disconnect the servo and select the Arduino's COM port in the app.
+   Close Serial Monitor first. Opening the port may reset the Uno.
+4. Run the guided signal tests and check the outputs before connecting
+   the servo.
 
-QUICK START
-1. Open SERVO42C_Bench_Tester.ino in Arduino IDE, choose Arduino Uno (16 MHz ATmega328P), select COM port, upload. This replaces the existing Uno sketch.
-2. Install Python with Tcl/Tk. Python 3.8 is the intended Windows 7 baseline. Run Setup Bench Tester.cmd once, then Start Bench Tester.cmd.
-   Terminal alternative: python -m pip install pyserial==3.5
-   python bench_app.py
-3. Disconnect the servo. Select the Arduino COM port (not the controller UART). Arduino may reset when opening COM; close Serial Monitor first.
-4. Select a guided signal test. Verify disconnected outputs and record Pass/Unexpected/Not tested and measurements.
-5. Before connecting the controller, verify wiring, logic levels, EN polarity and independent power removal. Energized tests are for stock or independently hardware-qualified controllers only.
-6. Record board, supply, motor, scope and wiring details as appropriate. Attach selected scope photos, Studio reports or CSV files. Export test ZIP saves the session CSV, summary.json, test descriptions and chosen attachments. Review for private information; nothing uploads automatically.
+WIRING
+D2   X STEP
+D5   X DIR
+D8   Shared EN
+D13  Pulse-train marker
 
-SIGNALS AND SAFETY
-D2: X STEP
-D5: X DIR
-D8: shared EN
-D13: pulse-train marker
+Check your shield's pin assignments and remove the plug-in drivers.
+Do not use the shield's motor power or motor terminals. Power the Uno
+from USB and the servo from its own suitable supply.
 
-Verify your shield pin assignments. Remove plug-in stepper drivers. Do not use shield motor power or motor terminals. USB powers the Uno; the controller uses its own appropriate supply.
+EN is active LOW on D8 by default (EN_ACTIVE_LOW in the sketch).
+Verify actual polarity and the controller's input voltage/current
+requirements after any interface circuit. Do not assume COM is ground.
+Never connect motor supply voltage to the Uno. Arduino pins may be high
+impedance during reset, so check the hardware inhibit before connecting.
 
-D8 is active LOW on the Uno by default (EN_ACTIVE_LOW in the sketch). Actual controller polarity after an interface may differ. Verify the board-specific COM wiring and input voltage/current requirements before connection. Never assume COM is ground or connect motor supply to Uno. Arduino pins can be high impedance during reset; the hardware inhibit must remain safe during boot and disconnection. Serial STOP is not an emergency stop.
+TESTING
+Start with low speed and small pulse counts on a secured unloaded motor.
+Only stock or hardware-qualified controllers should be energized. Use
+an independent motor power cutoff; serial STOP is not an emergency stop.
 
-Use a secured unloaded motor and independent physical power removal. Start with small pulse counts and low speeds; the helper does not generate acceleration ramps. Verify scope ground compatibility and ratings. Never attach a conventional grounded probe clip to a bridge switching node, motor terminal or high-side gate.
+Verify scope ground and probe ratings. Do not attach a grounded probe
+clip to a motor terminal, bridge switching node or high-side gate.
+
+Choose a guided test, record measurements and mark the result. Attach
+scope photos, Studio reports and CSV files if needed. Export test ZIP
+saves the session CSV, summary.json, test descriptions and attachments.
+Nothing is uploaded automatically.
 
 CONTROLS
-The firmware dropdown retains the existing Arduino only, Stock, BRINGUP and Qualified MOTOR labels. These are manual test categories, not downloads. Only Stock and Qualified MOTOR can request motor enable; do not select a qualified category to bypass restrictions on an unqualified controller.
+The dropdown has Arduino only, Stock, BRINGUP and Qualified MOTOR
+categories. These are manual test selections; the app does not detect
+the controller firmware. Only Stock and Qualified MOTOR allow an enable
+request. Do not select a qualified category to bypass restrictions.
 
-Select motor full steps/rev and microsteps. Travel and RPM are nominal calculations, not measurements. Each energized action requires explicit confirmation. HOLD expires in 10 s; MOVE is limited to 9 s and finishes disabled. Signal test <=10 s. Timer1 generates nominal 50% duty STEP at 20–5000 Hz. D13 marks the generated pulse train. Heartbeat required every 1.2 s while enable is requested.
+Enter full steps/rev and microsteps. Displayed travel and RPM are
+calculated, not measured. HOLD expires after 10 seconds. MOVE lasts
+up to 9 seconds and finishes disabled. Signal tests last up to 10 seconds.
+Timer1 generates STEP at 20-5000 Hz with nominal 50% duty. There is no
+acceleration ramp. Enabled tests require a heartbeat every 1.2 seconds.
 
-SERIAL PROTOCOL (115200, newline)
+SERIAL COMMANDS (115200, newline)
 HELLO / STATUS / HELP / PING / STOP
-PULSE 100 100 +     100 pulses at 100 Hz, EN inactive
-MOVE 200 200 +      explicit enable and bounded movement
-HOLD                request up to 10 s enable
+PULSE 100 100 +    100 pulses at 100 Hz, EN inactive
+MOVE 200 200 +     Enabled bounded movement
+HOLD              Request up to 10 seconds of enable
 
-Manual enabled tests require periodic PING; prefer the app. STOP may truncate a pulse. Reported pulse counts describe completed generated pulses, not controller acceptance or measured movement.
+Use PING during enabled manual tests. STOP may truncate a pulse.
+The pulse counter reports completed generated pulses, not motor movement.
 
-LIMITATIONS
-Logs generated signals, user observations and selected files. No automatic scope acquisition, servo position measurement, current measurement or direct Studio integration. The Python tests are not physical verification. Compile/upload the Arduino sketch and check disconnected timing and inhibit before connecting hardware. The current controller firmware remains experimental.
+NOTES
+The helper does not measure motor position or current, capture scope
+waveforms automatically or connect directly to Studio. The sketch still
+needs AVR compilation and physical testing. Verify signal timing and
+the inactive enable state with the controller disconnected first.
