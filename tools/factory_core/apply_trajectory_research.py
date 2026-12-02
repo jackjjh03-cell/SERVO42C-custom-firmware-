@@ -823,6 +823,37 @@ uint32_t factory_read_encoder(void) {
 
 
 """)
+        # Consolidate the slow calibration step sequence, which otherwise
+        # expands the same phase update and 50 ms delay eight times.
+        replace(root,src+"calibration_work.c","static inline __attribute__((always_inline)) void sweep_step(",
+            "static __attribute__((noinline)) void sweep_step(")
+        # Both sweep directions use identical stepping and timing.
+        replace(root,src+"calibration_work.c","""void calibration_step_forward(void) {
+    sweep_step(128);
+    sweep_step(128);
+    if (RAM16(WORK_RAM(0x05e8u))==50) {
+        sweep_step(128);
+        sweep_step(128);
+    }
+}
+void calibration_step_reverse(void) {
+    sweep_step(0u-128);
+    sweep_step(0u-128);
+    if (RAM16(WORK_RAM(0x05e8u))==50) {
+        sweep_step(0u-128);
+        sweep_step(0u-128);
+    }
+}""",
+            """static __attribute__((noinline)) void sweep_pair(uint32_t delta){
+    sweep_step(delta);
+    sweep_step(delta);
+    if(RAM16(WORK_RAM(0x05e8u))==50){
+        sweep_step(delta);
+        sweep_step(delta);
+    }
+}
+void calibration_step_forward(void){sweep_pair(128);}
+void calibration_step_reverse(void){sweep_pair(0u-128);}""")
         # Serialize local mutating callbacks against UART writes. Read-only
         # diagnostics and disable remain available during local operations.
         replace(root,src+"menu_navigation.c","#include \"sysinfo.h\"",
