@@ -5,6 +5,7 @@ import os
 from .motion_plan import CURVES, native_plan
 
 DEFAULT={"distance":10.0,"rate":1,"curve":"Trapezoid","ramp":6}
+_UNCHECKED=object()
 
 def validate(value):
     if not isinstance(value,dict) or set(value) not in (set(DEFAULT),set(DEFAULT)|{"decel"}):
@@ -46,7 +47,10 @@ def load(path):
         raise ValueError("Invalid motion preset file")
     return validate_library(doc["presets"])
 
-def save(path,values):
+def save(path,values,expected=_UNCHECKED):
+    current=load(path)
+    if expected is not _UNCHECKED and current!=expected:
+        raise ValueError("Motion presets changed on disk; reopen Studio to reload")
     doc={"schema":"native-motion-presets-1","presets":validate_library(values)}
     path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_suffix(".tmp")

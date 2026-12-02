@@ -693,9 +693,9 @@ class NativeDashboard:
                 # read fails. Unlike continuous velocity it has no lease.
                 # An owned active motion or calibration gets one inhibit,
                 # never a retransmitted move or a standalone stop.
-                cached_active=bool(self.cached and self.cached.get("data",{}).get(25))
+                cached_active=bool(self.live and self.live.get("data",{}).get(25))
                 motion_failed=(kind in ("Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial") or
-                               self.velocity is not None or cached_active or self.cal_busy)
+                               self.velocity is not None or cached_active or (self.cal_busy and self.failures==0))
                 if kind=="disable":motion_failed=False
                 if kind=="UART transport":self.sync_transport()
                 self.unknown(exc)

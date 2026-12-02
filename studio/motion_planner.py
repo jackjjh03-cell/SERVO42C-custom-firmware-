@@ -125,7 +125,7 @@ class MotionPlanner:
             if name is None:return
             name=motion_presets.validate_name(name,self.presets)
             updated=dict(self.presets);updated[name]=values
-            motion_presets.save(self.preset_path,updated)
+            motion_presets.save(self.preset_path,updated,expected=self.presets)
         except (OSError,ValueError) as exc:self.preset_note.set(str(exc));return
         self.presets=updated;self.preset_picker.configure(values=tuple(sorted(updated)));self.preset_name.set(name)
         self.preset_note.set("Saved locally: "+name+"; no controller change.")
@@ -134,7 +134,7 @@ class MotionPlanner:
         if self.preset_error or name not in self.presets:return
         if not messagebox.askyesno("Delete preset","Delete the local motion preset "+name+"?",parent=self.frame):return
         updated=dict(self.presets);del updated[name]
-        try:motion_presets.save(self.preset_path,updated)
+        try:motion_presets.save(self.preset_path,updated,expected=self.presets)
         except (OSError,ValueError) as exc:self.preset_note.set(str(exc));return
         self.presets=updated;self.preset_picker.configure(values=tuple(sorted(updated)));self.preset_name.set("")
         self.preset_note.set("Deleted local preset; Dashboard unchanged.")

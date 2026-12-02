@@ -273,6 +273,22 @@ def main():
         a.native.move_steps(-1);wait(lambda:c.writes[-1]==(0xfd,[3,0,0,1,144]) and a.native.future is None)
         assert c.writes[-2:]==[(0xa6,[129,0x24]),(0xfd,[3,0,0,1,144])]
         pages.decel.set("Same")
+        # A finite move has no velocity lease. Lose mandatory telemetry
+        # after a valid active-motion snapshot and require one inhibit.
+        c.motion=2
+        wait(lambda:a.native.live and a.native.live["data"][25]==2 and a.native.future is None)
+        read=c.query;stops=c.events.count("disable");before=list(c.writes)
+        failed=[False]
+        def interrupted(i):
+            if i==0 and not failed[0]:
+                failed[0]=True;raise IOError("lost finite motion telemetry")
+            return read(i)
+        c.query=interrupted
+        wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
+        c.query=read
+        assert c.events.count("disable")==stops+1 and c.writes==before
+        assert not c.motion and not c.gates
+        a.dashboard_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
         a.dashboard_enable.invoke();wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         assert a.dashboard_enable.cget("text")=="Hold motor" and not c.gates
         assert str(a.dashboard_forward.cget("state"))=="disabled"
