@@ -673,7 +673,7 @@ class Studio:
             var.set(str(val))
 
     def submit(self, action, done=None, quiet=False, urgent=False, internal=False):
-        if self.native is not None:
+        if getattr(self,"native",None) is not None:
             if not quiet:self.message.set("This operation has not yet been migrated to native R02. No command sent.")
             return False
         if urgent:
