@@ -169,3 +169,6 @@ Not part of this R02 scope: travel limits, arbitrary raw writes, direct firmware
 
 
 Native connection does not require an exact revision number. An unknown revision with the rework capability signature and valid native control state supports normal controls; other recognized native diagnostics remain readable without unverified writes. The controller now exposes UartBaud and UartAddr in restricted menus and starts normal UART at 115200 if saved baud is zero; a magnet lock remains a hardware fault lockout.
+
+### Separate controller modes and settings profiles
+UART is the monitoring/configuration transport in all three operating modes; OPEN and FOC keep native STEP/DIR control. Dashboard Mode selects the actual controller mode; the UART movement selector independently chooses Position, Velocity, Jog or experimental raw torque. Motor setup provides System, OPEN, FOC and UART tabs. Mode profiles are stored in the PC's preferences directory; the controller still has a single shared factory settings record. Capture the original FOC values before editing other modes, save each profile, and switch modes through Studio to restore the selected profile with output inhibited. Onboard-only mode switching does not restore PC profiles. No profile is written automatically on connection. Check the connected motor before applying any saved profile.

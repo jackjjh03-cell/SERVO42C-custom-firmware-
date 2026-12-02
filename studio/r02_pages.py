@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,validate_configuration,profile_text,parse_profile,FIELDS,show
 from tools.factory_core.factory_tuning import PROFILES,run_trials
+from . import r02_mode_profiles as modes
 
 class NativePages:
     def __init__(self,session):
@@ -20,6 +21,11 @@ class NativePages:
         self.trial_info=tk.StringVar(value="No native tuning trial")
         self.details=tk.StringVar(value="Waiting for native data")
         a=self.a
+        self.mode_file=a.preferences_path.with_name("native-mode-profiles.json")
+        self.mode_error=""
+        try:self.mode_profiles=modes.load(self.mode_file)
+        except (OSError,ValueError) as exc:self.mode_profiles={};self.mode_error=str(exc)
+        self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={}
         self.original_graph_caption=a.graph_caption.get()
         # Native labels in the existing dashboard, restoring the archived UI
         # unchanged when the R02 session closes.
@@ -29,7 +35,7 @@ class NativePages:
                 self.old_labels.append((child,child.cget('text')))
                 child.configure(text='Speed (pulses/tick)' if child.cget('text')=='Hold speed (RPM)' else '')
         self.motion_row=ttk.Frame(a.dashboard_motion)
-        self.motion_label=ttk.Label(self.motion_row,text='Lease (native ticks)');self.motion_label.pack(side='left')
+        self.motion_label=ttk.Label(self.motion_row,text='Duration (native ticks)');self.motion_label.pack(side='left')
         self.lease_entry=ttk.Entry(self.motion_row,textvariable=a.lease,width=7);self.lease_entry.pack(side='left',padx=4)
         self.torque_label=ttk.Label(self.motion_row,text='Raw demand (1–1000)')
         self.torque_entry=ttk.Entry(self.motion_row,textvariable=a.torque,width=7)
@@ -40,25 +46,43 @@ class NativePages:
             frame=ttk.Frame(a.workspace_book,padding=12);a.workspace_book.add(frame,text="R02 "+name)
             self.frames[name]=frame
         setup=self.frames["Motor setup"]
-        ttk.Label(setup,text="Native motor configuration",style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(setup,text="Settings load on connect. Apply & save writes factory flash; Disable first. Values are native raw units.",wraplength=680).pack(anchor="w",pady=4)
-        scroll=ttk.Frame(setup);scroll.pack(fill="both",expand=True)
+        ttk.Label(setup,text="Controller settings",style="Heading.TLabel").pack(anchor="w")
+        self.setup_tabs=ttk.Notebook(setup,style="TNotebook");self.setup_tabs.pack(fill="both",expand=True,pady=4)
+        # The application hides top-level tabs using Workspace.TNotebook;
+        # these ordinary tabs deliberately remain visible.
+        system=ttk.Frame(self.setup_tabs,padding=6);self.setup_tabs.add(system,text="System")
+        self.system_status=tk.StringVar(value="Reading controller…")
+        ttk.Label(system,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
+        scroll=ttk.Frame(system);scroll.pack(fill="both",expand=True)
         canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0);bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
         bar.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True);canvas.configure(yscrollcommand=bar.set)
         inner=ttk.Frame(canvas);win=canvas.create_window((0,0),window=inner,anchor="nw")
         inner.bind("<Configure>",lambda _:canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>",lambda e:canvas.itemconfigure(win,width=e.width))
         motor=ttk.LabelFrame(inner,text="Drive and protection",padding=8);motor.pack(fill="x",pady=4)
-        for row,key in enumerate(SETTINGS):
-            self.field(motor,row,key,"Ma current index (0–12, each 200 nominal mA)" if key.startswith("Current index") else key)
-        gains=ttk.LabelFrame(inner,text="Factory gains and PWM",padding=8);gains.pack(fill="x",pady=4)
-        for row,key in enumerate(TUNING):
-            self.field(gains,row,key,key+" (Q9 position loop)" if key in ("Kp raw","Ki raw","Kd raw") else key)
-        buttons=ttk.Frame(setup);buttons.pack(fill="x",pady=6)
-        self.button(buttons,"Apply & save",self.apply,True)
+        for row,key in enumerate(modes.SYSTEM_KEYS):self.field(motor,row,key,key)
+        buttons=ttk.Frame(system);buttons.pack(fill="x",pady=6)
+        self.button(buttons,"Apply system settings",self.apply,True)
         self.button(buttons,"Reload",self.reload)
-        self.button(buttons,"Import profile",self.import_profile,True)
-        self.button(buttons,"Export profile",self.export_profile)
+        for index,name in enumerate(modes.MODES):
+            frame=ttk.Frame(self.setup_tabs,padding=8);self.setup_tabs.add(frame,text=name)
+            state=tk.StringVar(value="No saved profile");self.mode_status[name]=state
+            ttk.Label(frame,textvariable=state,wraplength=620).pack(anchor="w",pady=4)
+            ttk.Label(frame,text="Stored on this PC. Capture actual values from the active mode, edit and save, or apply while that mode is active and disabled.",wraplength=620).pack(anchor="w",pady=4)
+            fields=ttk.Frame(frame);fields.pack(anchor="w")
+            self.mode_vars[name]={}
+            for row,key in enumerate(modes.MODE_KEYS):
+                var=tk.StringVar(value=str(self.mode_profiles.get(name,{}).get(key,"")))
+                self.mode_vars[name][key]=var
+                label="Current index (×200 nominal mA)" if key.startswith("Current index") else key
+                ttk.Label(fields,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=3)
+                ttk.Entry(fields,textvariable=var,width=14).grid(row=row,column=1,sticky="w",padx=4,pady=3)
+            row=ttk.Frame(frame);row.pack(fill="x",pady=6)
+            self.mode_capture[name]=self.button(row,"Capture active values",lambda n=name:self.capture_mode(n))
+            self.button(row,"Save profile",lambda n=name:self.save_mode(n))
+            self.mode_apply[name]=self.button(row,"Apply to controller",lambda n=name:self.apply_mode_profile(n))
+            self.update_mode_status(name)
+        if self.mode_error:self.a.message.set("Local profile file not loaded: "+self.mode_error)
         motion=ttk.LabelFrame(self.frames["Response trace"],text="Native motion profile",padding=8);motion.pack(fill="x")
         for row,(label,var,options) in enumerate((("Speed (pulses / native tick)",self.speed,None),("Curve",self.curve,("Constant","Trapezoid","S-curve")),("Ramp (power-of-two ticks)",self.ramp,None))):
             ttk.Label(motion,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=4)
@@ -187,6 +211,10 @@ class NativePages:
         for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name=="Travel limits" else "normal")
         for b in self.writes:b.configure(state="normal" if disabled and self.baseline is not None else "disabled")
         for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled else "disabled")
+        for name in modes.MODES:
+            active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
+            self.mode_capture[name].configure(state="normal" if online and active and self.baseline is not None else "disabled")
+            self.mode_apply[name].configure(state="normal" if disabled and active and self.baseline is not None else "disabled")
         if hasattr(self,"tune"):
             self.tune.configure(state="normal" if disabled and ready and self.s.live["data"][0]==2 else "disabled")
             self.use.configure(state="normal" if disabled and self.recommendation is not None else "disabled")
@@ -205,11 +233,20 @@ class NativePages:
         data=result["data"]
         if len(data)==len(FIELDS):
             # Do not enable a partial settings batch or reuse a stale baseline.
-            self.baseline=configuration_values(data) if all(v is not None for v in data.values()) else None
+            required={v[3] for v in SETTINGS.values()}|{v[1] for v in TUNING.values()}
+            self.baseline=configuration_values(data) if all(data.get(i) is not None for i in required) else None
             if self.baseline is not None:
-                for key,v in self.baseline.items():self.fields[key].set("" if v is None else str(v))
+                for key,var in self.fields.items():
+                    v=self.baseline[key]
+                    var.set("0" if v is None and key.startswith("Protection") else "" if v is None else str(v))
             else:
                 for var in self.fields.values():var.set("")
+        self.system_status.set("Mode: {} | Motor geometry: {} | UART: {} / {} | Change mode from Dashboard.".format(modes.MODES[data[0]],data[11],show(1,self.s.full.get(1)),show(2,self.s.full.get(2))))
+        if kind=="Mode" and isinstance(result.get("action_value"),dict):
+            self.mode_profiles=result["action_value"]
+            for name,values in self.mode_profiles.items():
+                for key,value in values.items():self.mode_vars[name][key].set(str(value))
+        for name in modes.MODES:self.update_mode_status(name)
         for i,v in data.items():self.tree.item(self.ids[i],values=(FIELDS[i],show(i,v)))
         self.cal_info.set("Encoder status {} | LUT ready {} | Knots {} | LUT valid {} | Sweep fault {}".format(data[34],data[35],data[36],data[37],"unknown" if result["calibration"] is None else int(result["calibration"])))
         ext=result.get('extension')
@@ -227,7 +264,41 @@ class NativePages:
         speed=int(self.speed.get());curve=("Constant","Trapezoid","S-curve").index(self.curve.get());shift=int(self.ramp.get())
         if not 1<=speed<=127 or not 0<=shift<=12:raise ValueError("Speed 1–127; ramp 0–12.")
         return speed,(curve,shift)
-    def draft(self):return validate_configuration({key:int(var.get()) for key,var in self.fields.items()})
+    def update_mode_status(self,name):
+        active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
+        saved=self.mode_profiles.get(name)
+        current=None
+        if active and self.baseline is not None:
+            try:current=modes.capture(self.baseline)
+            except (ValueError,TypeError):pass
+        self.mode_status[name].set(("Active controller mode. " if active else "Inactive mode. ")+("No saved profile." if saved is None else "PC profile saved." if current is None else "Profile matches controller." if saved==current else "Saved profile differs from controller.") )
+    def capture_mode(self,name):
+        if self.s.live is None or self.s.live["data"][0]!=modes.MODES.index(name) or self.baseline is None:return
+        try:
+            values=modes.capture(self.baseline)
+            for key,value in values.items():self.mode_vars[name][key].set(str(value))
+            self.a.message.set("Captured "+name+" values; Save profile to retain them.")
+        except (ValueError,TypeError) as exc:self.a.message.set(str(exc))
+    def mode_draft(self,name):
+        return modes.validate_mode({k:int(v.get()) for k,v in self.mode_vars[name].items()})
+    def save_mode(self,name):
+        try:
+            values=self.mode_draft(name)
+            local=dict(self.mode_profiles);local[name]=values
+            modes.save(self.mode_file,local);self.mode_profiles=local
+            self.update_mode_status(name);self.a.message.set(name+" profile saved locally. No controller writes.")
+        except (ValueError,OSError) as exc:self.a.message.set(str(exc))
+    def apply_mode_profile(self,name):
+        try:
+            values=self.mode_draft(name);baseline=dict(self.baseline)
+            draft=validate_configuration(dict(baseline,**values))
+            if self.s.live["data"][0]!=modes.MODES.index(name):raise ValueError("Select "+name+" first")
+        except (ValueError,TypeError,KeyError) as exc:self.a.message.set(str(exc));return
+        self.s.action("Apply "+name+" profile",lambda c:c.apply_configuration(draft,baseline,self.s.cancel),"Apply "+name+" values to the currently connected motor? This writes the shared factory settings. Save the profile separately to retain it.",True)
+    def switch_mode(self,client,target,profiles,location,cancel):
+        return modes.switch(client,target,profiles,cancel,location)
+    def draft(self):
+        return validate_configuration(dict(self.baseline,**{key:int(var.get()) for key,var in self.fields.items()}))
     def reload(self):self.s.action("Read settings",lambda c:None,full=True)
     def apply(self):
         try:draft=self.draft();baseline=dict(self.baseline)
@@ -253,11 +324,13 @@ class NativePages:
         self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel),"Run bounded 10-degree forward/reverse trials? Confirm unloaded motor, appropriate current, clearance and independent cutoff. Disable cancels.",True)
     def use_gains(self):
         if self.recommendation:
-            for key,value in zip(("Kp raw","Ki raw","Kd raw"),self.recommendation):self.fields[key].set(str(value))
-            self.navigate("Motor setup")
+            self.capture_mode("UART")
+            for key,value in zip(("Kp raw","Ki raw","Kd raw"),self.recommendation):self.mode_vars["UART"][key].set(str(value))
+            self.navigate("Motor setup");self.setup_tabs.select(3)
     def close(self):
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
         self.motion_row.destroy()
+        self.s.motion_selector.destroy()
         for widget,label in self.old_labels:widget.configure(text=label)
         for frame in self.frames.values():frame.destroy()
         a=self.a

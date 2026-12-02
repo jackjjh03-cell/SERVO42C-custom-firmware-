@@ -36,3 +36,5 @@ Calibration table readback now returns only the original factory-format committe
 Studio connection recovery: explicit frame-level errors, native UART turnaround margin, bounded initial read-only retries, retained failed-session report, and full settings reload after recovery. No firmware modifications; no automatic write retries. Hardware serial result still needs confirmation.
 
 UART recovery: restricted factory menus now reuse the normal native UART baud/address descriptors and callbacks, with no table expansion. Normal startup maps saved zero baud to 115200; other saved baud/address values are retained. Studio no longer rejects connection on a numeric ABI mismatch; it uses the rework capability signature and validated native state to enable operations, otherwise read-only.
+
+Studio mode separation: actual OPEN/FOC/UART selection and independent UART movement selector; per-mode tuning/current profiles are stored on the PC and restored only during explicit inhibited Studio mode changes. Factory calibration flash and shared settings layout remain unchanged.

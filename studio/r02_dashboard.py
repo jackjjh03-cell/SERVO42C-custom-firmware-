@@ -8,7 +8,8 @@ import csv
 import time
 import math
 from collections import deque
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, ttk
+import tkinter as tk
 from tools.factory_core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
 from . import units
 from .r02_pages import NativePages
@@ -22,7 +23,8 @@ BASELINE = "5bbc5fc39a96fe07eeede938b9c59022ec342dda"
 OPTIONAL_FIELDS = (1,2,4,5,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,32,33,38,40,41,42,43,44)
 LIVE_FIELDS = (0,3,4,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
 FLAG_FIELDS = (7,24,26,31,35)
-MODE_LABELS = ("OPEN · Step/Dir","FOC · Step/Dir","UART · Position","UART · Velocity","UART · Jog","UART · Torque (raw)")
+MODE_LABELS = ("OPEN","FOC","UART")
+MOTION_LABELS = ("Position","Velocity","Jog","Torque (raw)")
 
 
 def open_r02(device,baud=115200,address=0xe0):
@@ -112,7 +114,13 @@ class NativeDashboard:
         self.history=deque(maxlen=1200);self.frozen=[]
         self.start_time=time.monotonic()
         self.cancel=Event();self.origin=None;self.target=None;self.first=True
-        self.velocity=None;self.cal_busy=False;self.hold_active=False;self.pages=NativePages(self)
+        self.velocity=None;self.cal_busy=False;self.hold_active=False
+        self.motion_choice=tk.StringVar(value="Position")
+        self.motion_selector=ttk.Frame(app.dashboard_motion)
+        ttk.Label(self.motion_selector,text="UART movement").pack(side="left")
+        self.motion_picker=ttk.Combobox(self.motion_selector,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=15)
+        self.motion_picker.pack(side="left",padx=4);self.motion_picker.bind("<<ComboboxSelected>>",lambda _:(self.hold_release(),self.controls()))
+        self.pages=NativePages(self)
     def schedule(self,kind,work):
         assert self.future is None
         self.kind=kind;self.future=self.app.worker.submit(work)
@@ -142,16 +150,24 @@ class NativeDashboard:
         if self.live is None or not self.live.get("verified") or self.cal_busy or self.future is not None or self.disable_pending or self.close_pending:return False
         d=self.live["data"]
         return not (self.live["storage"] or self.live["calibration"] or d[26] or d[39] or (d[0] and d[34])) and d[7]==1 and d[19]==65535
+    def selected_motion(self):
+        mode=MODE_LABELS.index(self.app.mode_choice.get()) if self.app.mode_choice.get() in MODE_LABELS else 1
+        return mode if mode<2 else 2+MOTION_LABELS.index(self.motion_choice.get())
     def controls(self):
         a=self.app;d=self.live["data"] if self.live else {}
         online=self.live is not None and self.future is None and not self.disable_pending and not self.close_pending
         disabled=online and self.live.get("verified") and not self.cal_busy and self.live["inhibit"]==1 and not d[24] and not d[25]
         ready=self.ready()
-        selected=MODE_LABELS.index(a.mode_choice.get()) if a.mode_choice.get() in MODE_LABELS else d.get(0,1)
+        selected=self.selected_motion()
         calibrated=bool(d.get(35)==d.get(36)==d.get(37)==1 and d.get(34)==0)
         extended=bool(self.live and self.live.get("extension"))
         move=ready and calibrated and selected>=2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"]
-        a.mode_picker.configure(values=MODE_LABELS if extended else MODE_LABELS[:3],state="readonly" if disabled else "disabled")
+        a.mode_picker.configure(values=MODE_LABELS,state="readonly" if disabled else "disabled")
+        if not extended and self.motion_choice.get()!="Position":self.motion_choice.set("Position");selected=self.selected_motion()
+        if selected>=2:
+            if not self.motion_selector.winfo_manager():self.motion_selector.pack(fill="x",pady=3,before=a.increment_row.master.winfo_children()[1])
+            self.motion_picker.configure(values=MOTION_LABELS if extended else MOTION_LABELS[:1],state="readonly" if online and not self.hold_active and not d.get(25) else "disabled")
+        else:self.motion_selector.pack_forget()
         a.apply_mode_button.configure(text="Apply & save",state="normal" if disabled and min(selected,2)!=d[0] else "disabled")
         a.save_mode_button.configure(state="disabled")
         a.dashboard_enable.configure(text="Enable motor",state="normal" if ready and disabled and min(selected,2)==d[0] and (not selected or calibrated) else "disabled")
@@ -162,9 +178,9 @@ class NativeDashboard:
             else:panel.grid_remove()
         for mode,buttons in a.motion_buttons.items():
             for b in buttons:b.configure(state="normal" if move and mode==1 else "disabled")
-        if selected>=2:
+        if selected>=2 and selected!=5:
             if not a.increment_row.winfo_manager():a.increment_row.pack(fill="x",pady=(0,5),before=a.motion_panels[1].master)
-            a.increment_picker.configure(values=(("Hold",) if extended else ())+ ("1","5","10","25","50","100","200"),state="readonly" if move and selected==2 else "disabled")
+            a.increment_picker.configure(values=(("Hold",) if extended else ())+ ("1","5","10","25","50","100","200"),state="readonly" if selected==2 and online and not d.get(25) else "disabled")
             if a.step_increment.get()=="Hold" and not extended:a.step_increment.set("10")
         else:a.increment_row.pack_forget()
         a.arm_button.configure(state="disabled");a.motor_current_picker.configure(state="disabled")
@@ -186,11 +202,15 @@ class NativeDashboard:
             return result
         self.schedule(kind,work);self.controls();a.message.set(kind+" requested…");return True
     def apply_mode(self):
-        selected=MODE_LABELS.index(self.app.mode_choice.get());mode=min(selected,2)
-        self.action("Mode",lambda c:c.select_mode(mode),"Apply and persist "+MODE_LABELS[selected]+" while output is inhibited?",True)
+        mode=MODE_LABELS.index(self.app.mode_choice.get())
+        profiles={k:dict(v) for k,v in self.pages.mode_profiles.items()}
+        location=self.pages.mode_file
+        target=MODE_LABELS[mode]
+        detail=" Restore its saved PC profile." if target in profiles else " No saved target profile; existing shared values will remain."
+        self.action("Mode",lambda c:self.pages.switch_mode(c,mode,profiles,location,self.cancel),"Switch to "+target+" while output is inhibited?"+detail+" The current mode is captured if not already saved.",True)
     def enable(self):
         if not self.ready():return
-        mode=min(MODE_LABELS.index(self.app.mode_choice.get()),2)
+        mode=MODE_LABELS.index(self.app.mode_choice.get())
         def work(c):
             if c.identify()!=mode:raise ValueError("Apply the selected mode first")
             return c.release_inhibit(self.cancel)
@@ -213,7 +233,8 @@ class NativeDashboard:
             return (str(value),count,target)
         self.action("Move",work)
     def move_steps(self,direction):
-        selected=MODE_LABELS.index(self.app.mode_choice.get())
+        selected=self.selected_motion()
+        if selected<2:return
         if selected>=3:
             self.start_leased(selected,direction);return
         if self.app.step_increment.get()=="Hold":return
@@ -225,7 +246,7 @@ class NativeDashboard:
         self.move(degrees)
     def hold_press(self,direction):
         a=self.app
-        if a.mode_choice.get()!=MODE_LABELS[2] or a.step_increment.get()!='Hold':return None
+        if a.mode_choice.get()!=MODE_LABELS[2] or self.motion_choice.get()!="Position" or a.step_increment.get()!='Hold':return None
         if self.hold_active or not self.ready():return 'break'
         self.hold_active=True
         if not self.start_leased(3,direction,hold=True):self.hold_active=False
@@ -233,7 +254,7 @@ class NativeDashboard:
     def hold_release(self):
         if self.hold_active:
             self.hold_active=False;self.disable();return 'break'
-        if self.app.mode_choice.get()==MODE_LABELS[2] and self.app.step_increment.get()=='Hold':return 'break'
+        if self.app.mode_choice.get()==MODE_LABELS[2] and self.motion_choice.get()=="Position" and self.app.step_increment.get()=='Hold':return 'break'
         return None
     def start_leased(self,selected,direction,hold=False):
         try:
@@ -339,6 +360,7 @@ class NativeDashboard:
         a=self.app;self.last_error=str(exc);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
         a.connection_text.set("SERIAL LINK UNKNOWN");a.setup_state.set("Controller state unknown")
+        self.hold_active=False
         a.setup_detail.set("Use independent stop if necessary. "+str(exc))
         a.telemetry_text.set("No valid current snapshot.")
         a.workspace_status.set("LINK UNKNOWN")

@@ -36,7 +36,7 @@ def main():
         assert a.native.pages.console_window.winfo_exists() and not c.writes
         a.native.pages.console_window.destroy()
         a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
-        a.mode_choice.set('UART · Jog');a.choose_mode();a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
+        a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode();a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
         assert c.writes[-1]==(0xf6,[129])
         a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
@@ -46,7 +46,7 @@ def main():
         a.native.read_knots();wait(lambda:len(a.native.pages.knots)==200)
         # Disconnect during active motion: shutdown must be verified before
         # serial close; a failed shutdown must not silently drop the link.
-        a.native.pages.navigate('Dashboard');a.mode_choice.set('UART · Jog');a.choose_mode()
+        a.native.pages.navigate('Dashboard');a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode()
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
         c.fail_stop=True
