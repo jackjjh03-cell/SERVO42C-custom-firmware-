@@ -23,6 +23,7 @@ from . import console
 from .console_ui import ConsolePanel
 from .factory_calibration import load_factory_calibration
 from .recovery_image import prepare_image_file
+from .r02_recovery import prepare_native_image
 from .lut_transfer import LutTransfer
 from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning, config_units
 from .presentation import (MODE_LABELS, MODE_FAMILIES, UART_MODES, MODE_DESCRIPTIONS,
@@ -563,7 +564,7 @@ class Studio:
         ttk.Button(programbar,text="Import factory backup",command=self.import_factory_calibration).pack(side="left",padx=4)
         ttk.Button(programbar,text="Abort write",command=self.abort_lut).pack(side="left")
         recovery_bar=ttk.Frame(calibrate);recovery_bar.pack(fill="x",pady=4)
-        ttk.Button(recovery_bar,text="Create recovery HEX from factory backup",command=self.create_recovery_image).pack(side="left")
+        ttk.Button(recovery_bar,text="Prepare R02 recovery HEX",command=self.create_recovery_image).pack(side="left")
         ttk.Label(recovery_bar,text="Offline: no powered sweep or runtime flash write",wraplength=340).pack(side="left",padx=6)
         self.lut_progress=ttk.Progressbar(programbar,maximum=32768,length=150)
         self.lut_progress.pack(side="left",fill="x",expand=True,padx=5)
@@ -2034,7 +2035,21 @@ class Studio:
             self.message.set("Calibration LUT exported. Not programmed to the controller.")
 
     def create_recovery_image(self):
-        if self.connected or self.future is not None:
+        if self.native is not None or self.connected or self.future is not None:
+            self.message.set("Disconnect and power off before preparing a private R02 recovery file.");return
+        if not messagebox.askyesno("Private R02 recovery","Select two independent full reads from the same known-good calibrated stock/R02 board and unchanged motor/magnet. The tool preserves every reserved byte, including saved mode, EN, current and startup motion. The motor may energize or move on boot. No controller writes or programming are performed. Keep both backups private. Continue?",parent=self.root):return
+        first=filedialog.askopenfilename(title="First complete same-board backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
+        if not first:return
+        second=filedialog.askopenfilename(title="Second independently read complete backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
+        if not second:return
+        output=filedialog.asksaveasfilename(title="Save private R02 recovery image",defaultextension=".hex",initialfile="PRIVATE-R02-recovery.hex",filetypes=[("Intel HEX","*.hex")])
+        if not output:return
+        try:result=prepare_native_image(first,second,output)
+        except (OSError,ValueError) as exc:messagebox.showerror("Recovery image not created",str(exc));return
+        self.message.set("Private R02 image verified; all reserved bytes preserved. No hardware writes.")
+        messagebox.showinfo("Private recovery file ready","For the exact same board only. Keep the original backups. No hardware operation has been validated. Use your established external programmer and independent power cutoff; prefer the application-only update when possible.")
+    def create_archived_motor_recovery_image(self):
+        if self.native is not None or self.connected or self.future is not None:
             self.message.set("Disconnect and power off the controller before preparing a recovery image.");return
         path=filedialog.askopenfilename(title="Select complete ORIGINAL same-board factory backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
         if not path:return

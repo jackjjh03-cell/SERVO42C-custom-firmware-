@@ -74,6 +74,16 @@ jobs:
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
           python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate --compiler-configuration boundary-lto
+          # Identify the exact stock application without copying any board-specific bytes.
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          prefix=pathlib.Path('factory-upstream/assembly/build/reference.bin').read_bytes()
+          assert len(prefix)==0x7a44 and hashlib.sha256(prefix).hexdigest()=='6538f476ee297aac4bc265b53e21392f6fd56ccb4f52339f2f112aaebfb22e56'
+          path=pathlib.Path('factory-core-artifacts/FACTORY-CORE-BUILD.json')
+          m=json.loads(path.read_text())
+          m['factory_application_sha256']=hashlib.sha256(prefix[:0x7a00]).hexdigest()
+          path.write_text(json.dumps(m,indent=2)+'\n')
+          PY
           cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" control-parity.log factory-source-audit.log factory-core-artifacts/
           # Preserve source for direct local inspection, including generated patches and tests.
           tar --exclude=build -czf factory-core-artifacts/r02-generated-source.tar.gz -C "$src" .
@@ -148,6 +158,7 @@ jobs:
           assert m['trajectory_profiles'] is True and m['travel_limits'] is False
           assert m['control_model_parity'] is True and m['compiler_configuration']=='boundary-lto'
           assert m['upstream_commit']=='8b8e51611a0a497b6cec638fbcdfb0de16a47391'
+          assert len(m['factory_application_sha256'])==64
           assert hashlib.sha256(h.read_bytes()).hexdigest()==m['hex_sha256']
           assert hashlib.sha256(decode(h.read_text())).hexdigest()==m['application_sha256']
           PY

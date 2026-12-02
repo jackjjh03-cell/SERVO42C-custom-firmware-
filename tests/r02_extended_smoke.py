@@ -32,6 +32,9 @@ def main():
                 if time.monotonic()>deadline:raise AssertionError(a.message.get())
         wait(lambda:a.native and a.native.live and a.native.future is None)
         assert not c.writes
+        a.native.pages.open_console();root.update()
+        assert a.native.pages.console_window.winfo_exists() and not c.writes
+        a.native.pages.console_window.destroy()
         a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
         a.mode_choice.set('UART · Jog');a.choose_mode();a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
