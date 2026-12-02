@@ -149,7 +149,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
     if c.identify()!=2 or not c.trial_supported():
         raise ValueError("Select UART with RAM-only tuning support and disable output")
     data=read_fields(c,sorted(set(CONTEXT_FIELDS)|{24,25,26,39}),cancel)
-    if any(data[i]!=v for i,v in ((7,1),(19,65535),(24,0),(25,0),(26,0),(34,0),(35,1),(36,1),(37,1),(39,0))):
+    if any(data[i]!=v for i,v in ((0,2),(7,1),(19,65535),(24,0),(25,0),(26,0),(34,0),(35,1),(36,1),(37,1),(39,0))):
         raise ValueError("Need an idle, protected and calibrated motor with no fault")
     if not 0<=data[4]<=2400 or not 0<data[13]<=1200:
         raise ValueError("Need a valid stored OPEN Ma setting and nonzero PWM command")
@@ -160,34 +160,40 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
     options=list(candidates(baseline))
     max_trials=len(options)+3
     reference=None
+    def require_context(gains):
+        expected=tuple(gains[i-21] if 21<=i<=23 else v for i,v in zip(CONTEXT_FIELDS,context))
+        if tuning_context(read_fields(c,CONTEXT_FIELDS,cancel))!=expected:
+            raise RuntimeError("Native tuning configuration changed; no additional enable or movement")
     def run_one(gains):
         nonlocal reference
         index=len(trials)
         if progress:progress("PID trial "+str(index+1),index,max_trials)
         if cancel.is_set():raise RuntimeError("Tuning cancelled")
         try:
-            if tuning_context(read_fields(c,CONTEXT_FIELDS,cancel))!=context:
-                raise RuntimeError("Native tuning configuration changed; no additional enable or movement")
+            require_context(baseline)
             before=encoder_position(c,cancel)
             if reference is None:reference=before
             if abs(delta48(before,reference))>364:
                 raise RuntimeError("Starting position drifted while released; no additional enable or movement")
-            c.stage_trial_gains(gains)
-            if cancel.is_set():raise RuntimeError("Tuning cancelled")
+            c.stage_trial_gains(gains,cancel)
+            require_context(gains)
+            if abs(delta48(encoder_position(c,cancel),reference))>364:
+                raise RuntimeError("Starting position drifted during gain staging; no additional enable or movement")
+            check_cancel(cancel)
             if not c.release_inhibit(cancel):raise RuntimeError("Trial enable not confirmed")
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             origin=encoder_position(c,cancel)
             if reference is None:reference=origin
             if abs(delta48(origin,reference))>364:
                 raise RuntimeError("Starting position drifted; no additional test movement")
+            require_context(gains)
             forward=measure_move(c,10,cancel)
-            if cancel.is_set():raise RuntimeError("Tuning cancelled")
+            require_context(gains)
             reverse=measure_move(c,-10,cancel)
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             if abs(delta48(encoder_position(c,cancel),origin))>364:
                 raise RuntimeError("Trial did not return to its starting position")
-            if tuple(c.query(i) for i in (21,22,23))!=gains:
-                raise RuntimeError("PID gains changed during trial")
+            require_context(gains)
             trial={"gains":gains,"metrics":{k:(forward[k]+reverse[k])/2 for k in METRICS},
                    "forward":forward,"reverse":reverse}
             trial["score"]=trial_score(trial,profile)

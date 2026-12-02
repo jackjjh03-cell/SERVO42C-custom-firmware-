@@ -5,7 +5,7 @@ from factory_tuning import candidates,choose,run_trials,measure,expected_increme
 class Fake:
     def __init__(self):
         self.saved=(1638,1,1638);self.gains=self.saved;self.active=False;self.enabled=False;self.moves=[]
-        self.data={7:1,19:65535,24:0,25:0,26:0,34:0,35:1,36:1,37:1,39:0,4:1200,13:1200}
+        self.data={0:2,3:16,11:25,7:1,19:65535,24:0,25:0,26:0,34:0,35:1,36:1,37:1,39:0,4:1200,13:1200}
     def disabled(self):assert not self.enabled
     def identify(self):return 2
     def trial_supported(self):return True
@@ -16,7 +16,7 @@ class Fake:
         return data
     def query(self,i):return self.report()[i]
     def encoder_sample(self,mode):return (0.,self.data.get(38,0)&((1<<48)-1))
-    def stage_trial_gains(self,gains):self.disabled();self.active=True;self.gains=gains
+    def stage_trial_gains(self,gains,cancel=None):self.disabled();self.active=True;self.gains=gains
     def release_inhibit(self,cancel=None):self.enabled=True;return True
     def inhibit(self):self.enabled=False;self.active=False;self.gains=self.saved
     def trial_active(self):return self.active
@@ -159,6 +159,39 @@ class Tuning(unittest.TestCase):
         self.assertEqual(c.moves,[10,-10])
         self.assertEqual(c.gains,c.saved)
         self.assertFalse(c.enabled or c.active)
+    def test_change_during_staging_prevents_enable(self):
+        class Changed(Fake):
+            def stage_trial_gains(self,gains,cancel=None):
+                super().stage_trial_gains(gains,cancel);self.data[3]=32
+            def release_inhibit(self,cancel=None):raise AssertionError("Must not enable")
+        c=Changed()
+        with self.assertRaisesRegex(RuntimeError,"configuration changed"):
+            run_trials(c,"Balanced",threading.Event(),response)
+        self.assertEqual(c.moves,[])
+        self.assertEqual(c.gains,c.saved)
+        self.assertFalse(c.enabled or c.active)
+    def test_drift_during_staging_prevents_enable(self):
+        class Drift(Fake):
+            def stage_trial_gains(self,gains,cancel=None):
+                super().stage_trial_gains(gains,cancel);self.data[38]=500
+            def release_inhibit(self,cancel=None):raise AssertionError("Must not enable")
+        c=Drift()
+        with self.assertRaisesRegex(RuntimeError,"drifted during gain staging"):
+            run_trials(c,"Balanced",threading.Event(),response)
+        self.assertEqual(c.moves,[])
+        self.assertEqual(c.gains,c.saved)
+        self.assertFalse(c.enabled or c.active)
+    def test_change_after_forward_prevents_reverse(self):
+        c=Fake()
+        def changed(c,angle,event):
+            r=response(c,angle,event)
+            c.data[3]=32
+            return r
+        with self.assertRaisesRegex(RuntimeError,"configuration changed"):
+            run_trials(c,"Balanced",threading.Event(),changed)
+        self.assertEqual(c.moves,[10])
+        self.assertEqual(c.gains,c.saved)
+        self.assertFalse(c.enabled or c.active)
     def test_cancel_configuration_read(self):
         c=Fake();cancel=threading.Event();reads=[];query=c.query
         def read(i):
@@ -172,7 +205,7 @@ class Tuning(unittest.TestCase):
         self.assertEqual(c.moves,[])
     def test_context_missing_or_changed(self):
         c=Fake();before=tuning_context(c.report())
-        c.data[3]=16
+        c.data[3]=32
         self.assertNotEqual(before,tuning_context(c.report()))
         self.assertIsNone(tuning_context({0:2}))
     def test_invalid_baseline(self):

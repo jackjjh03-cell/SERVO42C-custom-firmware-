@@ -54,3 +54,5 @@ Motion admission checks cancel between serial requests before transmitting a pro
 Absolute positioning now calculates the nearest representable pulse count using the factory integer scale, fresh encoder readback and wrap-safe local coordinates. It rechecks geometry at dispatch and sends no movement when the target is within pulse resolution. Relative factory command encoding is unchanged (regression pending).
 
 System and mode profile applies check the complete relevant settings group before each persistent write, reject concurrent controller-side changes instead of overwriting them, and report verified system writes after a partial failure. No firmware command or callback changed. Regression pending.
+
+PID runner offline regression: all 14 prior tests passed against locally reconstructed files whose Git blob hashes matched commit 455130297282380e35ba33615fd4ec1c4344bac9. Further checks now compare active temporary gains and unchanged configuration before enable, before the forward and reverse movements, and after return. Drift while staging blocks enable; staging observes cancellation between gain writes. No firmware changes.

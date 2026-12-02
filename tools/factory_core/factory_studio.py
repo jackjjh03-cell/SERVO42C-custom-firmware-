@@ -315,15 +315,21 @@ class FactoryClient:
         value=self.exchange(0x8d,[0xf4],4)
         if value not in (0,1):raise IOError("Invalid temporary tuning state")
         return bool(value)
-    def stage_trial_gains(self,gains):
+    def stage_trial_gains(self,gains,cancel=None):
+        def check():
+            if cancel is not None and cancel.is_set():raise ValueError("Gain staging cancelled")
+        check()
         self.disabled()
+        check()
         if self.identify()!=2 or not self.trial_supported() or not self.pc_inhibited() or self.trial_active():
             raise ValueError("Temporary tuning requires inhibited idle UART and no active trial")
         if len(gains)!=3 or any(type(v) is not int or not 0<=v<=65535 for v in gains):
             raise ValueError("Invalid native PID gains")
         for i,v in enumerate(gains):
+            check()
             if self.exchange(0xa7+i,[v>>8,v&255],1)!=1 or self.query(21+i)!=v:
                 raise IOError("Temporary gain rejected or readback differs")
+        check()
         if not self.trial_active():raise IOError("Temporary gain state not confirmed")
     def profile_config(self):
         if self.identify()!=2 or not self.profiles_supported():
