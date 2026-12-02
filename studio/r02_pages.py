@@ -997,7 +997,7 @@ class NativePages:
         except OSError as exc:self.a.message.set(str(exc))
     def start_tune(self):
         objective=self.objective.get()
-        if self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress),"Run up to nine pairs of 10-degree forward/reverse trials (18 moves)? Confirm unloaded and secured motor, appropriate current-limited supply, clearance and independent cutoff. Disable cancels. Gains are restored, not saved.",True):
+        if self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress),"Run up to ten pairs of 10-degree forward/reverse trials (20 moves)? Confirm unloaded and secured motor, appropriate current-limited supply, clearance and independent cutoff. Disable cancels. Gains are restored, not saved.",True):
             self.recommendation=None;self.trial_report=None;self.trial_context=None
             self.trial_pick.configure(state="disabled",values=());self.trial_pick.set("");self.trial_canvas.delete("all");self.trial_export.configure(state="disabled")
             self.trial_stats.set("Measured host response; not control-rate telemetry.")

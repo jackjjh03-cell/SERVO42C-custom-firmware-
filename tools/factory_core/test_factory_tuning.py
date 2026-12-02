@@ -136,6 +136,29 @@ class Tuning(unittest.TestCase):
             run_trials(c,"Balanced",threading.Event(),response)
         self.assertEqual(c.enables,1)
         self.assertEqual(c.moves,[10,-10])
+    def test_combined_candidate_is_measured_and_repeated(self):
+        c=Fake()
+        def response_multi(c,angle,event):
+            c.moves.append(angle)
+            return {"rms_error":abs(c.gains[0]-1842)+abs(c.gains[2]-1434),
+                    "overshoot":0,"settle_s":.1,"rms_demand":50,"samples":20}
+        r=run_trials(c,"Balanced",threading.Event(),response_multi)
+        self.assertEqual(r["recommended"]["gains"],(1842,1,1434))
+        self.assertEqual(c.moves,[10,-10]*10)
+        self.assertEqual(r["trials"][-1]["gains"],r["recommended"]["gains"])
+        self.assertEqual(c.gains,c.saved)
+        self.assertFalse(c.enabled or c.active)
+    def test_configuration_change_aborts_before_next_trial(self):
+        c=Fake()
+        def changed(c,angle,event):
+            r=response(c,angle,event)
+            if angle<0:c.data[3]=32
+            return r
+        with self.assertRaisesRegex(RuntimeError,"configuration changed"):
+            run_trials(c,"Balanced",threading.Event(),changed)
+        self.assertEqual(c.moves,[10,-10])
+        self.assertEqual(c.gains,c.saved)
+        self.assertFalse(c.enabled or c.active)
     def test_context_missing_or_changed(self):
         c=Fake();before=tuning_context(c.report())
         c.data[3]=16

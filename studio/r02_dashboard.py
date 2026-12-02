@@ -689,7 +689,14 @@ class NativeDashboard:
                 # do not retry the original command or disturb read-only
                 # standalone operation. A failed Disable is not retried.
                 was_owned=bool(self.cached and self.cached.get("owner")==1)
-                motion_failed=(kind in ("Velocity","Jog","Raw torque","Move","Enable") or self.velocity is not None)
+                # A finite jog may still be running when a subsequent
+                # read fails. Unlike continuous velocity it has no lease.
+                # An owned active motion or calibration gets one inhibit,
+                # never a retransmitted move or a standalone stop.
+                cached_active=bool(self.cached and self.cached.get("data",{}).get(25))
+                motion_failed=(kind in ("Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial") or
+                               self.velocity is not None or cached_active or self.cal_busy)
+                if kind=="disable":motion_failed=False
                 if kind=="UART transport":self.sync_transport()
                 self.unknown(exc)
                 if kind=="manual-read":self.pages.diagnostic_result.set("Read failed: "+str(exc))

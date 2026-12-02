@@ -73,6 +73,20 @@ def consistent(a,b,profile):
     x,y=trial_score(a,profile),trial_score(b,profile)
     return abs(x-y)<=max(.02,.20*max(x,y))
 
+def combined_candidate(trials,baseline,profile):
+    # Combine only individually beneficial terms, measured against the same
+    # baseline. Interaction is unknown until the combined trial is tested.
+    base=trial_score(trials[0],profile)
+    margin=max(.02,.05*base)
+    result=list(baseline);changed=0
+    for axis in range(3):
+        eligible=[t for t in trials[1:] if t["gains"][axis]!=baseline[axis]
+                  and all(t["gains"][i]==baseline[i] for i in range(3) if i!=axis)
+                  and trial_score(t,profile)<=base-margin]
+        if eligible:
+            result[axis]=choose(eligible,profile)["gains"][axis];changed+=1
+    return tuple(result) if changed>=2 else None
+
 def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
     if cancel.is_set():raise RuntimeError("Tuning cancelled")
     if c.query(25)!=0:raise RuntimeError("Native motion not idle")
@@ -128,7 +142,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
     if context is None:raise ValueError("Incomplete native tuning configuration")
     trials=[]
     options=list(candidates(baseline))
-    max_trials=len(options)+2
+    max_trials=len(options)+3
     reference=None
     def run_one(gains):
         nonlocal reference
@@ -136,6 +150,8 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
         if progress:progress("PID trial "+str(index+1),index,max_trials)
         if cancel.is_set():raise RuntimeError("Tuning cancelled")
         try:
+            if tuning_context(c.report())!=context:
+                raise RuntimeError("Native tuning configuration changed; no additional enable or movement")
             before=encoder_position(c)
             if reference is None:reference=before
             if abs(delta48(before,reference))>364:
@@ -164,14 +180,19 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
             c.inhibit()
             if c.trial_active() or tuple(c.query(i) for i in (21,22,23))!=baseline:
                 raise IOError("Original gain rollback not confirmed; inspect controller")
+        if tuning_context(c.report())!=context:
+            raise RuntimeError("Native tuning configuration changed; discard trial results")
         if progress:progress("PID trial restored",len(trials),max_trials)
         return trial
     for gains in options:run_one(gains)
     initial=trials[0]
+    combined=combined_candidate(trials,baseline,profile)
+    if combined is not None:run_one(combined)
+    candidate_trials=list(trials[1:])
     baseline_repeat=run_one(baseline)
     recommendation=initial
     reason="No repeatable improvement over the existing gains"
-    best=choose(trials[1:len(options)] or [initial],profile)
+    best=choose(candidate_trials or [initial],profile)
     if not consistent(initial,baseline_repeat,profile):
         reason="Baseline response changed; keep original gains and investigate"
     elif best["gains"]!=baseline:
