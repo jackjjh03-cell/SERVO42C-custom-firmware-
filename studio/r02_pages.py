@@ -93,7 +93,7 @@ class NativePages:
         a.lease.set('100');a.torque.set('100')
         # Put the native controls in the same sidebar and main notebook,
         # not an overlay replacing the original Studio.
-        for name in ("Motor setup","PID tuning","Calibration","Response trace","Phase feedback","Diagnostics","Travel limits"):
+        for name in ("Motor setup","PID tuning","Calibration","Response trace","Phase feedback","Diagnostics"):
             frame=ttk.Frame(a.workspace_book,padding=12);a.workspace_book.add(frame,text="R02 "+name)
             self.frames[name]=frame
         setup=self.frames["Motor setup"]
@@ -286,36 +286,8 @@ class NativePages:
         ttk.Label(diag,textvariable=self.details,wraplength=650).pack(anchor="w")
         self.console_button=self.button(buttons,"Native serial console",self.open_console)
         self.console_window=None
-        self.build_travel_page()
-        a.workspace_buttons["Travel limits"].pack(fill="x",pady=2)
-    def build_travel_page(self):
-        frame=self.frames["Travel limits"]
-        ttk.Label(frame,text="Teach travel window",style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(frame,text="PC command limits only. Release the motor, manually move to the lower endpoint, capture it, then repeat at the upper endpoint. Activate while released. Finite UART moves are checked against fresh encoder position and a 2° command margin. This cannot stop overshoot, external movement, or motion after a connection failure. Use physical limits and an independent stop.",wraplength=650).pack(anchor="w",pady=8)
-        self.travel_text=tk.StringVar(value="No endpoints taught")
-        ttk.Label(frame,textvariable=self.travel_text,wraplength=650,justify="left").pack(anchor="w",pady=8)
-        row=ttk.Frame(frame);row.pack(anchor="w")
-        self.teach_lower=self.button(row,"Capture lower",lambda:self.s.teach_endpoint("lower"))
-        self.teach_upper=self.button(row,"Capture upper",lambda:self.s.teach_endpoint("upper"))
-        self.travel_activate=self.button(row,"Activate window",self.activate_travel)
-        self.travel_clear=self.button(row,"Clear window",self.clear_travel)
-        self.button(frame,"Release motor",self.s.disable)
-        self.button(frame,"Back to Dashboard",lambda:self.navigate("Dashboard"))
-    def activate_travel(self):
-        s=self.s
-        if not s.ready() or not s.live["inhibit"] or s.live["data"][24] or s.live["data"][0]!=2 or s.travel_window:return
-        try:
-            from tools.factory_core.host_travel import TravelWindow
-            window=TravelWindow(s.travel_lower,s.travel_upper)
-            if s.position is None or not window.lower<=s.position<=window.upper:raise ValueError("Move shaft inside the taught window before activating")
-        except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
-        s.travel_window=window;s.travel_invalid=False;s.controls()
-        self.a.message.set("Session travel window active. Only finite UART movement is allowed.")
-    def clear_travel(self):
-        s=self.s
-        if not s.live or not s.live.get("verified") or not s.available() or not s.live["inhibit"] or s.live["data"][24] or s.live["data"][25]:return
-        if s.travel_window and not messagebox.askyesno("Clear travel window","Remove PC command limits for this session?",parent=self.a.root):return
-        s.travel_lower=s.travel_upper=s.travel_window=None;s.travel_invalid=False;s.controls()
+        # Travel limits deliberately excluded from the R02 scope.
+        a.workspace_buttons["Travel limits"].pack_forget()
     def open_current_calibration(self):
         if self.current_cal_window is not None and self.current_cal_window.winfo_exists():
             self.current_cal_window.lift();return
@@ -501,17 +473,9 @@ class NativePages:
         if self.s.hold_active:self.s.hold_release()
         if name=="Dashboard":self.a.workspace_book.select(self.a.workspace_routes[name][1])
         elif name in self.frames:self.a.workspace_book.select(self.frames[name])
-        else:self.a.message.set("Page unavailable.")
+        else:self.a.message.set("Travel limits are excluded from native R02.")
     def controls(self,online,disabled,ready):
-        for name,b in self.a.workspace_buttons.items():b.configure(state="normal")
-        if hasattr(self,"travel_text"):
-            s=self.s;window=s.travel_window
-            teach=bool(disabled and ready and s.live["data"][0]==2 and not window)
-            for b in (self.teach_lower,self.teach_upper):b.configure(state="normal" if teach else "disabled")
-            self.travel_activate.configure(state="normal" if teach and s.travel_lower is not None and s.travel_upper is not None else "disabled")
-            self.travel_clear.configure(state="normal" if disabled else "disabled")
-            def angle(v):return "not captured" if v is None else "{:.3f}°".format(v*360/65536)
-            self.travel_text.set("Lower: {} | Upper: {}\nCurrent: {}\n{}".format(angle(window.lower if window else s.travel_lower),angle(window.upper if window else s.travel_upper),angle(s.position),"INVALID — clear and reteach before motion" if s.travel_invalid else "ACTIVE · finite UART commands only" if window else "Inactive · session only"))
+        for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name=="Travel limits" else "normal")
         for b in self.writes:b.configure(state="normal" if disabled and self.system_baseline is not None else "disabled")
         for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled and self.system_baseline is not None else "disabled")
         self.refresh_settings.configure(state="normal" if online and self.s.velocity is None else "disabled")
@@ -632,9 +596,6 @@ class NativePages:
     def motion_input_error(self,selected):
         """Local validation only; never poll the controller or change state."""
         if selected<2:return ""
-        if self.s.travel_window:
-            if self.s.travel_invalid:return "Taught travel reference invalid; clear and reteach"
-            if selected==3 or selected==5 or selected==4 and self.jog_kind.get()!="Planned distance" or selected==2 and self.a.step_increment.get()=="Hold":return "Taught window allows finite UART moves only"
         try:
             if selected==5:
                 if not 1<=int(self.a.torque.get())<=1000:raise ValueError("Raw torque demand must be 1–1000")
@@ -942,7 +903,6 @@ class NativePages:
         if not self.s.live or self.s.live["data"][25] or self.s.velocity is not None:return
         self.s.action("Electrical reference",r02_native.read_current_reference)
     def start_tune(self):
-        if self.s.travel_window:self.a.message.set("Clear taught travel window before automatic tuning.");return
         objective=self.objective.get()
         if self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress),"Run up to nine pairs of 10-degree forward/reverse trials (18 moves)? Confirm unloaded and secured motor, appropriate current-limited supply, clearance and independent cutoff. Disable cancels. Gains are restored, not saved.",True):
             self.recommendation=None

@@ -340,7 +340,7 @@ class FactoryClient:
             raise IOError("Trajectory configuration rejected")
         if self.profile_config()!=(curve,ramp_shift):
             raise IOError("Trajectory configuration readback differs")
-    def start_increment(self,degrees,speed_raw,profile=None,cancel=None,host_window=None):
+    def start_increment(self,degrees,speed_raw,profile=None,cancel=None):
         # No automatic mode change, enable, retry or continuous velocity.
         if self.identify()!=2 or not self.finite_supported():
             raise ValueError("Select UART on factory-core ABI 3 before movement")
@@ -367,13 +367,6 @@ class FactoryClient:
             self.configure_profile(*profile)
         elif self.profiles_supported():
             self.configure_profile(0,0)
-        if host_window is not None:
-            # Final fresh position after trajectory configuration; never use
-            # cached GUI coordinates for admission. No motion on failure.
-            sample=self.encoder_sample(self.identify())
-            if sample is None:raise ValueError("No valid fresh encoder position for taught travel window")
-            host_window.check(signed_delta48(sample[1],0),count,
-                              pulses_per_revolution(self.query(11),self.query(3)),1 if args[0]&128 else -1)
         if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before transmission")
         if self.exchange(0xfd,list(args),1)!=1:
             raise IOError("Native finite move rejected; no automatic retry")
