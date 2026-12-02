@@ -341,6 +341,39 @@ def apply(root):
     reload=FlashVM(board.flash,ins,bytearray(8192),{})
     reload.execute(addr('load_or_initialize_settings'))
     assert reload.read(BASE+0x72c,2)==256 and reload.read(BASE+0x72e,2)==0
- print('PASS: native serial settings persist and reload in every mode, both standalone and Studio-owned; alternate microsteps and derived scale verified.')""")
+ print('PASS: native serial settings persist and reload in every mode, both standalone and Studio-owned; alternate microsteps and derived scale verified.')
+ # Unlike the settings-only fixtures above, keep the native motion tick
+ # running (bit 0 set). This executes the real factory mode application,
+ # calibration loading, settings commit and resume through UART.
+ class ModeBoard(FlashVM):
+  def read(self,a,n):
+   if a==0x40000808:return 6
+   if a==0x4000080c:return 4  # nonzero encoder status, no fault bit
+   return super().read(a,n)
+ image=bytearray(flash)
+ image[0x7c00:0x7e00]=bytes([255])*512
+ put(image,0x7f94,1,2);put(image,0x7f96,1,2)
+ for i in range(200):put(image,0x7e00+2*i,(i*16384//200)&16383,2)
+ board=ModeBoard(image,ins,bytearray(8192),{0x4000580c:0x401,0x40000004:1})
+ board.execute(addr('initialize_factory_data'))
+ board.execute(addr('load_or_initialize_settings'))
+ board.execute(addr('studio_uart_defaults'))
+ board.callbacks[addr('encoder_trimmed_mean')]=('stationary encoder',lambda v:v.r.__setitem__(0,1024))
+ board.callbacks[addr('gpio_read_input_bit')]=('inactive EN',lambda v:v.r.__setitem__(0,1))
+ board.ram[owner]=board.ram[latch]=1
+ board.ram[0x735]=0
+ for mode in (1,2,0,2,1,0):
+  before=bytes(board.flash)
+  assert setting_packet(board,0x8e,[mode+1])==1,mode
+  assert board.ram[0x735]==mode and board.ram[latch]==1
+  assert not board.ram[0x648] and not board.ram[0x5e2] and not board.ram[0x607] and not board.ram[0x13]
+  assert all(not(board.mmio.get(a0,0)&0x1000) for a0 in gates)
+  assert board.ram[0x6c0]==int(mode!=0),mode
+  if mode:assert board.ram[0xb]==1 and board.read(BASE+0x8dc,4)==0x10001
+  reload=FlashVM(board.flash,ins,bytearray(8192),{})
+  reload.execute(addr('load_or_initialize_settings'))
+  assert reload.ram[0x735]==mode
+  assert board.flash[:0x7c00]==before[:0x7c00] and board.flash[0x7e00:]==before[0x7e00:]
+ print('PASS: actual serial mode transitions execute factory mode initialization and persistence in OPEN/FOC/UART, with PWM inhibited.')""")
 
 if __name__=='__main__':apply(Path(sys.argv[1]))
