@@ -68,7 +68,7 @@ def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
             "rms_demand":math.sqrt(sum(r[2]**2 for r in rows)/len(rows)),
             "samples":len(rows)}
 
-def run_trials(c,profile,cancel,measure_move=measure):
+def run_trials(c,profile,cancel,measure_move=measure,progress=None):
     if profile not in PROFILES:raise ValueError("Unknown tuning objective")
     c.disabled()
     if c.identify()!=2 or not c.trial_supported():
@@ -80,7 +80,9 @@ def run_trials(c,profile,cancel,measure_move=measure):
         raise ValueError("Need a verified nonzero current and PWM command")
     baseline=tuple(data[i] for i in (21,22,23))
     trials=[]
-    for gains in candidates(baseline):
+    options=list(candidates(baseline))
+    for index,gains in enumerate(options):
+        if progress:progress("PID trial "+str(index+1),index,len(options))
         if cancel.is_set():raise RuntimeError("Tuning cancelled")
         try:
             c.stage_trial_gains(gains)
@@ -99,4 +101,5 @@ def run_trials(c,profile,cancel,measure_move=measure):
             c.inhibit()
             if c.trial_active() or tuple(c.query(i) for i in (21,22,23))!=baseline:
                 raise IOError("Original gain rollback not confirmed; inspect controller")
+        if progress:progress("PID trial restored",index+1,len(options))
     return {"baseline":baseline,"trials":trials,"recommended":choose(trials,profile)}

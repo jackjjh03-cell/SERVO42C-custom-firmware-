@@ -49,6 +49,14 @@ def main():
         wait(lambda:a.native.kind=="Read settings" and a.native.future is None)
         assert not c.writes
         c.query=query
+        entered.clear();release.clear();c.query=slow;a.native.next_poll=0
+        wait(lambda:a.native.kind=="poll" and entered.is_set())
+        assert a.native.diagnostic_read("8D 07")
+        assert a.native.pending_action[0]=="manual-read"
+        release.set()
+        wait(lambda:a.native.kind=="manual-read" and a.native.future is None)
+        assert not c.writes and "8D 07" in a.message.get()
+        c.query=query
         a.native.pages.open_console();root.update()
         assert a.native.pages.console_window.winfo_exists() and not c.writes
         a.native.pages.console_window.destroy()

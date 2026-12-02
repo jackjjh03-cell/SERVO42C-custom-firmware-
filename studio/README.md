@@ -71,7 +71,7 @@ Studio runs short forward and reverse trials in UART mode and suggests gains bas
 
 The Diagnostics page shows native controller readings and serial traffic. You can copy or save a report, inspect individual read-only commands in the serial console and export available samples to CSV.
 
-If Studio cannot connect, check that the controller has finished starting up and calibrating, verify the UART wiring and signal levels, and confirm the baud rate and address. Connection errors provide specific checks for the port, wiring, baud, address and packet integrity. The workspace indicates moving, enabled, inhibited, waiting for EN, calibration or unknown control state. An activity indicator shows when a requested operation is running; calibration retains its native sweep progress. Copy the diagnostic report if the problem continues.
+If Studio cannot connect, check that the controller has finished starting up and calibrating, verify the UART wiring and signal levels, and confirm the baud rate and address. Connection errors provide specific checks for the port, wiring, baud, address and packet integrity. The workspace indicates moving, enabled, inhibited, waiting for EN, calibration or unknown control state. An activity indicator shows which operation is running, including changed settings, PID trial count and calibration-table reads. Calibration retains its native sweep progress. Copy the diagnostic report if the problem continues.
 
 The offline recovery tool can combine a verified application with two matching full backups from the same board, preserving the original reserved flash region. It does not flash the controller.
 

@@ -31,7 +31,7 @@ def calibration_readable(c):
                 c.query(34)==0 and all(c.query(i)==1 for i in (35,36,37)))
 
 
-def read_knots(c,cancel):
+def read_knots(c,cancel,progress=None):
     c.disabled()
     if not calibration_readable(c):raise ValueError('No verified committed native calibration table')
     out=[]
@@ -40,6 +40,7 @@ def read_knots(c,cancel):
         v=c.exchange(0xab,[i>>8,i&255],4)
         if not 0<=v<16384:raise IOError('Invalid native knot')
         out.append(v)
+        if progress and ((i+1)%10==0):progress("Reading calibration table",i+1,200)
     if cancel.is_set() or not calibration_readable(c):
         raise ValueError('Calibration changed or became invalid during read; no table exported')
     return out
@@ -74,7 +75,7 @@ def renew(c,speed,direction,cancel):
     if c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity renewal rejected')
 
 
-def diagnostic_read(c,text):
+def parse_diagnostic(text):
     """Native diagnostic selector only; never dispatch arbitrary opcodes."""
     words=text.split()
     if len(words)!=2 or words[0].lower() not in ("8d","0x8d"):
@@ -84,6 +85,10 @@ def diagnostic_read(c,text):
     except ValueError:raise ValueError("Selector must be hexadecimal")
     if selector not in set(range(45))|{0xed,0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf9,0xfa,0xfb,0xfc,0xfd,0xfe}:
         raise ValueError("Unsupported native diagnostic selector")
+    return selector
+
+def diagnostic_read(c,text):
+    selector=parse_diagnostic(text)
     value=c.exchange(0x8d,[selector],4)
     result="8D {:02X} -> 0x{:08X} ({})".format(selector,value,value)
     if hasattr(c,"_record"):c._record("MANUAL READ",b"",result,True)

@@ -28,6 +28,13 @@ class TestModes(unittest.TestCase):
         with self.assertRaises(ValueError):m.parse_export(content,"UART")
         with self.assertRaises(ValueError):m.parse_export("{}", "FOC")
         with self.assertRaises(ValueError):m.parse_export(" "*16385,"FOC")
+    def test_progress_reports_actual_changed_fields(self):
+        c=Fake();baseline=m.capture(configuration_values(c.data));values=dict(baseline)
+        values["Kp raw"]=1900
+        seen=[]
+        m.apply_mode(c,1,values,baseline,Event(),lambda *args:seen.append(args))
+        self.assertEqual(seen[:2],[("Writing Kp raw",0,1),("Verified Kp raw",1,1)])
+        self.assertEqual([v for v in c.calls if isinstance(v,tuple)],[("tuning","Kp raw",1900)])
     def test_factory_defaults(self):
         values=m.factory_defaults()
         self.assertEqual(values,{"Current index (0–12)":6,"Kp raw":1638,"Ki raw":1,"Kd raw":1638,

@@ -12,6 +12,7 @@ from . import units, native_graph
 from .r02_pages import NativePages
 from decimal import Decimal
 from threading import Event
+from queue import SimpleQueue, Empty
 from . import r02_native as native
 
 def package_build_info(path=None):
@@ -143,6 +144,7 @@ class NativeDashboard:
         self.history=deque(maxlen=2400);self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
+        self.progress_events=SimpleQueue()
         self.origin=None;self.target=None;self.first=True
         self.velocity=None;self.cal_busy=False;self.hold_active=False
         self.motion_choice=tk.StringVar(value="Position")
@@ -154,13 +156,31 @@ class NativeDashboard:
         for cv in (app.graph,self.pages.trace_canvas):
             cv.bind("<Motion>",lambda e,c=cv:native_graph.cursor(c,e),add="+")
             cv.bind("<Leave>",lambda _,c=cv:c.delete("cursor"),add="+")
+    def progress(self,description,done=0,total=0):
+        # Safe worker-to-UI delivery, never access Tk from the worker.
+        self.progress_events.put((description,done,total))
+    def render_progress(self):
+        latest=None
+        while True:
+            try:latest=self.progress_events.get_nowait()
+            except Empty:break
+        if latest is None:return
+        description,done,total=latest
+        a=self.app
+        a.operation_text.set(description+(" {}/{}".format(done,total) if total else ""))
+        if total:
+            a.operation_bar.stop();a.operation_bar.configure(mode="determinate",maximum=total,value=done)
+        elif str(a.operation_bar.cget("mode"))!="indeterminate":
+            a.operation_bar.configure(mode="indeterminate");a.operation_bar.start(15)
     def schedule(self,kind,work):
         assert self.future is None
+        self.render_progress()
         self.kind=kind;self.future=self.app.worker.submit(work)
         if kind!="poll":
             self.app.operation_text.set(kind+"…")
             self.app.operation_label.pack(side="right",padx=3)
             self.app.operation_bar.pack(side="right",padx=3)
+            self.app.operation_bar.configure(mode="indeterminate",value=0)
             self.app.operation_bar.start(15)
     def start(self):
         a=self.app
@@ -270,6 +290,7 @@ class NativeDashboard:
         def work():
             if self.cancel.is_set():raise SnapshotCancelled("Action cancelled before transmission")
             value=fn(self.client)
+            if kind=="manual-read":return value
             result=read_snapshot(self.client,full,self.cancel)
             result["action_value"]=value
             return result
@@ -277,12 +298,17 @@ class NativeDashboard:
     def diagnostic_read(self,request):
         # A failed normal snapshot must not hide the one tool which can
         # help diagnose it. This path accepts only the native read whitelist.
-        if self.client is None or self.future is not None or self.disable_pending or self.close_pending or self.cal_busy:
+        if self.client is None or not self.available() or self.cal_busy:
             self.app.message.set("Serial port unavailable or busy.");return False
         if self.velocity is not None:
             self.app.message.set("Disable continuous motion before manual diagnostics.");return False
-        self.schedule("manual-read",lambda:native.diagnostic_read(self.client,request))
-        self.controls();return True
+        try:native.parse_diagnostic(request)
+        except ValueError as exc:self.app.message.set(str(exc));return False
+        fn=lambda c:native.diagnostic_read(c,request)
+        if self.future is not None:
+            self.pending_action=("manual-read",fn,False);self.poll_cancel.set();self.controls()
+        else:self.run_action("manual-read",fn,False)
+        return True
     def apply_mode(self):
         mode=MODE_LABELS.index(self.app.mode_choice.get())
         profiles={k:dict(v) for k,v in self.pages.mode_profiles.items()}
@@ -351,7 +377,7 @@ class NativeDashboard:
     def start_calibration(self):
         self.action("Calibration",lambda c:native.start_calibration(c,self.cancel),"Run the native full-revolution calibration sweep and rewrite this board's LUT? Uncouple the shaft; the native sweep deliberately energizes it even with ordinary motion inhibited. Keep an independent power cutoff. No other settings will be written.")
     def read_knots(self):
-        self.action("Read knots",lambda c:native.read_knots(c,self.cancel))
+        self.action("Read knots",lambda c:native.read_knots(c,self.cancel,self.progress))
     def absolute_move(self):
         a=self.app
         if self.origin is None or self.position is None:
@@ -534,6 +560,7 @@ class NativeDashboard:
             self.app.message.set("Disabling output before disconnect. Independent stop remains available.")
         self.controls()
     def pump(self):
+        self.render_progress()
         if self.future is not None:
             if not self.future.done():return
             f=self.future;kind=self.kind;self.future=None
@@ -609,7 +636,7 @@ class NativeDashboard:
         if self.client is None:return
         if self.pending_action is not None:
             kind,fn,full=self.pending_action;self.pending_action=None
-            if self.live is None or self.cal_busy or (not self.live.get("verified") and kind not in ("Read settings","Diagnostic read")):
+            if self.cal_busy or (kind!="manual-read" and (self.live is None or (not self.live.get("verified") and kind not in ("Read settings","Diagnostic read")))):
                 self.app.message.set(kind+" cancelled: controller state changed.");self.controls();return
             self.run_action(kind,fn,full);return
         if time.monotonic()>=self.next_poll and self.failures<3:

@@ -564,9 +564,9 @@ class NativePages:
             local=dict(self.mode_profiles);local[name]=values
             modes.save(self.mode_file,local);self.mode_profiles=local
         except (ValueError,OSError) as exc:self.a.message.set(str(exc));return
-        self.s.action("Apply "+name+" profile",lambda c:modes.apply_mode(c,target,values,baseline,self.s.cancel),full=True)
+        self.s.action("Apply "+name+" profile",lambda c:modes.apply_mode(c,target,values,baseline,self.s.cancel,self.s.progress),full=True)
     def switch_mode(self,client,target,profiles,location,cancel):
-        return modes.switch(client,target,profiles,cancel,location)
+        return modes.switch(client,target,profiles,cancel,location,self.s.progress)
     def system_dirty(self):
         return self.system_baseline is not None and any(var.get()!=str(self.system_baseline.get(key)) for key,var in self.fields.items())
     def update_system_note(self):
@@ -632,7 +632,7 @@ class NativePages:
     def apply(self):
         try:draft=self.draft();baseline=dict(self.system_baseline)
         except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
-        self.s.action("Save system settings",lambda c:c.apply_system_settings(draft,baseline,self.s.cancel),"Apply changed system settings? Motor output remains disabled. Mode-specific current and PID settings will not change.",True)
+        self.s.action("Save system settings",lambda c:c.apply_system_settings(draft,baseline,self.s.cancel,self.s.progress),"Apply changed system settings? Motor output remains disabled. Mode-specific current and PID settings will not change.",True)
     def import_selected(self):
         name=self.selected_editor()
         if name not in modes.MODES or not self.s.available():return
@@ -658,7 +658,7 @@ class NativePages:
         except OSError as exc:self.a.message.set(str(exc))
     def start_tune(self):
         objective=self.objective.get()
-        self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel),"Run bounded 10-degree forward/reverse trials? Confirm unloaded motor, appropriate current, clearance and independent cutoff. Disable cancels.",True)
+        self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress),"Run bounded 10-degree forward/reverse trials? Confirm unloaded motor, appropriate current, clearance and independent cutoff. Disable cancels.",True)
     def use_gains(self):
         if self.recommendation and self.s.live and self.s.live["data"][0]==2 and self.baseline is not None:
             # The completed tuning operation already supplies a full

@@ -60,7 +60,7 @@ def save(path,profiles):
     finally:
         if temp.exists():temp.unlink()
 
-def apply_mode(client,target,values,baseline,cancel):
+def apply_mode(client,target,values,baseline,cancel,progress=None):
     """Only write mode-specific values; never change system protection/EN."""
     values=validate_mode(values)
     client.disabled()
@@ -68,13 +68,16 @@ def apply_mode(client,target,values,baseline,cancel):
     if before[0]!=target:raise ValueError("Active controller mode changed")
     current=capture(configuration_values(before))
     if current!=baseline:raise ValueError("Mode settings changed; reload")
-    for key,value in values.items():
+    changed=[(key,value) for key,value in values.items() if current[key]!=value]
+    for i,(key,value) in enumerate(changed):
         if cancel.is_set():raise ValueError("Mode profile cancelled; output remains disabled")
-        if current[key]==value:continue
+        if progress:progress("Writing "+key,i,len(changed))
         if client.query(0)!=target:raise ValueError("Active controller mode changed during profile apply")
         if cancel.is_set():raise ValueError("Mode profile cancelled; output remains disabled")
         if key in SETTINGS:client.write_setting(key,value)
         else:client.write_tuning(key,value)
+        if progress:progress("Verified "+key,i+1,len(changed))
+    if progress:progress("Reading complete profile")
     if cancel.is_set():raise ValueError("Mode profile cancelled after write; reload settings")
     client.disabled()
     after=client.report()
@@ -82,7 +85,7 @@ def apply_mode(client,target,values,baseline,cancel):
         raise IOError("Mode profile readback differs; output remains disabled")
     return values
 
-def switch(client,target,profiles,cancel,location):
+def switch(client,target,profiles,cancel,location,progress=None):
     """Explicit switch only. Save outgoing values before any controller change.
     Never enable output; abort on changed readback or canceled write batch.
     """
@@ -100,12 +103,13 @@ def switch(client,target,profiles,cancel,location):
     if cancel.is_set():raise ValueError("Mode change cancelled")
     desired=local.get(MODES[target])
     if desired is not None:validate_mode(desired)
+    if progress:progress("Selecting "+MODES[target])
     client.select_mode(target)
     if cancel.is_set():raise ValueError("Mode selected; profile application cancelled; output remains disabled")
     if desired is not None:
         fresh=client.report()
         if fresh[0]!=target:raise IOError("Mode readback differs")
         baseline=capture(configuration_values(fresh))
-        apply_mode(client,target,desired,baseline,cancel)
+        apply_mode(client,target,desired,baseline,cancel,progress)
     client.disabled()
     return local

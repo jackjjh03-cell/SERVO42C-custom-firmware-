@@ -393,16 +393,20 @@ class FactoryClient:
             try:self.disabled();return
             except ValueError:time.sleep(.05)
         raise IOError("Drive disable not confirmed; use independent hardware stop.")
-    def apply_system_settings(self,draft,baseline,cancel=None):
+    def apply_system_settings(self,draft,baseline,cancel=None,progress=None):
         draft=validate_system(draft,baseline)
         def read():
             return system_values({SETTINGS[key][3]:self.query(SETTINGS[key][3]) for key in SYSTEM_SETTINGS})
         if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled")
         self.disabled()
         if read()!=baseline:raise ValueError("System settings changed on controller; read current values")
-        for key,value in draft.items():
+        changed=[(key,value) for key,value in draft.items() if value!=baseline[key]]
+        for i,(key,value) in enumerate(changed):
             if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled; reload")
-            if value!=baseline[key]:self.write_setting(key,value)
+            if progress:progress("Writing "+key,i,len(changed))
+            self.write_setting(key,value)
+            if progress:progress("Verified "+key,i+1,len(changed))
+        if progress:progress("Reading system settings")
         self.disabled()
         if read()!=draft:raise IOError("System settings readback differs; reload")
         return draft
