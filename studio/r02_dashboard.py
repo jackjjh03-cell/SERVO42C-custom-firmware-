@@ -308,9 +308,25 @@ class NativeDashboard:
             self.app.message.set("Already connected to native R02.");return
         self.reopen=True;self.close_pending=True
     def disconnect(self,exit_app=False):
-        if self.client is not None and (self.live is None or self.live["data"][24]):
-            if not messagebox.askyesno("Disconnect R02","Disconnecting does not stop the motor. Continue?",parent=self.app.root):return
-        self.cancel.set();self.velocity=None;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
+        if self.close_pending:return
+        # Explicitly stop a PC-owned active session before closing its port.
+        # A read-only connection to standalone factory operation must never
+        # silently take ownership, stop external STEP/DIR, or write settings.
+        known=self.live or self.cached
+        owned=bool(known and known["owner"])
+        active=bool(self.live is None or self.cal_busy or self.future is not None or
+                    (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
+        stop_first=self.disable_pending or (owned and active)
+        if self.client is not None:
+            if stop_first:
+                if not messagebox.askyesno("Disconnect R02","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
+            elif self.live is None or self.live["data"][24]:
+                if not messagebox.askyesno("Disconnect R02","Standalone motor operation may continue. Disconnect without taking control?",parent=self.app.root):return
+        self.cancel.set();self.velocity=None;self.hold_active=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
+        if stop_first and self.client is not None and self.kind!="disable":
+            self.disable_pending=True
+            self.app.message.set("Disabling output before disconnect. Independent stop remains available.")
+        self.controls()
     def pump(self):
         if self.future is not None:
             if not self.future.done():return
@@ -331,13 +347,12 @@ class NativeDashboard:
                 if kind=="close":
                     self.finish();return
                 if kind=="open":self.app.message.set("Connection failed: "+str(exc)+". Click Connect controller to retry.")
-        if self.close_pending:
-            def close():
-                c=self.client;self.client=None
-                if c is not None:c.port.close()
-            self.schedule("close",close);return
-        if self.client is None:return
-        if self.disable_pending:
+                if kind=="disable" and self.close_pending:
+                    self.close_pending=False;self.exit_app=False;self.reopen=False
+                    self.app.message.set("Shutdown not confirmed; disconnect cancelled. Use independent stop and retry Disable.")
+                    self.controls();return
+        # A queued explicit shutdown takes priority over port closure.
+        if self.client is not None and self.disable_pending:
             self.disable_pending=False
             def stop():
                 # During calibration the logical drive flag remains zero even
@@ -350,6 +365,12 @@ class NativeDashboard:
                     raise IOError("Output disable not confirmed")
                 return result
             self.schedule("disable",stop);return
+        if self.close_pending:
+            def close():
+                c=self.client;self.client=None
+                if c is not None:c.port.close()
+            self.schedule("close",close);return
+        if self.client is None:return
         if time.monotonic()>=self.next_poll and self.failures<3:
             velocity=self.velocity
             def poll():
