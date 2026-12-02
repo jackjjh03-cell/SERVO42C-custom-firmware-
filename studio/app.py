@@ -25,6 +25,7 @@ from .console_ui import ConsolePanel
 from .factory_calibration import load_factory_calibration
 from .recovery_image import prepare_image_file
 from .r02_recovery import prepare_native_image,verify_programmed_files
+from .flash_workflow_ui import open_workflow
 from .lut_transfer import LutTransfer
 from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning, config_units
 from .presentation import (MODE_LABELS, MODE_FAMILIES, UART_MODES, MODE_DESCRIPTIONS,
@@ -621,7 +622,7 @@ class Studio:
         self.workspace_buttons["Travel limits"].pack_forget()
         self.recovery_button=ttk.Button(self.sidebar,text="Recovery HEX",command=self.create_recovery_image)
         self.recovery_button.pack(fill="x",pady=(12,2))
-        self.verify_flash_button=ttk.Button(self.sidebar,text="Verify flash readback",command=self.verify_flash_readback)
+        self.verify_flash_button=ttk.Button(self.sidebar,text="Firmware update",command=lambda:open_workflow(self))
         self.verify_flash_button.pack(fill="x",pady=2)
         self.workspace_books=(tabs,advanced_tabs)
         # Show direct destinations instead of duplicate nested navigation.

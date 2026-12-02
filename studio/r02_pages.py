@@ -152,6 +152,21 @@ class NativePages:
         self.transport_address_apply=ttk.Button(transport,text="Change address",command=lambda:self.change_transport("address"),state="disabled")
         self.transport_address_apply.grid(row=1,column=2,padx=4)
         ttk.Label(transport,text="Change one setting at a time. Output remains inhibited.",wraplength=540).grid(row=2,column=0,columnspan=3,sticky="w",pady=4)
+        factory=ttk.LabelFrame(inner,text="Factory-only and derived settings",padding=8);factory.pack(fill="x",pady=4)
+        self.factory_readback={}
+        for row,(i,label,reason) in enumerate(((10,"Alternate microsteps","Factory custom-step memory"),
+                (11,"Motor geometry","Set onboard; recalibration required"),
+                (14,"Following error limit","Native derived setting"),
+                (15,"Saved origin mode","Onboard only; can cause startup motion"),
+                (16,"Saved origin speed","Onboard only"),
+                (17,"Saved origin direction","Onboard only"),
+                (18,"Saved origin position","Onboard only; 65535 = unset"),
+                (19,"Saved motion raw","Native startup motion state"),
+                (20,"ACC menu index","Current-loop gain is editable as raw value on mode tabs"))):
+            ttk.Label(factory,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=2)
+            value=ttk.Label(factory,text="—");value.grid(row=row,column=1,sticky="w",padx=6)
+            ttk.Label(factory,text=reason,wraplength=290).grid(row=row,column=2,sticky="w",padx=4)
+            self.factory_readback[i]=value
         buttons=ttk.Frame(system);buttons.pack(fill="x",pady=6)
         self.system_apply=self.button(buttons,"Apply system settings",self.apply,True)
         self.refresh_settings=self.button(buttons,"Read current settings",self.reload)
@@ -596,6 +611,7 @@ class NativePages:
                 self.set_editor(name,values,checkpoint=True)
         for name in modes.MODES:self.update_mode_status(name)
         for i,v in data.items():self.tree.item(self.ids[i],values=(FIELDS[i],show(i,v)))
+        for i,label in self.factory_readback.items():label.configure(text=show(i,self.s.full.get(i)))
         self.cal_info.set("Encoder status {} | LUT ready {} | Knots {} | LUT valid {} | Sweep fault {}".format(data[34],data[35],data[36],data[37],"unknown" if result["calibration"] is None else int(result["calibration"])))
         ext=result.get('extension')
         if ext:
@@ -801,6 +817,7 @@ class NativePages:
         sections=["System"] if self.system_dirty() or self.system_conflict else []
         return sections+[name for name in modes.MODES if self.mode_has_unsaved(name)]
     def invalidate_settings_baseline(self):
+        for label in self.factory_readback.values():label.configure(text="—")
         if self.system_dirty() or self.system_conflict:
             self.system_conflict=True
         self.baseline=None;self.system_baseline=None
