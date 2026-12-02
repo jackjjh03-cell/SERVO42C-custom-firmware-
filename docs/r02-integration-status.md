@@ -9,3 +9,5 @@ Local compiled regression: 30,008/31,232 bytes, 1,224 bytes remaining. Native cu
 ## Follow-up release gate
 
 The follow-up source removes timer-gate writes from active velocity renewal, revokes prior lease authorization on stop, rejects leased motion without native protection, and clears raw torque on abort. Active compiled torque regression vectors and a Studio rejected-renewal test are included. These changes are not evidence of a new qualified binary until the matching workflow completes. Use only the matched firmware/Studio artifact and manifest, not an older published HEX with development source. Physical torque, timing, and complete motor commissioning remain unverified.
+
+The stored-calibration loader now checks native knot validity, bounds, LUT values at the knots and full cyclic LUT progression before setting the RAM valid flags. This changes only the boot/mode-load boundary, not the encoder conversion in the interrupt loops. Invalid stored calibration remains a calibration-required condition rather than a valid closed-loop reference. The associated compiled tests use synthetic tables; exact real-board calibration has not been rechecked on hardware.
