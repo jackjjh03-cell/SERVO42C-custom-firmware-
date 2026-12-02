@@ -718,6 +718,60 @@ __attribute__((noinline)) uint32_t studio_hard_fault(void){
  print('PASS: compiled UART address/argument/checksum collision coverage for Studio commands.')
 
 """)
+        # Timeout is not angle zero. Always release CS and inhibit closed-loop
+        # output before returning to a caller that expects a numerical angle.
+        p=root/(src+"encoder_io.c")
+        body=p.read_text()
+        body=body.replace("if (!spi_wait(4))return 0;","if (!spi_wait(4))goto failed;")
+        body=body.replace("if (!spi_wait(2))return 0;","if (!spi_wait(2))goto failed;")
+        p.write_text(body,encoding="utf-8")
+        replace(root,src+"encoder_io.c","    SPI_SELECT=1;\n    return 1;\n}",
+            """    SPI_SELECT=1;
+    return 1;
+failed:
+    SPI_SELECT=1;
+    return 0;
+}""")
+        replace(root,src+"encoder_io.c","uint32_t factory_read_encoder(void) {\n    uint32_t hi, lo;\n    if (!read_pair(&hi, &lo))return 0;",
+            """extern void factory_pause_control(void),fault_indicator_write(uint32_t);
+uint32_t factory_read_encoder(void) {
+    uint32_t hi, lo;
+    if (!read_pair(&hi, &lo)){
+        if(LIVE->control_mode){
+            RAM8(WORK_RAM(WS_ENCODER_STATUS))=4;
+            factory_pause_control();
+            fault_indicator_write(1);
+        }
+        return 0;
+    }""")
+        replace(root,src+"remaining_helpers.c","return magnet_lock|studio_cal_fault|studio_storage_fault;",
+            "return magnet_lock|studio_cal_fault|studio_storage_fault|(LIVE->control_mode && RAM8(WORK_RAM(WS_ENCODER_STATUS))==4);")
+        replace(root,src+"control_flow.c","if(!studio_owned || read_enable_state()){","if(read_enable_state()){")
+        replace(root,src+"control_flow.c","if(!studio_owned || read_enable_state())return;","if(read_enable_state())return;")
+        replace(root,src+"control_flow.c","extern volatile uint8_t studio_owned,studio_inhibit;\nvoid factory_refresh_mode",
+            "extern volatile uint8_t studio_owned,studio_inhibit;\nextern uint32_t studio_hard_fault(void);\nvoid factory_refresh_mode")
+        replace(root,src+"control_flow.c","if(!studio_owned || !RAM8(WORK_RAM(WS_STALL_FLAG)))fault_indicator_write(0);",
+            "if(!studio_hard_fault() && (!studio_owned || !RAM8(WORK_RAM(WS_STALL_FLAG))))fault_indicator_write(0);")
+        replace(root,src+"calibration_work.c","if(!studio_calibration_valid()){",
+            "if(RAM8(WORK_RAM(WS_ENCODER_STATUS))==4 || !studio_calibration_valid()){")
+        anchor=" print('PASS: compiled UART address/argument/checksum collision coverage for Studio commands.')"
+        replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ # A genuine SPI timeout must deassert CS even on an OPEN motor.
+ # Closed-loop fault shuts the gates and cannot be mistaken for a
+ # successfully enabled drive after refresh. Peripheral status is modeled.
+ spi=VM(flash,ins,bytearray(8192),{0x40000808:0})
+ spi.ram[0x735]=0
+ spi.execute(addr('factory_read_encoder'))
+ assert spi.mmio[0x40000804]==1 and spi.ram[0x620]==0
+ spi.ram[0x735]=1;spi.ram[0x734]=2;spi.ram[0x5e2]=1
+ for a0 in gates:spi.mmio[a0]=0x1000
+ spi.execute(addr('factory_read_encoder'))
+ assert spi.mmio[0x40000804]==1 and spi.ram[0x620]==4
+ assert spi.ram[0x5e2]==0 and all(not(spi.mmio[a0]&0x1000) for a0 in gates)
+ assert all((spi.mmio[a0]&65535)==1200 for a0 in compares)
+ spi.execute(addr('read_enable_state'));assert spi.r[0]==0
+ print('PASS: actual SPI timeout deasserts CS and disables closed-loop gates, preserving OPEN operation.')
+""")
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
     replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
