@@ -9,7 +9,7 @@ from tkinter import ttk,filedialog,messagebox,simpledialog
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
 from tools.factory_core.factory_tuning import PROFILES,run_trials
 from . import r02_mode_profiles as modes, native_graph
-from . import preferences, units, r02_native
+from . import preferences, units, r02_native, current_calibration
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .motion_planner import MotionPlanner
 from .motion_plan import CURVES
@@ -271,6 +271,8 @@ class NativePages:
         self.current_read=self.button(phase,"Read electrical reference",self.read_electrical_reference)
         ttk.Label(phase,textvariable=self.current_reference,wraplength=650,justify="left").pack(anchor="w",pady=6)
         ttk.Label(phase,text="For current calibration, compare offset-corrected ADC counts with independently measured winding current. Never infer amperes from the stored Ma setting or raw torque command.",wraplength=650).pack(anchor="w")
+        self.button(phase,"Current calibration worksheet",self.open_current_calibration)
+        self.current_cal_window=None
         diag=self.frames["Diagnostics"]
         ttk.Label(diag,text="Controller diagnostics",style="Heading.TLabel").pack(anchor="w")
         buttons=ttk.Frame(diag);buttons.pack(fill="x")
@@ -286,6 +288,42 @@ class NativePages:
         self.console_window=None
         # Travel limits deliberately excluded from the R02 scope.
         a.workspace_buttons["Travel limits"].pack_forget()
+    def open_current_calibration(self):
+        if self.current_cal_window is not None and self.current_cal_window.winfo_exists():
+            self.current_cal_window.lift();return
+        win=tk.Toplevel(self.a.root);self.current_cal_window=win
+        win.title("Current calibration worksheet");win.geometry("620x500")
+        box=ttk.Frame(win,padding=12);box.pack(fill="both",expand=True)
+        ttk.Label(box,text="Offline bench calibration",style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(box,text="Enter independently time-aligned signed measurements: offset minus ADC count, measured winding current in mA. At least five distinct points, both polarities and near zero. Do not use supply current or commanded Ma. This worksheet does not start motion or set a current limit.",wraplength=570).pack(anchor="w",pady=8)
+        channel=tk.StringVar(value="1")
+        ttk.Combobox(box,textvariable=channel,values=("1","2"),state="readonly",width=5).pack(anchor="w")
+        ttk.Label(box,text="One pair per line: signed counts, signed mA").pack(anchor="w",pady=4)
+        entry=tk.Text(box,height=8,background="#151a21",foreground="#d7e1eb",insertbackground="#d7e1eb")
+        entry.pack(fill="both",expand=True)
+        status=tk.StringVar(value="No measurements entered.")
+        ttk.Label(box,textvariable=status,wraplength=570,justify="left").pack(anchor="w",pady=8)
+        def calculate():
+            try:
+                points=current_calibration.parse_points(entry.get("1.0","end"))
+                result=current_calibration.fit(int(channel.get()),points)
+            except ValueError as exc:status.set(str(exc));return None
+            status.set("ADC {}: {:.6g} mA/count; intercept {:.3g} mA.\\nRMS residual {:.3g} mA; maximum {:.3g} mA.\\nMeasured interval {} to {} counts ({} pairs). Diagnostic fit only, not a verified current limit.".format(result.channel,result.milliamps_per_count,result.offset_milliamps,result.rms_error_milliamps,result.max_error_milliamps,result.lower,result.upper,result.samples))
+            return points,result
+        def save():
+            value=calculate()
+            if value is None:return
+            points,result=value
+            path=filedialog.asksaveasfilename(parent=win,defaultextension=".csv",filetypes=[("Calibration evidence","*.csv")])
+            if not path:return
+            try:
+                with open(path,"w",newline="",encoding="utf-8") as stream:
+                    current_calibration.export(stream,result.channel,points,result)
+            except OSError as exc:status.set(str(exc))
+        row=ttk.Frame(box);row.pack(fill="x")
+        ttk.Button(row,text="Calculate fit",command=calculate).pack(side="left")
+        ttk.Button(row,text="Export evidence",command=save).pack(side="left",padx=6)
+        ttk.Button(row,text="Close",command=win.destroy).pack(side="right")
     def open_console(self):
         if self.console_window is not None and self.console_window.winfo_exists():
             self.console_window.lift();return
@@ -882,6 +920,7 @@ class NativePages:
             self.set_editor("UART",values)
             self.navigate("Motor setup");self.setup_tabs.select(3)
     def close(self):
+        if self.current_cal_window is not None and self.current_cal_window.winfo_exists():self.current_cal_window.destroy()
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
         for var,token in self.motion_traces:var.trace_remove("write",token)
         self.planner.close()
