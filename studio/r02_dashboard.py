@@ -231,7 +231,8 @@ class NativeDashboard:
         a.graph_picker.configure(values=native_graph.VIEWS)
         if a.graph_view.get() not in native_graph.VIEWS:a.graph_view.set("Drive demand" if a.graph_view.get()=="Load" else "Position")
         a.demand_label.configure(text="Drive demand")
-        self.history.clear();self.frozen=[]
+        self.history.clear();self.frozen=[];self.frozen_origin=None
+        self.start_time=time.monotonic()
         self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.auto_stop_sent=False;self.cancel.clear()
         self.timing.clear()
         self.pages.planner.clear_confirmed_timing()
@@ -657,6 +658,12 @@ class NativeDashboard:
         a.unit_text.set("Position is encoder feedback. Speed is estimated from host samples; demand and current feedback are raw values.")
         self.pages.render(result,self.kind);self.units();self.controls();self.graph()
     def unknown(self,exc):
+        # Explicitly mark a failed acquisition. Even a brief serial failure
+        # must break the plotted line; it must not become a fictitious ramp
+        # between the last good sample and the first recovered sample.
+        stamp=time.monotonic()-self.start_time
+        if self.history and any(v is not None for v in self.history[-1][1:]):
+            self.history.append((max(stamp,self.history[-1][0]),)+(None,)*8)
         a=self.app;self.last_error=str(exc);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
         # A failed action may have changed persistent settings before the
         # acknowledgement was lost. A recovered link needs a complete fresh
