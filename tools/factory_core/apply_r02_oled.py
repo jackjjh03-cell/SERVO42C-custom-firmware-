@@ -155,11 +155,11 @@ void render_menu_rows(void) {""")
     # controller reachable after startup, retaining all nonzero saved baud
     # and address choices and the magnet lockout.
     replace(root,"factory/src/application_ui.c","    factory_apply_uart();\n    initialize_motion_tick();",
-        "    if(!LIVE->uart_baud)LIVE->uart_baud=115200u;\n    factory_apply_uart();\n    initialize_motion_tick();")
+        "    studio_uart_defaults();\n    factory_apply_uart();\n    initialize_motion_tick();")
     # Setting a baud in the restricted startup menu stores it normally.
     # Do not bring up UART early while the native startup state is nonzero.
     replace(root,"factory/src/settings.c","    if (CHANGE_REASON==3)factory_apply_uart();",
-        "    if (CHANGE_REASON==3 && !CONTROL_STATE)factory_apply_uart();")
+        "    if (CHANGE_REASON==3 && !RAM32(WORK_RAM(WS_STARTUP_FLAG)))factory_apply_uart();")
     # Keep the existing native menu rendering and Enter callback tests.
     replace(root,"tools/test_sysinfo.py"," assert len(cal_menu_calls)==2",
         """ assert len(cal_menu_calls)==2

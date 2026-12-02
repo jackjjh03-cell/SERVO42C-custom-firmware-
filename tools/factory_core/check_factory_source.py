@@ -30,7 +30,7 @@ EXCEPTIONS = {
     "src/settings.c": "Native settings transaction checks",
     "src/sysinfo.c": "Read-only diagnostics",
     "src/telemetry.c": "OLED presentation",
-    "src/uart.c": "Studio-owned completion handling",
+    "src/uart.c": "Native frame length, checksum, resynchronization and Studio-owned completion handling",
     "layout.ld": "RAM table placement and stack budget",
 }
 ADDED = {"src/factory_profile.c", "include/factory_profile.h", "src/studio_trial.c"}

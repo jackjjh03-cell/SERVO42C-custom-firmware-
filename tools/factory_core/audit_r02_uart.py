@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""UART transport audit: preserve factory framing and hardware configuration.
+No changes to motor loops, calibration, or flash record layout.
+"""
+from pathlib import Path
+import sys
+from apply_trajectory_research import replace
+
+def apply(root):
+    # Use the exact supported baud list. Invalid persisted data must not
+    # configure a nonsensical divisor or leave the board at an unreachable
+    # address. Preserve every valid non-default serial setting.
+    replace(root,"factory/src/application_ui.c","void factory_startup_diagnostics(void) {",
+        """__attribute__((used,noinline)) void studio_uart_defaults(void){
+    switch(LIVE->uart_baud){
+    case 9600:case 19200:case 25000:case 38400:case 57600:case 115200:break;
+    default:LIVE->uart_baud=115200;break;
+    }
+    if(LIVE->uart_address<0xe0 || LIVE->uart_address>0xe9)LIVE->uart_address=0xe0;
+}
+void factory_startup_diagnostics(void) {""")
+    # An incomplete/invalid frame may leave rx[0] holding the previous
+    # address. Only count==1 constitutes a received address. Once an
+    # opcode is known, payload and checksum bytes may equal the address.
+    p=root/"factory/src/uart.c"
+    s=p.read_text()
+    begin=s.index("void uart_receive_byte(")
+    end=s.index("/* UART interrupt service.",begin)
+    s=s[:begin]+"""void uart_receive_byte(volatile UartState *u, uint16_t address, uint8_t byte) {
+    if(u->ready)return;
+    unsigned count=u->count;
+    if(!count || count>=8 || u->rx[0]!=address){
+        u->count=0;
+        if(byte==address){u->rx[0]=byte;u->count=1;}
+        return;
+    }
+    unsigned op=count==1?byte:u->rx[1],n;
+    if((op>>4)==3 || op==0xf7)n=3;
+    else if((op>>4)==8 || (op>>4)==9 || op==0xf3 || op==0xf6 || op==0xff)n=4;
+    else if((op>>4)==0xa)n=5;
+    else if(op==0xfd)n=8;
+    else {u->count=byte==address?1:0;return;}
+    u->rx[count]=byte;
+    u->count=++count;
+    if(count==n){
+        if(sum_bytes(u->rx,n-1)==byte)u->ready=1;
+        else u->count=byte==address?1:0;
+    }
+}
+"""+s[end:]
+    # Retain the existing model boundary attribute from the LTO pass.
+    assert "__attribute__((used,noinline)) void uart_receive_byte(" in s
+    p.write_text(s)
+    # Tests run the actual compiled UART RX/TX interrupt and original
+    # hardware setup; the clock source is modeled at the native boundary.
+    anchor=" print('PASS: compiled UART address/argument/checksum collision coverage for Studio commands.')"
+    replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ # Exhaustive diagnostic selector bytes, including address-valued payload
+ # and checksum. Verify malformed packets and foreign address noise cannot
+ # reuse stale rx[0] as a valid packet header.
+ for address in range(0xe0,0xea):
+  for selector in range(256):parse(address,0x8d,[selector])
+  parser.ram[0x6a8:0x6bc]=bytes(20)
+  def feed(seq):
+   for b in seq:
+    parser.r[:3]=[BASE+0x6a8,address,b];parser.execute(addr('uart_receive_byte'))
+  request=bytes((address,0x8d,0,(address+0x8d)&255))
+  feed(bytes((address,0x8d,0,0)))
+  assert parser.ram[0x6a9]==0
+  feed(request[1:]);assert not parser.ram[0x6a9]
+  feed(request);assert parser.ram[0x6a9]==1
+  parser.ram[0x6a8:0x6bc]=bytes(20)
+  foreign=0xe0 if address!=0xe0 else 0xe1
+  feed(bytes((foreign,0x8d,0,(foreign+0x8d)&255)))
+  assert not parser.ram[0x6a9]
+  feed(request);assert parser.ram[0x6a9]==1
+ print('PASS: all 256 diagnostic selectors at E0-E9, invalid checksum recovery and foreign address isolation.')
+ # Real compiled factory UART configuration and RX/TX interrupt path.
+ # No dispatcher, parser, reply or IRQ callback is substituted.
+ for mode in (0,1,2):
+  for baud in (9600,19200,25000,38400,57600,115200):
+   for address in (0xe0,0xe9):
+    transport=VM(flash,ins,bytearray(8192),{},callbacks={
+      addr('peripheral_clock_frequency'):('clock',lambda v:v.r.__setitem__(0,48000000))})
+    transport.ram[0x735]=mode
+    put(transport.ram,0x73c,baud,4);put(transport.ram,0x740,address,2)
+    transport.execute(addr('studio_uart_defaults'))
+    assert int.from_bytes(transport.ram[0x73c:0x740],'little')==baud
+    assert int.from_bytes(transport.ram[0x740:0x742],'little')==address
+    transport.execute(addr('factory_apply_uart'))
+    assert transport.mmio.get(0x40000004,0)&1
+    assert transport.mmio.get(0xe000e100,0)&64
+    assert transport.mmio.get(0x40000018,0)==48000000//(baud*8)
+    for selector,value in ((0,mode),(1,baud),(2,address),(0xfe,0x4f533432)):
+     body=bytes((address,0x8d,selector))
+     frame=body+bytes((sum(body)&255,))
+     for byte in frame:
+      transport.mmio[0x40000010]=1;transport.mmio[0x40000000]=byte
+      transport.execute(addr('uart0_irq'))
+     received=[transport.mmio[0x40000000]&255]
+     for _ in range(5):
+      transport.mmio[0x40000010]=2;transport.execute(addr('uart0_irq'))
+      received.append(transport.mmio[0x40000000]&255)
+     transport.mmio[0x40000010]=2;transport.execute(addr('uart0_irq'))
+     expected=bytes((address,))+value.to_bytes(4,'big')
+     assert bytes(received)==expected+bytes((sum(expected)&255,)),(mode,baud,address,selector,received)
+     assert not transport.ram[0x6a8] and not transport.ram[0x6a9]
+     assert transport.ram[0x735]==mode and not transport.ram[0x5e2]
+ # Repair missing or invalid stored transport values without writing flash.
+ for baud,address in ((0,0xffff),(12345,0),(0xffffffff,0xe5)):
+  transport=VM(flash,ins,bytearray(8192),{})
+  put(transport.ram,0x73c,baud,4);put(transport.ram,0x740,address,2)
+  transport.execute(addr('studio_uart_defaults'))
+  assert int.from_bytes(transport.ram[0x73c:0x740],'little')==115200
+  assert int.from_bytes(transport.ram[0x740:0x742],'little')==(address if 0xe0<=address<=0xe9 else 0xe0)
+ print('PASS: compiled native UART setup and complete RX/TX IRQ replies in OPEN, FOC and UART at all six baud rates.')
+""")
+
+if __name__=="__main__":apply(Path(sys.argv[1]))

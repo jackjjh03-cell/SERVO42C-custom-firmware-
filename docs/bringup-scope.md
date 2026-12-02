@@ -2,7 +2,7 @@
 
 Use a secured unloaded motor, verified board revision, suitable current-limited supply, and independent power removal. Confirm stock operation and preserve two full same-board backups. Follow the [ordered qualification procedure](factory-candidate-validation.md) and [hardware reference](hardware.md).
 
-Use the [Bench Tester](../tools/SERVO42C_Bench_Tester/) to check external STEP/DIR/EN signals with the controller disconnected first. Confirm actual interface voltage, EN polarity and safe state before connection. Arduino commands and serial Disable are not emergency stops.
+For external STEP/DIR/EN tests, check the signal generator with the controller disconnected first. Confirm the interface voltage, EN polarity and safe startup state before connection. Serial Disable is not an emergency stop.
 
 Verify the measurement point, ground and equipment rating before connecting a probe. Do not attach a conventional earth-referenced ground clip to a motor terminal, floating switching node or high-side gate. Use appropriately rated differential or isolated instrumentation for floating bridge measurements. Only proceed with energized observations after verifying the hardware and native protection.
 

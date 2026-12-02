@@ -41,7 +41,6 @@ The default connection is 115200 baud, address E0. Both can be changed in the co
 - [Firmware and programming](firmware/README.md)
 - [Studio setup and controls](studio/README.md)
 - [Building the firmware](tools/factory_core/README.md)
-- [Arduino bench testing utility](tools/SERVO42C_Bench_Tester/README.md)
 - [Hardware notes](docs/hardware.md)
 - [Testing procedure](docs/factory-candidate-validation.md)
 

@@ -63,6 +63,7 @@ jobs:
           python3 tools/factory_core/apply_r02_ram_sine.py "$src"
           python3 tools/factory_core/apply_r02_extensions.py "$src"
           python3 tools/factory_core/harden_r02_extensions.py "$src"
+          python3 tools/factory_core/audit_r02_uart.py "$src"
           test ! -f "$src/factory/src/factory_limits.c"
           python3 tools/factory_core/check_factory_source.py "$PWD/factory-pristine" "$src/factory" > factory-source-audit.log
           cat factory-source-audit.log
@@ -109,7 +110,6 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb xauth
       - run: python3 -m unittest discover -s tests -p 'test_studio*.py'
       - run: python3 -m unittest discover -s tests -p 'test_factory_backup.py'
-      - run: python3 -m unittest discover -s tools/SERVO42C_Bench_Tester -p 'test_bench.py'
       - name: Native trajectory sanitizer test
         run: |
           clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined tools/factory_core/factory_profile.c tools/factory_core/test_factory_profile.c -o /tmp/factory-profile-test
