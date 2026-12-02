@@ -1,44 +1,59 @@
 # OpenSERVO42C
 
 > [!WARNING]
-> Experimental development project. The original factory-derived baseline booted and calibrated on the test board; the current firmware and Studio still require physical qualification. Do not install on working machinery.
+> This project is experimental and still under development. Automated testing has passed, but the current firmware and Studio have not completed physical motor testing. Do not use this firmware on working machinery.
 
-Replacement firmware and desktop configuration software for the original MKS SERVO42C (HC32L130F8UA, MT6816). The project preserves the native factory motor-control and calibration foundation.
+OpenSERVO42C is custom firmware for the original MKS SERVO42C closed-loop stepper controller, with a desktop application for configuration, motor control, tuning and diagnostics. It builds on the original factory motor-control and encoder calibration routines.
 
-## Download
+## Features
 
-- [Current application HEX](firmware/r02-development/R02-application.hex)
-- [Build information and checksums](firmware/r02-development/R02-BUILD.json)
-- [Matched firmware and Studio builds](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml)
+- OPEN and FOC operation through external STEP/DIR inputs.
+- UART monitoring and configuration in all three operating modes.
+- UART position moves, continuous velocity, timed jog and experimental raw torque control.
+- Independent PC-stored settings profiles for OPEN, FOC and UART.
+- Constant-speed, trapezoidal and S-shaped finite movement profiles.
+- Original-style OLED menu, onboard calibration and configurable UART baud/address.
+- Studio calibration, PID tuning trials, live graphs, CSV export and serial diagnostics.
 
-Use the HEX and Studio from the same successful build. The HEX replaces the application only. Verify two complete same-board backups first; **do not mass erase**. If the board previously ran the independent MOTOR/BRINGUP firmware, restore the original same-board stock backup before applying the current application.
+## Downloads
 
-## Studio
+| File | Description |
+|---|---|
+| [Firmware HEX](firmware/r02-development/R02-application.hex) | Current controller application |
+| [Build information](firmware/r02-development/R02-BUILD.json) | Firmware checksum and source revision |
+| [Firmware and Studio packages](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) | Matching packages from successful builds |
 
-Extract the project or matched package. On Windows, install Python with Tcl/Tk (Python 3.8 is the intended Windows 7 baseline), run `setup_studio.cmd` once, then open `Start Studio.vbs`. Use `start_studio.cmd` for troubleshooting.
+Download a complete matching package from GitHub Actions. There is one active firmware and one Studio application, maintained on `main`.
 
-Connect a compatible UART adapter, select the COM port and use **Connect controller**. Default baud/address: 115200 / E0; use UART settings to match the controller. Initial calibration is performed on the controller if required.
+## Getting started
 
-| Mode | Motion source | Studio |
+**Controller:** Confirm that the board uses the HC32L130F8UA and MT6816. Make two matching full flash backups from the same board before programming. The development HEX contains the application only; do not mass erase or overwrite the reserved calibration and settings region.
+
+**Studio:** Install Python with Tcl/Tk, extract the project, run `setup_studio.cmd` and open `Start Studio.vbs`. Select the UART adapter's COM port, match the controller's baud rate and address (normally 115200 / E0), and click **Connect controller**.
+
+| Mode | Motor control | Studio access |
 |---|---|---|
-| OPEN | External STEP/DIR | Monitor and configure |
-| FOC | Closed-loop external STEP/DIR | Monitor and configure |
-| UART | Serial commands | Position, velocity, timed jog, experimental raw torque |
+| OPEN | External STEP/DIR, open loop | Monitoring and settings |
+| FOC | External STEP/DIR, closed loop | Monitoring and settings |
+| UART | Serial movement commands | Monitoring, settings and direct movement |
 
-System, OPEN, FOC and UART settings tabs separate global settings from PC-stored mode profiles. Studio restores a saved mode profile during explicit, inhibited mode changes; the controller still has shared onboard settings. No motion or configuration write on connect.
+Studio does not enable or write to the controller automatically on connection. Its settings tabs separate system settings from the individual mode profiles. Profiles are stored on the PC and restored during explicit mode changes through Studio, while the motor is inhibited.
 
-## Project layout
+## Documentation
 
-- [Firmware](firmware/README.md): current application and build manifest.
-- [Studio](studio/README.md): desktop application, setup, profiles, calibration and diagnostics.
-- [Factory source and build tools](tools/factory_core/README.md): pinned upstream, integration patches and compiled verification.
-- [Bench Tester](tools/SERVO42C_Bench_Tester/): optional Arduino Uno signal generator and logging application.
-- [Hardware reference](docs/hardware.md), [bench qualification](docs/factory-candidate-validation.md), [scope guide](docs/bringup-scope.md).
+| Guide | Contents |
+|---|---|
+| [Firmware](firmware/README.md) | Programming, operating modes, memory layout and recovery |
+| [Studio](studio/README.md) | Installation, dashboard, mode profiles, tuning and diagnostics |
+| [Build tools](tools/factory_core/README.md) | Source generation, protocol and verification |
+| [Bench Tester](tools/SERVO42C_Bench_Tester/README.md) | Arduino Uno STEP/DIR/EN signal generation and test logging |
+| [Hardware reference](docs/hardware.md) | Hardware details and measurement precautions |
+| [Bench qualification](docs/factory-candidate-validation.md) | Physical test procedure |
 
-The `main` branch is now the only active development and publication branch. The previous hardware-rework project was merged into main, retaining both histories. The [pre-consolidation commit](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/229472629d0000b08b6689df932932479263b9b4) retains obsolete MOTOR/BRINGUP sources, firmware and historical audits. The [calibrated baseline](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/blob/41fb67ea5d99c4db4c120f606cdfae265eb1f674/firmware/factory-core/FACTORY-CORE-R02-application.hex) remains pinned separately for recovery. Neither historical snapshot is a current update.
+## Development and support
 
-## Development
+The firmware is built from a pinned factory reconstruction with project-specific integration changes. Automated verification checks the compiled motor-control behavior, application size, reserved flash boundaries and Studio on Linux and Windows. [View build results](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/runs/46878100883).
 
-Every application build uses the pinned [factory reconstruction](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation), compiled regression, stock-control parity, application bounds, and Linux/Windows Studio tests. See [integration status](docs/r02-integration-status.md). Report problems with a Studio diagnostic export and build information; never post full board backups or device identity.
+Report unexpected behavior through [GitHub Issues](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues), including the build information, hardware setup and Studio diagnostic report. Keep full controller backups and device identity private.
 
-Project-authored code is distributed under the [MIT license](LICENSE). See [NOTICE](NOTICE.md). This project is not affiliated with Makerbase.
+Project-authored code is available under the [MIT license](LICENSE). See [NOTICE](NOTICE.md) for the factory reconstruction attribution. This project is not affiliated with Makerbase.
