@@ -12,6 +12,7 @@ from . import units, native_graph
 from .r02_pages import NativePages
 from decimal import Decimal
 from threading import Event
+from .native_timing import TimingObservation
 from queue import SimpleQueue, Empty
 from . import r02_native as native
 
@@ -76,7 +77,12 @@ def read_snapshot(client,full=False,cancel=None):
     if ext and ext['cal_state'] in (1,2,3):
         return {"cal_busy":True,"extension":ext,"received":time.monotonic()}
     fields=range(len(FIELDS)) if full else LIVE_FIELDS
-    data={i:query(i) for i in fields if i not in OPTIONAL_FIELDS}
+    data={};pulse_stamp=None
+    for i in fields:
+        if i in OPTIONAL_FIELDS:continue
+        if i==28:
+            before=time.monotonic();data[i]=query(i);pulse_stamp=(before+time.monotonic())/2
+        else:data[i]=query(i)
     def optional_status(name,selector):
         try:
             value=exchange(0x8d,[selector],4)
@@ -125,7 +131,7 @@ def read_snapshot(client,full=False,cancel=None):
             raise IOError("Native calibration state changed during snapshot; read again")
         if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
     check()
-    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"extension":ext,"warnings":warnings,"verified":verified}
+    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified}
 
 
 def position_text(count,unit,lead):
@@ -143,6 +149,7 @@ class NativeDashboard:
         self.previous=None;self.position=None;self.speed=None
         self.history=deque(maxlen=2400);self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
+        self.timing=TimingObservation()
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
         self.progress_events=SimpleQueue()
         self.origin=None;self.target=None;self.first=True
@@ -459,6 +466,7 @@ class NativeDashboard:
         changed=previous_mode is not None and previous_mode!=data[0]
         self.full.update(data);self.live=result;self.cached=result
         if was_cal or changed or self.kind=="Mode":
+            self.timing.clear()
             self.origin=self.target=None;self.previous=None
             self.history.clear();self.frozen=[];a.graph_paused.set(False)
         # An onboard mode change can reset the native reference and settings.
@@ -477,6 +485,14 @@ class NativeDashboard:
                 not result.get("extension") or result["extension"]["gates"]!=3 or
                 data[26] or data[34] or result["storage"] or result["calibration"]):
             self.velocity=None;self.cancel.set();self.disable_pending=True
+        # Only observe a continuous, Studio-owned UART velocity segment.
+        # Use midpoint of the existing position query, not render time.
+        if (self.velocity and result.get("verified") and not result.get("warnings") and
+                result.get("pulse_stamp") is not None and data[0]==2 and data[25]==1 and
+                data[24]==1 and data[30]==self.velocity[0] and not data[26] and
+                not result["inhibit"] and result["owner"] and not self.cancel.is_set()):
+            self.timing.observe(result["pulse_stamp"],data[28],*self.velocity)
+        else:self.timing.end_segment()
         a.connection_text.set("CONNECTED" if result.get("verified") else "CONNECTED · READ ONLY")
         if result.get("warnings"):
             self.last_error="; ".join(result["warnings"])
@@ -540,6 +556,7 @@ class NativeDashboard:
         # baseline, not just the previous values plus live telemetry.
         self.first=True;self.pages.baseline=None;self.pages.system_baseline=None
         self.pending_action=None
+        self.timing.clear()
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
         a.connection_text.set("SERIAL LINK UNKNOWN");a.setup_state.set("Controller state unknown")
         self.hold_active=False

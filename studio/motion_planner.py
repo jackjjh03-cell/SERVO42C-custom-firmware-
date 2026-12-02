@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from . import motion_presets
+from .native_timing import physical_summary
 from .motion_plan import CURVES,DESIGN_CURVES,native_plan,design_plan,parse_control,export_preview
 
 class MotionPlanner:
@@ -63,6 +64,8 @@ class MotionPlanner:
         self.canvas.pack(fill="x",pady=5);self.canvas.bind("<Configure>",lambda _:self.draw())
         self.stats=tk.StringVar(value="")
         ttk.Label(self.frame,textvariable=self.stats,wraplength=570,justify="left").pack(anchor="w")
+        self.timing_note=tk.StringVar(value="")
+        ttk.Label(self.frame,textvariable=self.timing_note,wraplength=570,justify="left").pack(anchor="w")
         self.note=tk.StringVar(value="")
         ttk.Label(self.frame,textvariable=self.note,wraplength=570,justify="left").pack(anchor="w",pady=4)
         actions=ttk.Frame(self.frame);actions.pack(fill="x",pady=3)
@@ -153,7 +156,16 @@ class MotionPlanner:
         live=self.pages.s.live
         if not live or not live.get("verified"):return None
         return (live["data"].get(11),self.pages.s.full.get(3))
+    def refresh_timing(self):
+        estimate=self.pages.s.timing.estimate
+        if not estimate:
+            self.timing_note.set("Timing not measured. A stable, operator-started UART Velocity run can provide a passive tick-rate estimate.")
+        elif self.result and self.result["kind"]=="native":
+            summary=physical_summary(self.result,estimate["hz"])
+            self.timing_note.set("Observed timing (session, approximate): {:.1f} Hz over {:.2f} s | Command duration ~{:.3f} s | Peak ~{:.1f} RPM. Not a measured shaft speed or safety limit.".format(estimate["hz"],estimate["span"],summary["seconds"],summary["peak_rpm"]))
+        else:self.timing_note.set("Observed native tick rate: {:.1f} Hz (approximate, session only).".format(estimate["hz"]))
     def refresh_if_changed(self):
+        self.refresh_timing()
         if self.geometry()!=self.last_geometry:self.refresh()
         elif self.pending is None:
             self.use_button.configure(state="normal" if self.result and self.result["kind"]=="native" and self.can_apply() else "disabled")
@@ -185,6 +197,7 @@ class MotionPlanner:
         except (ValueError,TypeError,ArithmeticError) as exc:self.stats.set(str(exc));self.note.set("Preview unavailable.")
         self.use_button.configure(state="normal" if native and self.result is not None and self.can_apply() else "disabled")
         self.export_button.configure(state="normal" if self.result is not None else "disabled")
+        self.refresh_timing()
         self.draw()
     def can_apply(self):
         s=self.pages.s
