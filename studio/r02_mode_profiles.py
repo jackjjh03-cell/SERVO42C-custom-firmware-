@@ -1,7 +1,7 @@
 """PC-owned per-mode profiles; never use reserved motor flash for new storage."""
 import json
 import os
-from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,validate_configuration
+from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values
 
 MODES=("OPEN","FOC","UART")
 MODE_KEYS=("Current index (0–12)",)+tuple(TUNING)
@@ -37,6 +37,25 @@ def save(path,profiles):
     finally:
         if temp.exists():temp.unlink()
 
+def apply_mode(client,target,values,baseline,cancel):
+    """Only write mode-specific values; never change system protection/EN."""
+    values=validate_mode(values)
+    client.disabled()
+    before=client.report()
+    if before[0]!=target:raise ValueError("Active controller mode changed")
+    current=capture(configuration_values(before))
+    if current!=baseline:raise ValueError("Mode settings changed; reload")
+    for key,value in values.items():
+        if cancel.is_set():raise ValueError("Mode profile cancelled; output remains disabled")
+        if current[key]==value:continue
+        if key in SETTINGS:client.write_setting(key,value)
+        else:client.write_tuning(key,value)
+    client.disabled()
+    after=client.report()
+    if after[0]!=target or capture(configuration_values(after))!=values:
+        raise IOError("Mode profile readback differs; output remains disabled")
+    return values
+
 def switch(client,target,profiles,cancel,location):
     """Explicit switch only. Save outgoing values before any controller change.
     Never enable output; abort on changed readback or canceled write batch.
@@ -53,15 +72,13 @@ def switch(client,target,profiles,cancel,location):
         save(location,local)
     if cancel.is_set():raise ValueError("Mode change cancelled")
     desired=local.get(MODES[target])
-    if desired is not None:
-        # Check the merged config before touching the controller.
-        validate_configuration(dict(config,**desired))
+    if desired is not None:validate_mode(desired)
     client.select_mode(target)
     if cancel.is_set():raise ValueError("Mode selected; profile application cancelled; output remains disabled")
     if desired is not None:
         fresh=client.report()
         if fresh[0]!=target:raise IOError("Mode readback differs")
-        baseline=configuration_values(fresh)
-        client.apply_configuration(dict(baseline,**desired),baseline,cancel)
+        baseline=capture(configuration_values(fresh))
+        apply_mode(client,target,desired,baseline,cancel)
     client.disabled()
     return local

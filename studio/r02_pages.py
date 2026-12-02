@@ -26,6 +26,7 @@ class NativePages:
         try:self.mode_profiles=modes.load(self.mode_file)
         except (OSError,ValueError) as exc:self.mode_profiles={};self.mode_error=str(exc)
         self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={}
+        self.mode_seeded=False
         self.original_graph_caption=a.graph_caption.get()
         # Native labels in the existing dashboard, restoring the archived UI
         # unchanged when the R02 session closes.
@@ -35,8 +36,10 @@ class NativePages:
                 self.old_labels.append((child,child.cget('text')))
                 child.configure(text='Speed (pulses/tick)' if child.cget('text')=='Hold speed (RPM)' else '')
         self.motion_row=ttk.Frame(a.dashboard_motion)
-        self.motion_label=ttk.Label(self.motion_row,text='Duration (native ticks)');self.motion_label.pack(side='left')
-        self.lease_entry=ttk.Entry(self.motion_row,textvariable=a.lease,width=7);self.lease_entry.pack(side='left',padx=4)
+        self.speed_label=ttk.Label(self.motion_row,text='Speed (pulses/tick)')
+        self.speed_entry=ttk.Entry(self.motion_row,textvariable=a.rate,width=7)
+        self.motion_label=ttk.Label(self.motion_row,text='Duration (native ticks)')
+        self.lease_entry=ttk.Entry(self.motion_row,textvariable=a.lease,width=7)
         self.torque_label=ttk.Label(self.motion_row,text='Raw demand (1–1000)')
         self.torque_entry=ttk.Entry(self.motion_row,textvariable=a.torque,width=7)
         a.lease.set('100');a.torque.set('100')
@@ -53,6 +56,12 @@ class NativePages:
         system=ttk.Frame(self.setup_tabs,padding=6);self.setup_tabs.add(system,text="System")
         self.system_status=tk.StringVar(value="Reading controller…")
         ttk.Label(system,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
+        modebar=ttk.Frame(system);modebar.pack(fill="x",pady=4)
+        ttk.Label(modebar,text="Operating mode").pack(side="left")
+        self.system_mode=ttk.Combobox(modebar,textvariable=a.mode_choice,values=modes.MODES,width=12,state="readonly")
+        self.system_mode.pack(side="left",padx=5);self.system_mode.bind("<<ComboboxSelected>>",lambda _:self.s.controls())
+        self.system_mode_apply=ttk.Button(modebar,text="Apply mode",command=self.s.apply_mode)
+        self.system_mode_apply.pack(side="left")
         scroll=ttk.Frame(system);scroll.pack(fill="both",expand=True)
         canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0);bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
         bar.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True);canvas.configure(yscrollcommand=bar.set)
@@ -171,13 +180,16 @@ class NativePages:
         ttk.Label(box,textvariable=status).pack(anchor="w")
         log.pack(fill="both",expand=True);refresh()
     def native_motion_controls(self,selected,extended,move):
-        if selected in (4,5) and extended:
+        if selected in (3,4,5) and extended:
             if not self.motion_row.winfo_manager():self.motion_row.pack(fill='x',pady=(0,5),before=self.a.motion_panels[1].master)
+            for widget in (self.speed_label,self.speed_entry,self.motion_label,self.lease_entry,self.torque_label,self.torque_entry):widget.pack_forget()
             if selected==5:
-                self.torque_label.pack(side='left',padx=4);self.torque_entry.pack(side='left')
-            else:self.torque_label.pack_forget();self.torque_entry.pack_forget()
-            self.lease_entry.configure(state='normal' if move else 'disabled')
-            self.torque_entry.configure(state='normal' if move else 'disabled')
+                self.torque_label.pack(side='left');self.torque_entry.pack(side='left',padx=4)
+            else:
+                self.speed_label.pack(side='left');self.speed_entry.pack(side='left',padx=4)
+            if selected in (4,5):
+                self.motion_label.pack(side='left',padx=4);self.lease_entry.pack(side='left',padx=4)
+            for widget in (self.speed_entry,self.lease_entry,self.torque_entry):widget.configure(state='normal')
         else:self.motion_row.pack_forget()
     def draw_knots(self):
         cv=self.cal_canvas;cv.delete('all')
@@ -211,6 +223,8 @@ class NativePages:
         for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name=="Travel limits" else "normal")
         for b in self.writes:b.configure(state="normal" if disabled and self.baseline is not None else "disabled")
         for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled else "disabled")
+        self.system_mode.configure(state="readonly" if disabled else "disabled")
+        self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
         for name in modes.MODES:
             active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
             self.mode_capture[name].configure(state="normal" if online and active and self.baseline is not None else "disabled")
@@ -241,7 +255,16 @@ class NativePages:
                     var.set("0" if v is None and key.startswith("Protection") else "" if v is None else str(v))
             else:
                 for var in self.fields.values():var.set("")
-        self.system_status.set("Mode: {} | Motor geometry: {} | UART: {} / {} | Change mode from Dashboard.".format(modes.MODES[data[0]],data[11],show(1,self.s.full.get(1)),show(2,self.s.full.get(2))))
+        if not self.mode_seeded and self.baseline is not None:
+            try:initial=modes.capture(self.baseline)
+            except (ValueError,TypeError):pass
+            else:
+                for name in modes.MODES:
+                    if name not in self.mode_profiles:
+                        for key,value in initial.items():
+                            if not self.mode_vars[name][key].get():self.mode_vars[name][key].set(str(value))
+                self.mode_seeded=True
+        self.system_status.set("Active mode: {} | Motor geometry: {} | UART: {} / {}".format(modes.MODES[data[0]],data[11],show(1,self.s.full.get(1)),show(2,self.s.full.get(2))))
         if kind=="Mode" and isinstance(result.get("action_value"),dict):
             self.mode_profiles=result["action_value"]
             for name,values in self.mode_profiles.items():
@@ -290,11 +313,16 @@ class NativePages:
         except (ValueError,OSError) as exc:self.a.message.set(str(exc))
     def apply_mode_profile(self,name):
         try:
-            values=self.mode_draft(name);baseline=dict(self.baseline)
-            draft=validate_configuration(dict(baseline,**values))
-            if self.s.live["data"][0]!=modes.MODES.index(name):raise ValueError("Select "+name+" first")
+            values=self.mode_draft(name);baseline=modes.capture(self.baseline)
+            target=modes.MODES.index(name)
+            if self.s.live["data"][0]!=target:raise ValueError("Select "+name+" first")
         except (ValueError,TypeError,KeyError) as exc:self.a.message.set(str(exc));return
-        self.s.action("Apply "+name+" profile",lambda c:c.apply_configuration(draft,baseline,self.s.cancel),"Apply "+name+" values to the currently connected motor? This writes the shared factory settings. Save the profile separately to retain it.",True)
+        if not messagebox.askyesno("Apply mode profile","Save "+name+" locally and apply its mode-specific settings with output disabled?",parent=self.a.root):return
+        try:
+            local=dict(self.mode_profiles);local[name]=values
+            modes.save(self.mode_file,local);self.mode_profiles=local
+        except (ValueError,OSError) as exc:self.a.message.set(str(exc));return
+        self.s.action("Apply "+name+" profile",lambda c:modes.apply_mode(c,target,values,baseline,self.s.cancel),full=True)
     def switch_mode(self,client,target,profiles,location,cancel):
         return modes.switch(client,target,profiles,cancel,location)
     def draft(self):

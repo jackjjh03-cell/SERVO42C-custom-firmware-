@@ -165,11 +165,12 @@ class NativeDashboard:
         a.mode_picker.configure(values=MODE_LABELS,state="readonly" if disabled else "disabled")
         if not extended and self.motion_choice.get()!="Position":self.motion_choice.set("Position");selected=self.selected_motion()
         if selected>=2:
-            if not self.motion_selector.winfo_manager():self.motion_selector.pack(fill="x",pady=3,before=a.increment_row.master.winfo_children()[1])
+            if not self.motion_selector.winfo_manager():self.motion_selector.pack(fill="x",pady=3,before=a.dashboard_stop.master)
             self.motion_picker.configure(values=MOTION_LABELS if extended else MOTION_LABELS[:1],state="readonly" if online and not self.hold_active and not d.get(25) else "disabled")
         else:self.motion_selector.pack_forget()
         a.apply_mode_button.configure(text="Apply & save",state="normal" if disabled and min(selected,2)!=d[0] else "disabled")
         a.save_mode_button.configure(state="disabled")
+        a.save_mode_button.pack_forget()
         a.dashboard_enable.configure(text="Enable motor",state="normal" if ready and disabled and min(selected,2)==d[0] and (not selected or calibrated) else "disabled")
         for b in (a.dashboard_forward,a.dashboard_reverse):b.configure(state="normal" if move and (selected<3 or extended) else "disabled")
         a.zero_button.configure(state="normal" if disabled and calibrated and self.position is not None else "disabled")
@@ -178,7 +179,7 @@ class NativeDashboard:
             else:panel.grid_remove()
         for mode,buttons in a.motion_buttons.items():
             for b in buttons:b.configure(state="normal" if move and mode==1 else "disabled")
-        if selected>=2 and selected!=5:
+        if selected==2:
             if not a.increment_row.winfo_manager():a.increment_row.pack(fill="x",pady=(0,5),before=a.motion_panels[1].master)
             a.increment_picker.configure(values=(("Hold",) if extended else ())+ ("1","5","10","25","50","100","200"),state="readonly" if selected==2 and online and not d.get(25) else "disabled")
             if a.step_increment.get()=="Hold" and not extended:a.step_increment.set("10")
@@ -469,6 +470,7 @@ class NativeDashboard:
         a=self.app;self.pages.close();a.native=None
         a.mode_picker.configure(values=__import__("studio.presentation",fromlist=["MODE_LABELS"]).MODE_LABELS)
         a.apply_mode_button.configure(text="Apply")
+        a.save_mode_button.pack(side="left",padx=4,after=a.apply_mode_button)
         a.increment_picker.configure(values=("Hold","1","5","10","25","50","100","200"))
         a.native_report_button.pack_forget();a.native_save_button.pack_forget()
         a.on_disconnected(None);a.message.set("Disconnected from R02; motor state not inferred.")

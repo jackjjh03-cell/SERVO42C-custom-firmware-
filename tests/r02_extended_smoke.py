@@ -36,7 +36,11 @@ def main():
         assert a.native.pages.console_window.winfo_exists() and not c.writes
         a.native.pages.console_window.destroy()
         a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
-        a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode();a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
+        a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode()
+        assert not a.increment_row.winfo_manager()
+        assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()
+        assert [a.native.pages.setup_tabs.tab(t,'text') for t in a.native.pages.setup_tabs.tabs()]==['System','OPEN','FOC','UART']
+        a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
         assert c.writes[-1]==(0xf6,[129])
         a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)

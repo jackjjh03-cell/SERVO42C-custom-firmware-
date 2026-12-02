@@ -11,10 +11,14 @@ class Fake:
     def disabled(self):self.calls.append("disabled")
     def report(self):return list(self.data)
     def select_mode(self,mode):self.calls.append(("mode",mode));self.data[0]=mode
-    def apply_configuration(self,draft,baseline,cancel):
-        assert configuration_values(self.data)==baseline
-        self.calls.append(("apply",self.data[0],dict(draft)))
-        self.data[21]=draft["Kp raw"]
+    def write_setting(self,key,val):
+        from tools.factory_core.factory_studio import SETTINGS
+        self.calls.append(("setting",key,val))
+        self.data[SETTINGS[key][3]]=SETTINGS[key][4](val)
+    def write_tuning(self,key,val):
+        from tools.factory_core.factory_studio import TUNING
+        self.calls.append(("tuning",key,val))
+        self.data[TUNING[key][1]]=val
 class TestModes(unittest.TestCase):
     def test_capture_and_restore(self):
         c=Fake();original=m.capture(configuration_values(c.data))
@@ -29,6 +33,16 @@ class TestModes(unittest.TestCase):
             self.assertEqual(c.data[21],1638)
             self.assertEqual(p["UART"]["Kp raw"],2400)
             self.assertEqual(c.data[3],16)
+            self.assertEqual([call for call in c.calls if isinstance(call,tuple) and call[0] in ("tuning","setting")],[("tuning","Kp raw",2400),("tuning","Kp raw",1638)])
+    def test_factory_protection_off_does_not_block_gain_profile(self):
+        c=Fake();c.data[7]=0
+        original=m.capture(configuration_values(c.data))
+        desired=dict(original);desired["Kp raw"]=1900
+        with tempfile.TemporaryDirectory() as folder:
+            p=m.switch(c,2,{"UART":desired},Event(),pathlib.Path(folder)/"modes.json")
+            self.assertEqual(c.data[7],0)
+            self.assertEqual(c.data[21],1900)
+            self.assertEqual(p["FOC"],original)
     def test_cancel_before_mode_write(self):
         c=Fake();cancel=Event();cancel.set()
         with tempfile.TemporaryDirectory() as folder:
