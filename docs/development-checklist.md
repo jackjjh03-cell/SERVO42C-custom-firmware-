@@ -36,3 +36,5 @@ Single published firmware and matching Studio. Factory reconstruction is solely 
 - [ ] Real programmer backup, update and readback
 
 A checked implementation item does not imply physical qualification. CI must pass before publishing a matched package. Keep working control paths unchanged unless a concrete defect is reproduced and tested.
+
+Studio editor conflict handling: preserve unsaved System drafts across link recovery, distinguish applied controller settings from saved named profiles, and confirm discard on disconnect (regression pending).

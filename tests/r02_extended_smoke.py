@@ -149,6 +149,18 @@ def main():
         assert pages.editor_values("UART")==untouched_uart
         assert pages.editor_values("FOC")==untouched_foc
         assert pages.mode_vars["OPEN"]["Kp raw"].get()=="1638"
+        # A readback failure must preserve drafts while blocking a stale write.
+        pages.fields["Microsteps (1–256)"].set("64")
+        pages.invalidate_settings_baseline()
+        assert pages.system_conflict and pages.system_baseline is None
+        a.native.action("Test refresh",lambda _:None,full=True)
+        wait(lambda:a.native.kind=="Test refresh" and a.native.future is None)
+        assert pages.fields["Microsteps (1–256)"].get()=="64"
+        assert pages.system_conflict and str(pages.system_apply.cget("state"))=="disabled"
+        assert "System" in pages.unsaved_sections()
+        pages.reload()
+        wait(lambda:a.native.kind=="Read settings" and a.native.future is None)
+        assert not pages.system_conflict and pages.fields["Microsteps (1–256)"].get()=="16"
         pages.navigate("Dashboard");root.update()
         assert not c.writes and not pages.mode_file.exists()
         pages.navigate("Motor setup");pages.setup_tabs.select(2);root.update()

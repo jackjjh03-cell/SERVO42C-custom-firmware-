@@ -547,8 +547,12 @@ class NativePages:
             self.baseline=configuration_values(data) if all(data.get(i) is not None for i in mode_required) else None
             values=system_values(data)
             fresh=values if all(v is not None for v in values.values()) else None
-            if (self.system_dirty() or self.system_redo is not None or self.system_undo_target is not None) and kind not in ("Read settings","Save system settings","open"):
+            if (self.system_conflict or self.system_dirty() or self.system_redo is not None or self.system_undo_target is not None) and kind not in ("Read settings","Save system settings"):
                 if fresh!=self.system_baseline:self.system_conflict=True
+                # Preserve editor text on link recovery. Display current
+                # controller readback separately, but require explicit review.
+                if self.system_conflict:self.system_baseline=fresh
+                self.update_system_note()
             else:
                 if fresh!=self.system_baseline or kind in ("Read settings","Save system settings","open"):
                     self.system_redo=None;self.system_undo_target=None
@@ -672,18 +676,20 @@ class NativePages:
         try:draft=self.mode_draft(name)
         except (ValueError,TypeError):draft=None
         edited=self.editor_values(name)!=self.mode_checkpoint.get(name,{})
+        named_unsaved=saved is not None and draft!=saved
         status=("Active controller mode. " if active else "Inactive mode. ")
         status+=("No named profile selected." if saved is None else "Profile: "+selected+". " + ("Saved on PC." if current is None else "Matches controller." if saved==current else "Differs from controller."))
         if self.mode_profiles.get(name) is not None:
             status+=" Mode switch restores last applied/captured settings."
         if self.restore_error:status+=" Restore file unavailable; mode switching blocked until repaired and reconnected."
         if self.library_error:status+=" Named library unavailable; original file protected."
+        if named_unsaved:status+=" Editor differs from saved named profile."
         if edited:status+=" Unsaved edits."
         elif current is not None and draft==current:status+=" Editor matches controller."
         elif current is not None and draft is not None:status+=" Editor differs from controller."
         if draft is None and any(self.editor_values(name).values()):status+=" Check value ranges."
         self.mode_status[name].set(status)
-        self.mark_tab(name,edited or (draft is not None and current is not None and draft!=current))
+        self.mark_tab(name,edited or named_unsaved or (draft is not None and current is not None and draft!=current))
         for key,(label,w,live_label,saved_label) in self.mode_rows[name].items():
             actual=current.get(key) if current is not None else None
             stored=saved.get(key) if saved is not None else None
@@ -772,7 +778,7 @@ class NativePages:
         self.a.mode_choice.set(name);self.s.apply_mode()
     def capture_mode(self,name):
         if self.s.live is None or self.s.live["data"][0]!=modes.MODES.index(name):return
-        edited=self.editor_values(name)!=self.mode_checkpoint[name]
+        edited=self.mode_has_unsaved(name)
         self.s.action("Capture "+name,lambda c:None,"Replace unsaved "+name+" edits with current controller settings?" if edited else None,full=True)
     def mode_draft(self,name):
         return modes.validate_mode({k:int(v.get()) for k,v in self.mode_vars[name].items()})
@@ -785,8 +791,21 @@ class NativePages:
     def choose_library(self,name,profile):
         self.profile_selected[name]=profile;self.profile_names[name].set(profile)
         self.set_editor(name,self.library[name].get(profile,{}),checkpoint=True)
+    def mode_has_unsaved(self,name):
+        if self.editor_values(name)!=self.mode_checkpoint[name]:return True
+        saved=self.library[name].get(self.profile_selected[name])
+        if saved is None:return False
+        try:return self.mode_draft(name)!=saved
+        except (ValueError,TypeError):return True
+    def unsaved_sections(self):
+        sections=["System"] if self.system_dirty() or self.system_conflict else []
+        return sections+[name for name in modes.MODES if self.mode_has_unsaved(name)]
+    def invalidate_settings_baseline(self):
+        if self.system_dirty() or self.system_conflict:
+            self.system_conflict=True
+        self.baseline=None;self.system_baseline=None
     def confirm_replace(self,name):
-        return self.editor_values(name)==self.mode_checkpoint[name] or messagebox.askyesno(
+        return not self.mode_has_unsaved(name) or messagebox.askyesno(
             "Replace edits","Discard unsaved "+name+" edits?",parent=self.a.root)
     def select_named(self,name):
         chosen=self.profile_names[name].get()

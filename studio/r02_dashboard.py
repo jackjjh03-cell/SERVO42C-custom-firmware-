@@ -597,7 +597,7 @@ class NativeDashboard:
         # A failed action may have changed persistent settings before the
         # acknowledgement was lost. A recovered link needs a complete fresh
         # baseline, not just the previous values plus live telemetry.
-        self.first=True;self.pages.baseline=None;self.pages.system_baseline=None
+        self.first=True;self.pages.invalidate_settings_baseline()
         self.pages.invalidate_trial('Serial link became uncertain')
         self.pending_action=None
         self.timing.clear();self.pages.planner.clear_confirmed_timing()
@@ -625,10 +625,15 @@ class NativeDashboard:
             self.schedule("open",self.read_initial);return
         # Reconnect uses the same confirmed shutdown path as disconnect;
         # it cannot skip a pending Disable or silently close an owned session.
-        self.disconnect()
+        self.disconnect(reopening=True)
         if self.close_pending:self.reopen=True
-    def disconnect(self,exit_app=False):
+    def disconnect(self,exit_app=False,reopening=False):
         if self.close_pending:return
+        # Reconnect retains this page instance and its drafts. Ordinary
+        # disconnect/exit destroys it, so require explicit discard.
+        if not reopening:
+            unsaved=self.pages.unsaved_sections()
+            if unsaved and not messagebox.askyesno("Unsaved settings","Unsaved settings in {}. Discard these editor values and disconnect? STOP / Disable remains available.".format(", ".join(unsaved)),parent=self.app.root):return
         # Explicitly stop a PC-owned active session before closing its port.
         # A read-only connection to standalone factory operation must never
         # silently take ownership, stop external STEP/DIR, or write settings.
