@@ -1,6 +1,6 @@
 # Development checklist
 
-Verified baseline: de6c4f01c6f75c714ac6858305d96c7ec8d28fca; publication 75462754e1b578d464a55199b17939f8edd77dde. All four CI jobs passed; application and HEX hashes identical to prior verified firmware.
+Verified software baseline: `3fee23075d0cb2d64b9edb88e5fac4480a41f7ba`; publication `80aca0fb73199e909a6ca69700d43f3187607c68`. [All four CI jobs passed](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/runs/46952466972). [Matched package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/runs/46952466972/artifacts/15644083858). 157 Linux Studio tests, 154 Windows tests with 3 platform skips, 2 backup tests, both native GUI smoke tests, both scheduler sanitizer suites, 24 native client and 17 tuning tests passed. Application and HEX hashes unchanged.
 
 ## 1. Firmware
 - [x] Factory source and compiled control parity; native calibration and enable paths.
@@ -23,13 +23,13 @@ Verified baseline: de6c4f01c6f75c714ac6858305d96c7ec8d28fca; publication 7546275
 - [x] Named PC profiles, per-mode editor, shared settings and fresh readback.
 - [x] Serial cancellation, finite/continuous fault inhibit, link recovery and edit retention.
 - [x] Linux and Windows Python 3.8 unit suites and native GUI regressions.
-- [ ] Factory-only settings readback UI (new, CI pending).
+- [x] Factory-only settings readback UI; integrated Studio CI passed.
 - [ ] Actual Windows 7 usability and measured serial/lease timing (bench).
 
 ## 5. Diagnostics and recovery
 - [x] Live graphs, reports, whitelisted console, calibration data, matched recovery images and full flash verification.
-- [ ] Unified firmware-update workflow (new, CI pending).
-- [ ] Direct ISP automation: vendor GUI supported; no verified UART CLI/protocol identified. Do not guess destructive commands. Requires actual programmer qualification.
+- [x] Unified firmware-update workflow using the external vendor ISP GUI, backup validation and readback verification; integrated CI passed.
+- Deferred: direct ISP automation requires a verified vendor programming interface and actual programmer qualification. The current workflow supports the established external programmer without issuing erase or program commands.
 - [ ] Real programmer backup, update and readback (bench).
 
-New work is PC-side only. Keep factory motor-control behavior intact. No additional feature scope before bench results.
+The five software sections are implemented to the current commissioning scope and verified by CI. Remaining open checkboxes are bench-dependent. Proceed using the ordered [candidate qualification procedure](factory-candidate-validation.md). Physical torque in N·m, tuning improvements based on measured response, and direct ISP automation are not claimed complete. No additional features or speculative firmware changes before the bench baseline.

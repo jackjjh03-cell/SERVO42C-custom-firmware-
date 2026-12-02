@@ -26,3 +26,20 @@ Stop at the first unexplained fault or behavior that differs materially from sto
 ## Model qualification
 
 The primary build checks application size below 0x7A00, reserved-region exclusion, original reference assembly hash, the compiled UART/mode/motion/rollback/acknowledgement tests, and differential current/position interrupt state. Timing measurements on real hardware, analog behavior, physical motor response, and calibration persistence remain separate acceptance criteria.
+
+## Bench acceptance record
+
+Use the matched package linked from the development checklist. Record one result per gate (PASS / FAIL / not run), and export the Studio report after a failure. Do not continue after an unexplained failure. A failure does not imply that the next gate is defective.
+
+| Gate | Test | Acceptance criterion |
+|---|---|---|
+| 1 | Stock controller and same-board backup | Stock calibration, holding and ordinary motion work; two independent full flash reads match |
+| 2 | Candidate application update | Studio Firmware update validates original reads; external programmer writes application only; separate full readback matches application and every reserved byte before boot |
+| 3 | Initial boot and connection | Original menu works; no unexplained fault; Studio reads the selected COM port, baud, address and mode without issuing enable or motion |
+| 4 | Calibration and native modes | Local calibration completes; encoder and LUT status valid; EN L/H/Hold and OPEN/FOC STEP/DIR behavior agree with stock; explicit release and hold work |
+| 5 | UART motion and profiles | 10-degree forward/reverse moves at native rate 1; repeat finite moves and local zero/absolute positioning; planner Apply sends no motion; independently verify angle and direction |
+| 6 | Settings and communication | Change and read back an appropriate setting while inhibited; verify profile save/apply and mode switching, persistence after reboot, and endpoint handoff; verify loss/reconnect without unintended enable |
+| 7 | Tuning and response | After motion is stable, collect unloaded response CSV and run bounded PID trials; original gains restored; no recommendation automatically saved |
+| 8 | Instrumentation | Compare scope measurements and observed timer cadence with native telemetry; current and torque conversion remain raw until independently calibrated |
+
+The initial session need not perform every measurement. In particular do not deliberately overload the motor or energize an unverified power stage. Collect the report and the first failed gate rather than changing several controller settings at once.
