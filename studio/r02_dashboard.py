@@ -153,6 +153,20 @@ def read_snapshot(client,full=False,cancel=None):
     return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified}
 
 
+def confirm_shutdown(client,result):
+    """Confirm post-stop readback, including physical gate status on native extensions."""
+    ext=result.get("extension")
+    if getattr(client,"rework",False) and ext is None:
+        raise IOError("PWM gate shutdown readback unavailable")
+    if ext is not None and ext.get("gates")!=0:
+        raise IOError("PWM gate shutdown not confirmed")
+    if result.get("cal_busy"):
+        raise IOError("Calibration cancellation not yet confirmed; retry Disable or use independent stop")
+    data=result["data"]
+    if result.get("inhibit")!=1 or data.get(24)!=0 or data.get(25)!=0:
+        raise IOError("Output disable and motion stop not confirmed")
+    return result
+
 def position_text(count,unit,lead):
     factor=units.scale(unit,lead)
     return "{:,.0f} ct".format(count) if unit=="Counts" else "{:,.3f} {}".format(count*factor,{"Degrees":"°","Revolutions":"rev","Millimeters":"mm","Inches":"in"}[unit])
@@ -686,6 +700,17 @@ class NativeDashboard:
                 if not messagebox.askyesno("Disconnect R02","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
             elif self.live is None or self.live["data"][24]:
                 if not messagebox.askyesno("Disconnect R02","Standalone motor operation may continue. Disconnect without taking control?",parent=self.app.root):return
+        # Tk confirmation dialogs run a nested event loop. An in-flight
+        # action can acquire ownership or start motion while the dialog is
+        # displayed. Re-evaluate before closing rather than using stale consent.
+        known=self.live or self.cached
+        owned=bool(known and known.get("owner")==1)
+        active=bool(self.live is None or self.cal_busy or self.future is not None or
+                    (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
+        disabling=self.future is not None and self.kind=="disable"
+        if not stop_first and (self.disable_pending or disabling or (owned and active)):
+            self.app.message.set("Controller state changed during confirmation. Retry disconnect to verify shutdown.")
+            return
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
         self.velocity=None;self.hold_active=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
         if stop_first and self.client is not None and not disabling:
@@ -765,12 +790,7 @@ class NativeDashboard:
                 # During calibration the logical drive flag remains zero even
                 # while the sweep gates are open. Check physical gate bits too.
                 self.client.stop_disable()
-                result=read_snapshot(self.client)
-                ext=result.get('extension')
-                if ext and ext['gates']:raise IOError('PWM gate shutdown not confirmed')
-                if not result.get('cal_busy') and (not result["inhibit"] or result["data"][24]):
-                    raise IOError("Output disable not confirmed")
-                return result
+                return confirm_shutdown(self.client,read_snapshot(self.client))
             self.schedule("disable",stop);return
         if self.close_pending:
             self.pending_action=None
