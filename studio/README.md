@@ -51,7 +51,7 @@ To keep your FOC settings while experimenting with UART:
 3. Switch to UART through Studio.
 4. Edit the UART profile, then use **Apply to controller** with the motor disabled.
 
-The toolbar above the settings tabs contains **Undo**, **Redo** and **Factory defaults**. Undo restores the last read or saved editor values (or the values immediately before loading defaults); Redo restores the undone edits. Each tab has its own single-step undo/redo state. Editing a field after Undo clears Redo for that tab. Factory defaults fills only the selected mode's current and gain fields using the original factory settings; it is not a full controller reset. These controls never write to the controller or change saved profiles. Apply explicitly when ready. Undo and Redo also work on the System tab.
+**Undo** and **Redo** sit above the settings tabs. **Restore defaults** sits below them and names the selected tab. All three act only on the current editor. Undo restores the last read or saved values (or the values before restoring defaults), and Redo restores the undone edits. Each tab has its own single-step history. Restoring mode defaults fills the original factory current and gain values. System defaults restore the editable shared settings while keeping protection unchanged. None of these actions resets the controller, changes its operating mode, or writes to flash. Apply or save explicitly when ready.
 
 The profiles are saved on the PC. The controller itself still has one shared settings record. When changing modes through Studio, the saved settings for the selected mode are loaded if a profile exists. Changing modes on the OLED alone does not restore these profiles. Check the profile before applying it to another motor.
 

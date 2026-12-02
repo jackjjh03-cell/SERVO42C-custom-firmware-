@@ -30,7 +30,7 @@ class NativePages:
         self.mode_seeded=set()
         self.mode_checkpoint={};self.mode_redo={};self.mode_switch={}
         self.editor_updating=False
-        self.system_redo=None
+        self.system_redo=None;self.system_undo_target=None
         self.system_conflict=False
         self.system_edit_note=tk.StringVar(value="Read current system settings.")
         self.original_graph_caption=a.graph_caption.get()
@@ -67,10 +67,13 @@ class NativePages:
         toolbar=ttk.Frame(setup);toolbar.pack(fill="x",pady=(6,2))
         self.undo_button=self.button(toolbar,"Undo",self.undo_selected)
         self.redo_button=self.button(toolbar,"Redo",self.redo_selected)
-        self.defaults_button=self.button(toolbar,"Factory defaults",self.defaults_selected)
         self.edit_scope=tk.StringVar(value="System settings")
         ttk.Label(toolbar,textvariable=self.edit_scope).pack(side="right",padx=4)
         self.setup_tabs=ttk.Notebook(setup,style="TNotebook");self.setup_tabs.pack(fill="both",expand=True,pady=4)
+        footer=ttk.Frame(setup);footer.pack(fill="x",pady=(4,0))
+        self.defaults_button=ttk.Button(footer,text="Restore defaults",command=self.defaults_selected)
+        self.defaults_button.pack(side="left",padx=3)
+        ttk.Label(footer,text="Editor only — Apply to write changes.").pack(side="left",padx=8)
         self.setup_tabs.bind("<<NotebookTabChanged>>",lambda _:self.update_edit_toolbar())
         # The application hides top-level tabs using Workspace.TNotebook;
         # these ordinary tabs deliberately remain visible.
@@ -320,11 +323,11 @@ class NativePages:
             self.baseline=configuration_values(data) if all(data.get(i) is not None for i in mode_required) else None
             values=system_values(data)
             fresh=values if all(v is not None for v in values.values()) else None
-            if self.system_dirty() and kind not in ("Read settings","Save system settings","open"):
+            if (self.system_dirty() or self.system_redo is not None or self.system_undo_target is not None) and kind not in ("Read settings","Save system settings","open"):
                 if fresh!=self.system_baseline:self.system_conflict=True
             else:
                 if fresh!=self.system_baseline or kind in ("Read settings","Save system settings","open"):
-                    self.system_redo=None
+                    self.system_redo=None;self.system_undo_target=None
                 self.system_baseline=fresh;self.system_conflict=False;self.restore_system(fresh)
         name=modes.MODES[data[0]]
         if name not in self.mode_seeded and self.baseline is not None and len(data)==len(FIELDS):
@@ -406,7 +409,8 @@ class NativePages:
         available=self.s.available()
         self.edit_scope.set("Editing "+name)
         if name=="System":
-            undo=self.system_dirty() and not self.system_conflict
+            target=self.system_undo_values()
+            undo=target is not None and self.system_editor_values()!=target and not self.system_conflict
             redo=self.system_redo is not None and not self.system_conflict
         elif name in self.mode_checkpoint:
             undo=self.editor_values(name)!=self.mode_checkpoint[name]
@@ -414,7 +418,8 @@ class NativePages:
         else:undo=redo=False
         self.undo_button.configure(state="normal" if available and undo else "disabled")
         self.redo_button.configure(state="normal" if available and redo else "disabled")
-        self.defaults_button.configure(state="normal" if available and name in self.mode_checkpoint else "disabled")
+        restore= name in self.mode_checkpoint or (name=="System" and self.system_baseline is not None and not self.system_conflict)
+        self.defaults_button.configure(text="Restore "+name+" defaults",state="normal" if available and restore else "disabled")
     def mode_edited(self,name):
         if self.editor_updating:return
         self.mode_redo.pop(name,None)
@@ -438,7 +443,8 @@ class NativePages:
         elif name in self.mode_checkpoint:self.redo_mode(name)
     def defaults_selected(self):
         name=self.selected_editor()
-        if name in self.mode_checkpoint:self.defaults_mode(name)
+        if name=="System":self.defaults_system()
+        elif name in self.mode_checkpoint:self.defaults_mode(name)
     def undo_mode(self,name):
         if not self.s.available() or self.editor_values(name)==self.mode_checkpoint[name]:return
         self.mode_redo[name]=self.editor_values(name)
@@ -511,10 +517,28 @@ class NativePages:
                     shown.set(next((label for label,index in choices.items() if str(index)==str(v)),""))
         finally:self.editor_updating=False
         self.update_system_note()
+    def system_editor_values(self):
+        return {key:var.get() for key,var in self.fields.items()}
+    def system_undo_values(self):
+        if self.system_undo_target is not None:return self.system_undo_target
+        if self.system_baseline is None:return None
+        return {key:str(value) for key,value in self.system_baseline.items()}
+    def defaults_system(self):
+        if not self.s.available() or self.system_conflict or self.system_baseline is None:return
+        # Only editable shared fields. Factory protection is off, but
+        # Studio must not turn off protection; retain the live setting.
+        values={"Microsteps (1–256)":16,"EN (0=L, 1=H, 2=Hold)":0,
+                "Direction (0=CW, 1=CCW)":0,"Interpolation (0=off, 1=on)":1,
+                "Protection (1=on)":self.system_baseline["Protection (1=on)"]}
+        self.system_undo_target=self.system_editor_values()
+        self.system_redo=None
+        self.restore_system(values)
+        self.a.message.set("System defaults loaded; protection preserved. Review and Apply to write changes.")
     def undo_system(self):
-        if self.s.available() and not self.system_conflict and self.system_dirty():
-            self.system_redo={key:var.get() for key,var in self.fields.items()}
-            self.restore_system(self.system_baseline)
+        target=self.system_undo_values()
+        if self.s.available() and not self.system_conflict and target is not None and self.system_editor_values()!=target:
+            self.system_redo=self.system_editor_values()
+            self.restore_system(target)
             self.a.message.set("System edits undone. No controller writes.")
     def redo_system(self):
         if self.s.available() and not self.system_conflict and self.system_redo is not None:

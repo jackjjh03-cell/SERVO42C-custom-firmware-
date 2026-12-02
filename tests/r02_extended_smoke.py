@@ -86,8 +86,21 @@ def main():
         pages.redo_button.invoke()
         assert pages.mode_vars["UART"]["Kp raw"].get()=="1638"
         assert all(not v.get() for v in pages.mode_vars["FOC"].values())
+        # The shared footer targets the selected view, including OPEN.
+        untouched_uart=pages.editor_values("UART")
+        untouched_foc=pages.editor_values("FOC")
+        pages.setup_tabs.select(1);root.update()
+        assert pages.defaults_button.cget("text")=="Restore OPEN defaults"
+        pages.defaults_button.invoke()
+        assert pages.mode_vars["OPEN"]["Kp raw"].get()=="1638"
+        pages.undo_button.invoke()
+        assert all(not v.get() for v in pages.mode_vars["OPEN"].values())
+        pages.redo_button.invoke()
+        assert pages.mode_vars["OPEN"]["Kp raw"].get()=="1638"
+        assert pages.editor_values("UART")==untouched_uart
+        assert pages.editor_values("FOC")==untouched_foc
         pages.setup_tabs.select(0);root.update()
-        assert str(pages.defaults_button.cget("state"))=="disabled"
+        assert pages.defaults_button.cget("text")=="Restore System defaults"
         before=dict(pages.system_baseline)
         pages.fields["Microsteps (1–256)"].set("32")
         pages.undo_button.invoke()
@@ -95,6 +108,17 @@ def main():
         pages.redo_button.invoke()
         assert pages.fields["Microsteps (1–256)"].get()=="32"
         pages.undo_button.invoke()
+        pages.fields["Microsteps (1–256)"].set("64")
+        pages.defaults_button.invoke()
+        assert pages.fields["Microsteps (1–256)"].get()=="16"
+        assert pages.fields["Protection (1=on)"].get()==str(before["Protection (1=on)"])
+        pages.undo_button.invoke()
+        assert pages.fields["Microsteps (1–256)"].get()=="64"
+        pages.redo_button.invoke()
+        assert pages.fields["Microsteps (1–256)"].get()=="16"
+        assert pages.editor_values("UART")==untouched_uart
+        assert pages.editor_values("FOC")==untouched_foc
+        assert pages.mode_vars["OPEN"]["Kp raw"].get()=="1638"
         pages.navigate("Dashboard");root.update()
         assert not c.writes and not pages.mode_file.exists()
         a.mode_choice.set('UART');a.native.motion_choice.set('Position');a.choose_mode();root.update()
