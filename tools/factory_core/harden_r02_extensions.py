@@ -93,14 +93,18 @@ def apply(root):
  r('factory/src/encoder.c','uint32_t load_calibration_knots(void) {','''extern uint32_t studio_calibration_valid(void);
 static uint32_t stored_lut_valid(void){
     if(!studio_calibration_valid())return 0;
-    uint16_t low=16383,high=0;
+    uint16_t low=16383,high=0,want=0;
+    unsigned remainder=12;
     for(unsigned i=0;i<200;i++){
         uint16_t raw=RAM16(WORK_RAM(WS_CALIBRATION_KNOTS)+2*i);
         if(raw<low)low=raw;
         if(raw>high)high=raw;
-        uint16_t want=(uint16_t)((i*8192u+12u)/25u);
         int16_t error=(int16_t)(RAM16(CALIBRATION_LUT_BASE+2u*raw)-want);
         if(error< -1 || error>1)return 0;
+        /* 8192 = 327*25+17. Match the native rounded knot phase
+         * without introducing a freestanding compiler division helper. */
+        want+=327;remainder+=17;
+        if(remainder>=25){remainder-=25;want++;}
     }
     if(low!=RAM16(WORK_RAM(WS_CALIBRATION_WRAP_THRESHOLD)) ||
        high!=RAM16(WORK_RAM(WS_CALIBRATION_META_RAW)))return 0;
