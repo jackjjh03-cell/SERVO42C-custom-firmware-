@@ -12,11 +12,11 @@ class Port:
 class Client(Fake):
     def __init__(self):
         super().__init__();self.port=Port();self.inhibited=0;self.writes=[];self.read_errors=3
-    def report(self):
-        if self.read_errors:
+    def query(self,i):
+        if self.read_errors and i==24:
             self.read_errors-=1
             raise IOError("simulated initial read failure")
-        return super().report()
+        return super().query(i)
     def exchange(self,op,args,n):
         if op==0x8d and args==[0xfc]:return self.inhibited
         return super().exchange(op,args,n)
@@ -30,6 +30,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         a=Studio(root,preferences_path=pathlib.Path(folder)/"prefs.json",native_opener=lambda device:c)
         a.port.set("COM12")
+        assert "Rework 2026.12.02-b" in root.title()
         def wait(pred):
             deadline=time.monotonic()+6
             while not pred():

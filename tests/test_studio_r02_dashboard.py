@@ -26,6 +26,23 @@ class R02Tests(unittest.TestCase):
         self.assertTrue(all(kind in ("query","read") for kind,_ in c.requests))
         c.mode=0
         self.assertIsNone(read_snapshot(c)["sample"])
+    def test_optional_failures_do_not_drop_connection(self):
+        c=Fake()
+        query=c.query
+        def partial(i):
+            if i in (21,27,42):raise IOError("unavailable")
+            return query(i)
+        c.query=partial
+        c.encoder_sample=lambda mode:(_ for _ in ()).throw(IOError("encoder timeout"))
+        snap=read_snapshot(c,True)
+        self.assertIsNone(snap["data"][21])
+        self.assertIsNone(snap["data"][27])
+        self.assertIsNone(snap["data"][42])
+        self.assertIsNone(snap["sample"])
+        self.assertEqual(len(snap["warnings"]),4)
+        self.assertEqual(snap["data"][24],0)
+        c.query=lambda i:(_ for _ in ()).throw(IOError("essential timeout")) if i==24 else query(i)
+        with self.assertRaisesRegex(IOError,"essential timeout"):read_snapshot(c)
     def test_bad_readback(self):
         c=Fake();c.bad=True
         with self.assertRaises(IOError):read_snapshot(c)

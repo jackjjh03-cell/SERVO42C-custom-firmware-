@@ -16,7 +16,10 @@ from decimal import Decimal
 from threading import Event
 from . import r02_native as native
 
+STUDIO_BUILD = "Rework 2026.12.02-b"
 BASELINE = "5bbc5fc39a96fe07eeede938b9c59022ec342dda"
+# Missing optional telemetry is not evidence that the controller is offline.
+OPTIONAL_FIELDS = (1,2,4,5,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,32,33,38,40,41,42,43,44)
 LIVE_FIELDS = (0,3,4,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
 FLAG_FIELDS = (7,24,26,31,35)
 MODE_LABELS = ("OPEN · Step/Dir","FOC · Step/Dir","UART · Position","UART · Velocity","UART · Jog","UART · Torque (raw)")
@@ -42,7 +45,9 @@ def read_snapshot(client,full=False):
     # temporary gains/mode or ordinary enable state as a synchronized report.
     if ext and ext['cal_state'] in (1,2,3):
         return {"cal_busy":True,"extension":ext,"received":time.monotonic()}
-    data=dict(enumerate(client.report())) if full else {i:client.query(i) for i in LIVE_FIELDS}
+    fields=range(len(FIELDS)) if full else LIVE_FIELDS
+    data={i:client.query(i) for i in fields if i not in OPTIONAL_FIELDS}
+    warnings=[]
     inhibit=client.exchange(0x8d,[0xfc],4)
     storage=client.exchange(0x8d,[0xf2],4)
     calibration=client.calibration_fault()
@@ -52,7 +57,14 @@ def read_snapshot(client,full=False):
     for name,value in (("PC inhibit",inhibit),("PC ownership",owner),("Storage fault",storage),("Calibration fault",calibration)):
         if value not in (0,1):invalid[name]=value
     if invalid:raise IOError("Invalid R02 readback: "+", ".join("{}={}".format(k,v) for k,v in invalid.items()))
-    sample=client.encoder_sample(data[0])
+    for i in fields:
+        if i not in OPTIONAL_FIELDS:continue
+        try:data[i]=client.query(i)
+        except (IOError,ValueError) as exc:
+            data[i]=None;warnings.append(FIELDS[i]+": "+str(exc))
+    try:sample=client.encoder_sample(data[0])
+    except (IOError,ValueError) as exc:
+        sample=None;warnings.append("Encoder position: "+str(exc))
     if client.query(0)!=data[0] or client.query(24)!=data[24]:
         raise IOError("Native mode/output changed during snapshot; read again")
     # A sweep can be queued between the first extension read and the normal
@@ -66,7 +78,7 @@ def read_snapshot(client,full=False):
                 return {"cal_busy":True,"extension":current,"received":time.monotonic()}
             raise IOError("Native calibration state changed during snapshot; read again")
         if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
-    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"extension":ext}
+    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"extension":ext,"warnings":warnings}
 
 
 def position_text(count,unit,lead):
@@ -254,7 +266,7 @@ class NativeDashboard:
             try:a.metric_vars[1].set(position_text(self.target,a.display_unit.get(),a.travel_per_rev.get()))
             except ValueError:pass
         if self.speed is not None:a.metric_vars[3].set("{:.1f} RPM".format(self.speed*60/65536))
-        if self.position is not None:a.metric_vars[2].set(position_text(signed32(self.live["data"][27]),"Counts",""))
+        if self.position is not None and self.live["data"][27] is not None:a.metric_vars[2].set(position_text(signed32(self.live["data"][27]),"Counts",""))
     def render(self,result):
         a=self.app
         if result.get('cal_busy'):
@@ -269,7 +281,10 @@ class NativeDashboard:
         if self.kind=="Velocity" and not self.cancel.is_set():self.velocity=result.get("action_value")
         if self.velocity and (data[25]!=1 or result['inhibit'] or not data[24]):self.velocity=None
         self.failures=0;self.next_poll=time.monotonic()+.5
-        a.connection_text.set("CONNECTED · R02 ABI 4")
+        a.connection_text.set("CONNECTED · REWORK ABI 4" if result.get("extension") else "CONNECTED · R02 ABI 4")
+        if result.get("warnings"):
+            self.last_error="; ".join(result["warnings"])
+            a.message.set("Connected; optional readback unavailable: "+result["warnings"][0])
         selected=MODE_LABELS.index(a.mode_choice.get()) if a.mode_choice.get() in MODE_LABELS else -1
         if self.first or self.kind=="Mode" and min(selected,2)!=data[0] or data[24] and min(selected,2)!=data[0]:
             a.mode_choice.set(MODE_LABELS[data[0]]);self.first=False
@@ -281,7 +296,7 @@ class NativeDashboard:
         if result["storage"]:faults.append("Flash/storage fault")
         if data[39]:faults.append("Startup state "+str(data[39]))
         a.setup_state.set(" / ".join(faults) if faults else "Output "+("enabled" if data[24] else "disabled (readback)"))
-        a.setup_detail.set("PC inhibit: {} | Protection: {} | Current command: {} raw".format("active" if result["inhibit"] else "released","on" if data[7] else "off",data[4]))
+        a.setup_detail.set("PC inhibit: {} | Protection: {} | Current command: {}".format("active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
         a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC feedback raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43])))
         a.workspace_status.set("FAULT / CHECK OUTPUT" if faults else "Motor energized" if data[24] else "Output disabled")
         a.status_text.set(a.setup_state.get()+"\n"+a.setup_detail.get()+"\n"+a.telemetry_text.get())
@@ -293,7 +308,7 @@ class NativeDashboard:
                 dt=stamp-self.previous[0]
                 if 0<dt<4:self.speed=signed_delta48(raw,self.previous[1])/dt
             self.previous=(stamp,raw,data[0])
-            self.history.append((stamp-self.start_time,self.position,signed32(data[27]),self.speed))
+            self.history.append((stamp-self.start_time,self.position,signed32(data[27]) if data[27] is not None else None,self.speed))
         else:self.previous=None
         a.encoder_dial.delete("all")
         a.encoder_dial.create_oval(7,7,71,71,outline="#718198",width=2)
@@ -362,7 +377,7 @@ class NativeDashboard:
                         self.close_pending=False;self.reopen=False;self.start();return
                     self.finish();return
                 self.render(result)
-                if kind=="open":self.app.message.set("Connected to native R02. No writes sent.")
+                if kind=="open" and not result.get("warnings"):self.app.message.set("Connected to "+STUDIO_BUILD+". No writes sent.")
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
@@ -445,7 +460,7 @@ class NativeDashboard:
         self.history.clear();self.frozen=[];self.previous=None;self.graph()
     def report(self,save=False):
         a=self.app
-        lines=["Native R02 / pinned foundation "+BASELINE+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / 115200 baud / address E0","Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
+        lines=["Studio "+STUDIO_BUILD+" | hardware-rework", "Native R02 / pinned foundation "+BASELINE+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / 115200 baud / address E0","Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
         lines.extend(FIELDS[i]+": "+show(i,v) for i,v in sorted(self.full.items()))
         if self.cached:
             lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"])))

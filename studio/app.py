@@ -10,7 +10,7 @@ from tkinter import ttk, messagebox, filedialog, simpledialog
 from . import protocol as p
 from .client import ControllerClient, MODE_NAMES, LinkError, DeviceRejected, WRITE_FORMATS, NO_PAYLOAD
 from .session import probe
-from .r02_dashboard import NativeDashboard, open_r02
+from .r02_dashboard import NativeDashboard, open_r02, STUDIO_BUILD
 from . import preferences
 from .tuning import analyze
 from .tuning_trials import PROFILES, rank_trials
@@ -71,7 +71,7 @@ class Studio:
         self.config_vars = []
         self.settings_review=SettingsReview();self.settings_notes={};self.settings_inline={}
         self.start = time.monotonic()
-        root.title("OpenSERVO42C Studio")
+        root.title("OpenSERVO42C Studio — "+STUDIO_BUILD)
         root.geometry("{}x{}".format(min(1160, max(700, root.winfo_screenwidth()-40)), min(800, max(480, root.winfo_screenheight()-100))))
         style = ttk.Style(root)
         style.theme_use("clam")

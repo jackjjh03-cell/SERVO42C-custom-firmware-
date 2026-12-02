@@ -381,6 +381,7 @@ class FactoryClient:
         return value
 
 def show(i,v):
+    if v is None:return "—"
     if i==0:return {0:"CR_OPEN",1:"CR_vFOC",2:"CR_UART"}.get(v,str(v))
     if i==6:return {0:"L",1:"H",2:"Hold"}.get(v,str(v))
     if i==2:return "0x%02X"%v

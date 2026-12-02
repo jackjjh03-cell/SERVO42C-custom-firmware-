@@ -133,6 +133,11 @@ jobs:
           set -eu
           mkdir -p package/firmware/r02-development
           git archive HEAD studio tools docs README.md LICENSE NOTICE.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
+          # Verify the actual application and its runtime modules in the distributed tree.
+          cmp studio/app.py package/studio/app.py
+          cmp studio/r02_dashboard.py package/studio/r02_dashboard.py
+          cmp tools/factory_core/factory_studio.py package/tools/factory_core/factory_studio.py
+          (cd package && python3 -c 'from studio.r02_dashboard import STUDIO_BUILD; print(STUDIO_BUILD)' ) || grep -F 'STUDIO_BUILD = "Rework ' package/studio/r02_dashboard.py
           cp factory-core-artifacts/FACTORY-CORE-R02-application.hex package/firmware/r02-development/R02-application.hex
           cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/r02-development/R02-BUILD.json
           cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log package/firmware/r02-development/
