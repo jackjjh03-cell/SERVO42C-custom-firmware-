@@ -35,6 +35,21 @@ class TestModes(unittest.TestCase):
         m.apply_mode(c,1,values,baseline,Event(),lambda *args:seen.append(args))
         self.assertEqual(seen[:2],[("Writing Kp raw",0,1),("Verified Kp raw",1,1)])
         self.assertEqual([v for v in c.calls if isinstance(v,tuple)],[("tuning","Kp raw",1900)])
+    def test_named_library_roundtrip_and_migration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=pathlib.Path(folder)/"named.json"
+            defaults=m.factory_defaults()
+            lib=m.load_library(path,{"FOC":defaults})
+            self.assertEqual(lib["FOC"],{"Previous profile":defaults})
+            lib["FOC"]["Quiet"]=dict(defaults,**{"Kp raw":1200})
+            lib["UART"]["Fast"]=defaults
+            m.save_library(path,lib)
+            self.assertEqual(m.load_library(path),lib)
+            with self.assertRaises(ValueError):m.validate_name("quiet",lib["FOC"])
+            with self.assertRaises(ValueError):m.validate_name(" ",lib["FOC"])
+            lib["OPEN"]["quiet"]=defaults
+            m.save_library(path,lib)
+            self.assertEqual(m.load_library(path),lib)
     def test_factory_defaults(self):
         values=m.factory_defaults()
         self.assertEqual(values,{"Current index (0–12)":6,"Kp raw":1638,"Ki raw":1,"Kd raw":1638,

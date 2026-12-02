@@ -135,6 +135,20 @@ def main():
         assert pages.mode_vars["OPEN"]["Kp raw"].get()=="1638"
         pages.navigate("Dashboard");root.update()
         assert not c.writes and not pages.mode_file.exists()
+        pages.navigate("Motor setup");pages.setup_tabs.select(2);root.update()
+        pages.profile_name_dialog=lambda *args:"Precision"
+        pages.new_named("FOC")
+        assert pages.profile_names["FOC"].get()=="Precision"
+        pages.mode_vars["FOC"]["Kp raw"].set("1700");pages.save_mode("FOC")
+        pages.profile_name_dialog=lambda *args:"Quiet"
+        pages.new_named("FOC")
+        assert pages.mode_vars["FOC"]["Kp raw"].get()=="1638"
+        pages.profile_names["FOC"].set("Precision");pages.select_named("FOC")
+        assert pages.mode_vars["FOC"]["Kp raw"].get()=="1700"
+        assert pages.editor_values("UART")==untouched_uart
+        assert not c.writes and not pages.mode_file.exists()
+        assert pages.library_file.exists()
+        pages.navigate("Dashboard");root.update()
         a.mode_choice.set('UART');a.native.motion_choice.set('Position');a.choose_mode();root.update()
         assert a.increment_row.winfo_manager() and a.native.pages.curve_picker.winfo_manager()
         a.native.pages.navigate("Response trace");root.update()

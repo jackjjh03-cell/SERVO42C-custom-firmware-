@@ -60,6 +60,41 @@ def save(path,profiles):
     finally:
         if temp.exists():temp.unlink()
 
+def validate_name(name,existing):
+    if not isinstance(name,str):raise ValueError("Enter a profile name")
+    name=name.strip()
+    if not 1<=len(name)<=48 or any(ord(c)<32 for c in name):raise ValueError("Profile name must contain 1–48 printable characters")
+    if name.casefold() in {k.casefold() for k in existing}:raise ValueError("A profile with that name already exists")
+    return name
+
+def copy_library(library):
+    if set(library)!=set(MODES):raise ValueError("Invalid mode library")
+    result={}
+    for mode in MODES:
+        if not isinstance(library[mode],dict) or len(library[mode])>256:raise ValueError("Invalid profile library size")
+        result[mode]={}
+        for name,values in library[mode].items():
+            name=validate_name(name,result[mode]);result[mode][name]=validate_mode(values)
+    return result
+
+def load_library(path,legacy=None):
+    if not path.exists():
+        return copy_library({mode:{"Previous profile":legacy[mode]} if legacy and mode in legacy else {} for mode in MODES})
+    with path.open(encoding="utf-8") as stream:doc=json.loads(stream.read(1048577))
+    if not isinstance(doc,dict) or set(doc)!={"schema","modes"} or doc["schema"]!="named-mode-profiles-1":
+        raise ValueError("Invalid named profile file")
+    return copy_library(doc["modes"])
+
+def save_library(path,library):
+    doc={"schema":"named-mode-profiles-1","modes":copy_library(library)}
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temp=path.with_suffix(".tmp")
+    try:
+        temp.write_text(json.dumps(doc,indent=2)+"\n",encoding="utf-8")
+        os.replace(str(temp),str(path))
+    finally:
+        if temp.exists():temp.unlink()
+
 def apply_mode(client,target,values,baseline,cancel,progress=None):
     """Only write mode-specific values; never change system protection/EN."""
     values=validate_mode(values)

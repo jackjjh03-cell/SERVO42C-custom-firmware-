@@ -5,7 +5,7 @@ archived MOTOR Q12 configuration or manufacture unsupported fault data.
 """
 import csv
 import tkinter as tk
-from tkinter import ttk,filedialog,messagebox
+from tkinter import ttk,filedialog,messagebox,simpledialog
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
 from tools.factory_core.factory_tuning import PROFILES,run_trials
 from . import r02_mode_profiles as modes, native_graph
@@ -28,6 +28,12 @@ class NativePages:
         self.mode_error=""
         try:self.mode_profiles=modes.load(self.mode_file)
         except (OSError,ValueError) as exc:self.mode_profiles={};self.mode_error=str(exc)
+        self.library_file=a.preferences_path.with_name("named-mode-profiles.json")
+        try:self.library=modes.load_library(self.library_file,self.mode_profiles)
+        except (ValueError,OSError) as exc:
+            self.library={name:{} for name in modes.MODES};self.mode_error=str(exc)
+        self.profile_names={};self.profile_pickers={};self.profile_selected={}
+        self.profile_actions={}
         self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={};self.mode_save={}
         self.mode_seeded=set()
         self.mode_checkpoint={};self.mode_redo={};self.mode_switch={}
@@ -125,12 +131,31 @@ class NativePages:
             state=tk.StringVar(value="No saved profile");self.mode_status[name]=state
             ttk.Label(frame,textvariable=state,wraplength=620).pack(anchor="w",pady=4)
             ttk.Label(frame,text="Read active values or load factory defaults. Edit and apply to the controller, or save for the next mode switch. Undo and Redo above affect only this tab's editor.",wraplength=620).pack(anchor="w",pady=4)
-            fields=ttk.Frame(frame);fields.pack(anchor="w")
+            chooser=ttk.Frame(frame);chooser.pack(fill="x",pady=(2,4))
+            ttk.Label(chooser,text="Profile").pack(side="left")
+            initial=next(iter(self.library[name]),"")
+            self.profile_selected[name]=initial
+            self.profile_names[name]=tk.StringVar(value=initial)
+            pick=ttk.Combobox(chooser,textvariable=self.profile_names[name],values=tuple(self.library[name]),state="readonly",width=20)
+            pick.pack(side="left",padx=4);self.profile_pickers[name]=pick
+            pick.bind("<<ComboboxSelected>>",lambda _,n=name:self.select_named(n))
+            new=self.button(chooser,"New",lambda n=name:self.new_named(n))
+            rename=self.button(chooser,"Rename",lambda n=name:self.rename_named(n))
+            delete=self.button(chooser,"Delete",lambda n=name:self.delete_named(n))
+            self.profile_actions[name]=(new,rename,delete)
+            scroll=ttk.Frame(frame);scroll.pack(fill="both",expand=True)
+            canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0,height=220)
+            bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
+            bar.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True);canvas.configure(yscrollcommand=bar.set)
+            inner=ttk.Frame(canvas);win=canvas.create_window((0,0),window=inner,anchor="nw")
+            inner.bind("<Configure>",lambda _,c=canvas:c.configure(scrollregion=c.bbox("all")))
+            canvas.bind("<Configure>",lambda e,c=canvas,w=win:c.itemconfigure(w,width=e.width))
+            fields=ttk.Frame(inner);fields.pack(anchor="w")
             self.mode_vars[name]={};self.mode_rows[name]={}
             for col,heading in enumerate(("Parameter","Edit value","Controller","Saved profile")):
                 ttk.Label(fields,text=heading).grid(row=0,column=col,sticky="w",padx=4)
             for row,key in enumerate(modes.MODE_KEYS,1):
-                var=tk.StringVar(value=str(self.mode_profiles.get(name,{}).get(key,"")))
+                var=tk.StringVar(value=str(self.library[name].get(initial,{}).get(key,"")))
                 self.mode_vars[name][key]=var
                 label=ttk.Label(fields,text=LABELS[key]);label.grid(row=row,column=0,sticky="w",padx=4,pady=3)
                 # Present nominal mA while retaining the exact native index
@@ -152,6 +177,7 @@ class NativePages:
             row=ttk.Frame(frame);row.pack(fill="x",pady=6)
             self.mode_capture[name]=self.button(row,"Read active values",lambda n=name:self.capture_mode(n))
             self.mode_save[name]=self.button(row,"Save profile",lambda n=name:self.save_mode(n))
+            self.button(row,"Save as",lambda n=name:self.save_as_named(n))
             self.mode_apply[name]=self.button(row,"Apply to controller",lambda n=name:self.apply_mode_profile(n))
             extra=ttk.Frame(frame);extra.pack(fill="x",pady=2)
             self.mode_switch[name]=self.button(extra,"Activate mode",lambda n=name:self.activate_mode(n))
@@ -415,7 +441,12 @@ class NativePages:
                     self.set_editor(name,values,checkpoint=True)
         if kind.startswith("Apply ") and kind.endswith(" profile") and isinstance(result.get("action_value"),dict):
             name=kind[6:-8]
-            if name in modes.MODES:self.set_editor(name,result["action_value"],checkpoint=True)
+            if name in modes.MODES:
+                values=result["action_value"]
+                local=dict(self.mode_profiles);local[name]=values
+                try:modes.save(self.mode_file,local);self.mode_profiles=local
+                except OSError as exc:self.a.message.set("Controller applied; PC restore profile not saved: "+str(exc))
+                self.set_editor(name,values,checkpoint=True)
         for name in modes.MODES:self.update_mode_status(name)
         for i,v in data.items():self.tree.item(self.ids[i],values=(FIELDS[i],show(i,v)))
         self.cal_info.set("Encoder status {} | LUT ready {} | Knots {} | LUT valid {} | Sweep fault {}".format(data[34],data[35],data[36],data[37],"unknown" if result["calibration"] is None else int(result["calibration"])))
@@ -439,7 +470,8 @@ class NativePages:
         return speed,(curve,shift) if supported else None
     def update_mode_status(self,name):
         active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
-        saved=self.mode_profiles.get(name)
+        selected=self.profile_selected.get(name,"")
+        saved=self.library[name].get(selected)
         current=None
         if active and self.baseline is not None:
             try:current=modes.capture(self.baseline)
@@ -448,7 +480,9 @@ class NativePages:
         except (ValueError,TypeError):draft=None
         edited=self.editor_values(name)!=self.mode_checkpoint.get(name,{})
         status=("Active controller mode. " if active else "Inactive mode. ")
-        status+=("No saved profile." if saved is None else "PC profile saved." if current is None else "Saved profile matches controller." if saved==current else "Saved profile differs from controller.")
+        status+=("No named profile selected." if saved is None else "Profile: "+selected+". " + ("Saved on PC." if current is None else "Matches controller." if saved==current else "Differs from controller."))
+        if self.mode_profiles.get(name) is not None:
+            status+=" Mode switch restores last applied/captured settings."
         if edited:status+=" Unsaved edits."
         elif current is not None and draft==current:status+=" Editor matches controller."
         elif current is not None and draft is not None:status+=" Editor differs from controller."
@@ -467,6 +501,9 @@ class NativePages:
         available=self.s.available()
         self.update_edit_toolbar()
         self.mode_save[name].configure(state="normal" if available and draft is not None else "disabled")
+        self.profile_pickers[name].configure(state="readonly" if available else "disabled",values=tuple(sorted(self.library[name],key=str.casefold)))
+        for i,button in enumerate(self.profile_actions[name]):
+            button.configure(state="normal" if available and (i==0 or selected in self.library[name]) else "disabled")
         live=self.s.live
         can_apply=bool(available and not self.s.cal_busy and active and live.get("verified") and live["inhibit"]==1 and not live["data"][24] and not live["data"][25] and (not live.get("extension") or live["extension"]["gates"]==0) and self.baseline is not None and draft is not None)
         self.mode_apply[name].configure(state="normal" if can_apply else "disabled")
@@ -543,16 +580,81 @@ class NativePages:
         self.s.action("Capture "+name,lambda c:None,"Replace unsaved "+name+" edits with current controller settings?" if edited else None,full=True)
     def mode_draft(self,name):
         return modes.validate_mode({k:int(v.get()) for k,v in self.mode_vars[name].items()})
+    def profile_name_dialog(self,title,initial=""):
+        return simpledialog.askstring(title,"Profile name",initialvalue=initial,parent=self.a.root)
+    def persist_library(self,library):
+        modes.save_library(self.library_file,library)
+        self.library=library
+    def choose_library(self,name,profile):
+        self.profile_selected[name]=profile;self.profile_names[name].set(profile)
+        self.set_editor(name,self.library[name].get(profile,{}),checkpoint=True)
+    def confirm_replace(self,name):
+        return self.editor_values(name)==self.mode_checkpoint[name] or messagebox.askyesno(
+            "Replace edits","Discard unsaved "+name+" edits?",parent=self.a.root)
+    def select_named(self,name):
+        chosen=self.profile_names[name].get()
+        if not self.s.available() or chosen not in self.library[name] or not self.confirm_replace(name):
+            self.profile_names[name].set(self.profile_selected[name]);return
+        self.choose_library(name,chosen)
+        self.a.message.set("Loaded "+chosen+" into "+name+" editor. Apply to change controller settings.")
+    def new_named(self,name):
+        if not self.s.available() or not self.confirm_replace(name):return
+        label=self.profile_name_dialog("New "+name+" profile")
+        if label is None or not self.s.available():return
+        try:
+            label=modes.validate_name(label,self.library[name])
+            library=modes.copy_library(self.library)
+            library[name][label]=modes.factory_defaults()
+            self.persist_library(library);self.choose_library(name,label)
+            self.a.message.set("Created "+label+" from factory defaults. No controller writes.")
+        except (ValueError,OSError) as exc:self.a.message.set(str(exc))
+    def rename_named(self,name):
+        old=self.profile_selected[name]
+        if not self.s.available() or old not in self.library[name]:return
+        label=self.profile_name_dialog("Rename "+name+" profile",old)
+        if label is None or label.strip()==old or not self.s.available():return
+        try:
+            label=modes.validate_name(label,self.library[name])
+            library=modes.copy_library(self.library);library[name][label]=library[name].pop(old)
+            self.persist_library(library)
+            self.profile_selected[name]=label;self.profile_names[name].set(label);self.update_mode_status(name)
+        except (ValueError,OSError) as exc:self.a.message.set(str(exc))
+    def delete_named(self,name):
+        old=self.profile_selected[name]
+        if not self.s.available() or old not in self.library[name]:return
+        if not messagebox.askyesno("Delete profile","Delete "+old+" from the PC library? Current controller settings are unchanged.",parent=self.a.root):return
+        if not self.s.available():return
+        try:
+            library=modes.copy_library(self.library);del library[name][old]
+            self.persist_library(library)
+            self.profile_selected[name]="";self.profile_names[name].set("")
+            self.update_mode_status(name)
+        except (ValueError,OSError) as exc:self.a.message.set(str(exc))
+    def save_as_named(self,name):
+        if not self.s.available():return
+        try:
+            values=self.mode_draft(name);label=self.profile_name_dialog("Save "+name+" profile as")
+            if label is None or not self.s.available():return
+            label=modes.validate_name(label,self.library[name])
+            library=modes.copy_library(self.library);library[name][label]=values
+            self.persist_library(library);self.choose_library(name,label)
+            self.a.message.set(label+" saved locally. No controller writes.")
+        except (ValueError,OSError) as exc:self.a.message.set(str(exc))
     def save_mode(self,name):
-        if not self.s.available():
-            self.a.message.set("Controller busy; save the profile after the operation.");return
+        if not self.s.available():return
         try:
             values=self.mode_draft(name)
-            local=dict(self.mode_profiles);local[name]=values
-            modes.save(self.mode_file,local);self.mode_profiles=local
+            label=self.profile_selected[name]
+            if not label:
+                label=self.profile_name_dialog("Save "+name+" profile")
+                if label is None or not self.s.available():return
+                label=modes.validate_name(label,self.library[name])
+            library=modes.copy_library(self.library);library[name][label]=values
+            self.persist_library(library)
+            self.profile_selected[name]=label;self.profile_names[name].set(label)
             self.mode_checkpoint[name]=self.editor_values(name)
             self.mode_redo.pop(name,None)
-            self.update_mode_status(name);self.a.message.set(name+" profile saved locally. No controller writes.")
+            self.update_mode_status(name);self.a.message.set(label+" saved locally. Apply explicitly to change controller settings.")
         except (ValueError,OSError) as exc:self.a.message.set(str(exc))
     def apply_mode_profile(self,name):
         try:
@@ -560,12 +662,8 @@ class NativePages:
             target=modes.MODES.index(name)
             if self.s.live["data"][0]!=target:raise ValueError("Select "+name+" first")
         except (ValueError,TypeError,KeyError) as exc:self.a.message.set(str(exc));return
-        if not messagebox.askyesno("Apply mode profile","Save "+name+" locally and apply its mode-specific settings with output disabled?",parent=self.a.root):return
-        try:
-            local=dict(self.mode_profiles);local[name]=values
-            modes.save(self.mode_file,local);self.mode_profiles=local
-        except (ValueError,OSError) as exc:self.a.message.set(str(exc));return
-        self.s.action("Apply "+name+" profile",lambda c:modes.apply_mode(c,target,values,baseline,self.s.cancel,self.s.progress),full=True)
+        self.s.action("Apply "+name+" profile",lambda c:modes.apply_mode(c,target,values,baseline,self.s.cancel,self.s.progress),
+            "Apply the edited "+name+" settings with output disabled? The controller readback will be verified. Named profiles change only when saved.",True)
     def switch_mode(self,client,target,profiles,location,cancel):
         return modes.switch(client,target,profiles,cancel,location,self.s.progress)
     def system_dirty(self):
