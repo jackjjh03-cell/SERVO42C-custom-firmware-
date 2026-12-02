@@ -319,11 +319,18 @@ class FactoryClient:
         if self.identify()!=2 or not self.profiles_supported():
             raise ValueError("Trajectory configuration requires experimental ABI 4 in UART mode")
         raw=self.exchange(0x8d,[0xf9],4)
-        if raw>>8>2 or (raw&255)>12:
-            raise IOError("Invalid native trajectory configuration")
-        return raw>>8,raw&255
+        curve,shift=raw>>8,raw&255
+        if curve in (0,1,2) and shift<=12:return curve,shift
+        if curve in (129,130) and shift>>4<=12 and shift&15<=12 and self.exchange(0x8d,[0xec],4)==0x41535931:
+            return curve,shift
+        raise IOError("Invalid native trajectory configuration")
     def configure_profile(self,curve,ramp_shift):
-        if type(curve) is not int or type(ramp_shift) is not int or not 0<=curve<=2 or not 0<=ramp_shift<=12:
+        if type(curve) is not int or type(ramp_shift) is not int:
+            raise ValueError("Invalid native trajectory shape or ramp")
+        if curve in (129,130) and 0<=ramp_shift<=255 and ramp_shift>>4<=12 and ramp_shift&15<=12:
+            if self.exchange(0x8d,[0xec],4)!=0x41535931:
+                raise ValueError("Controller does not support independent ramps")
+        elif not (0<=curve<=2 and 0<=ramp_shift<=12):
             raise ValueError("Invalid native trajectory shape or ramp")
         old=self.profile_config()
         if self.exchange(0x8d,[0xfb],4)!=1 or self.query(25)!=0:

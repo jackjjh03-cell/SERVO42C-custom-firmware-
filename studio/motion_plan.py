@@ -6,7 +6,9 @@ from tools.factory_core.factory_motion import plan_increment,pulses_per_revoluti
 CURVES=("Constant","Trapezoid","S-curve")
 DESIGN_CURVES=("Trapezoid","S-curve")
 
-def native_plan(degrees,geometry,microsteps,rate,curve,shift):
+def native_plan(degrees,geometry,microsteps,rate,curve,shift,down_shift=None):
+    if down_shift is None:down_shift=shift
+    if type(down_shift) is not int or not 0<=down_shift<=12:raise ValueError("Invalid deceleration exponent")
     if curve not in CURVES or type(shift) is not int or not 0<=shift<=12:
         raise ValueError("Invalid native trajectory settings")
     _,count=plan_increment(degrees,geometry,microsteps,rate)
@@ -16,19 +18,25 @@ def native_plan(degrees,geometry,microsteps,rate,curve,shift):
         schedule=[rate]*(count//rate)
         if count%rate:schedule.append(count%rate)
     else:
-        ramp=1<<shift
-        effective=max((count+rate-1)//rate,ramp)
-        denominator=effective<<8
+        up,down=1<<shift,1<<down_shift
+        def ascending(n,exponent):return (n<<7)-(n//2 if exponent>=8 else 0)
+        ramps=ascending(up,shift)+(down<<8)-ascending(down,down_shift)
+        needed=((count+rate-1)//rate)<<8
+        cruise=max(0,(needed-ramps+255)//256)
+        cruise_end=up+cruise
+        denominator=ramps+(cruise<<8)
         remainder=0;schedule=[]
-        for tick in range(effective+ramp):
+        for tick in range(cruise_end+down):
             weight=256
-            if tick<ramp or tick>=effective:
-                i=tick if tick<ramp else tick-effective
-                u=((2*i+1)<<7)>>shift
+            if tick<up or tick>=cruise_end:
+                rising=tick<up
+                i=tick if rising else tick-cruise_end
+                exponent=shift if rising else down_shift
+                u=((2*i+1)<<7)>>exponent
                 if curve=="S-curve":
                     x=min(u,256-u);y=x*x>>7
                     u=y if u<=128 else 256-y
-                weight=u if tick<ramp else 256-u
+                weight=u if rising else 256-u
             pulses,remainder=divmod(remainder+count*weight,denominator)
             schedule.append(pulses)
     if sum(schedule)!=count or max(schedule)>rate:raise ValueError("Native pulse schedule failed validation")

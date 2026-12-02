@@ -70,7 +70,13 @@ def read_snapshot(client,full=False,cancel=None):
     try:ext=native.read_extension(client)
     except (IOError,ValueError) as exc:
         ext=None;warnings.append("Extended capabilities: "+str(exc))
-    if ext is not None:client.rework=True
+    if ext is not None:
+        client.rework=True
+        # One discovery read per session/full refresh, not every monitor poll.
+        if full or not hasattr(client,'independent_ramps'):
+            try:client.independent_ramps=exchange(0x8d,[0xec],4)==0x41535931
+            except (IOError,ValueError):client.independent_ramps=False
+        ext['independent_ramps']=bool(client.independent_ramps)
     guarded=bool(ext is not None or getattr(client,"abi",None) in (0x00010002,0x00010003,0x00010004,0x00010005))
     # During the original blocking foreground calibration, never present the
     # temporary gains/mode or ordinary enable state as a synchronized report.

@@ -214,12 +214,13 @@ class Test(unittest.TestCase):
     def test_experimental_profile_readback(self):
         class V4(Fake):
             def __init__(self):
-                super().__init__();self.profile=0
+                super().__init__();self.profile=0;self.asymmetric=False
             def exchange(self,op,args,n):
                 if op==0x8d and args==[0xfe]:return 0x4f533432
                 if op==0x8d and args==[0xfd]:return 0x00010004
                 if op==0x8d and args==[0xfb]:return 1
                 if op==0x8d and args==[0xfc]:return 0
+                if op==0x8d and args==[0xec]:return 0x41535931 if self.asymmetric else 0xffffffff
                 if op==0x8d and args==[0xf9]:return self.profile
                 if op==0xa6:
                     self.writes.append((op,args));self.profile=(args[0]<<8)|args[1];return 1
@@ -234,6 +235,18 @@ class Test(unittest.TestCase):
         self.assertEqual(len(c.writes),2)
         with self.assertRaises(ValueError):c.configure_profile(1,13)
         self.assertEqual(len(c.writes),2)
+        c.data[25]=0
+        with self.assertRaisesRegex(ValueError,"independent ramps"):c.start_increment(90,5,(130,0x24))
+        self.assertEqual(len(c.writes),2)
+        c.asymmetric=True
+        self.assertEqual(c.start_increment(-90,5,(130,0x24)),800)
+        self.assertEqual(c.writes[-2:],[(0xa6,[130,0x24]),(0xfd,[5,0,0,3,32])])
+        self.assertEqual(c.profile_config(),(130,0x24))
+        c.data[25]=2
+        with self.assertRaises(ValueError):c.configure_profile(129,0x42)
+        self.assertEqual(len(c.writes),4)
+        with self.assertRaises(ValueError):c.configure_profile(129,0xd2)
+        self.assertEqual(len(c.writes),4)
     def test_experimental_limits(self):
         class V5(Fake):
             def __init__(self):

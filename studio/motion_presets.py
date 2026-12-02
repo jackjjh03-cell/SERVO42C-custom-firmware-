@@ -7,7 +7,7 @@ from .motion_plan import CURVES, native_plan
 DEFAULT={"distance":10.0,"rate":1,"curve":"Trapezoid","ramp":6}
 
 def validate(value):
-    if not isinstance(value,dict) or set(value)!=set(DEFAULT):
+    if not isinstance(value,dict) or set(value) not in (set(DEFAULT),set(DEFAULT)|{"decel"}):
         raise ValueError("Incomplete native motion preset")
     d=value["distance"]
     if type(d) not in (int,float) or not math.isfinite(d) or not .001<=d<=360:
@@ -15,6 +15,8 @@ def validate(value):
     for key,lo,hi in (("rate",1,127),("ramp",0,12)):
         if type(value[key]) is not int or not lo<=value[key]<=hi:
             raise ValueError("Invalid native "+key)
+    if "decel" in value and (type(value["decel"]) is not int or not 0<=value["decel"]<=12):
+        raise ValueError("Invalid native deceleration exponent")
     if value["curve"] not in CURVES:
         raise ValueError("Unsupported motion curve")
     return dict(value)
@@ -57,4 +59,4 @@ def save(path,values):
 def preview(value,geometry,microsteps,direction=1):
     value=validate(value)
     if direction not in (-1,1):raise ValueError("Invalid direction")
-    return native_plan(direction*value["distance"],geometry,microsteps,value["rate"],value["curve"],value["ramp"])
+    return native_plan(direction*value["distance"],geometry,microsteps,value["rate"],value["curve"],value["ramp"],value.get("decel"))
