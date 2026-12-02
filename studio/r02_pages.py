@@ -71,6 +71,8 @@ class NativePages:
         self.jog_picker.bind("<<ComboboxSelected>>",lambda _:self.s.controls())
         self.jog_distance_label=ttk.Label(self.jog_row,text="Distance (deg)")
         self.jog_distance_entry=ttk.Entry(self.jog_row,textvariable=self.jog_distance,width=10)
+        self.planner_button=ttk.Button(session.motion_selector,text="Motion planner",command=self.toggle_planner)
+        self.planner_button.pack(side="left",padx=4)
         self.motion_row=ttk.Frame(a.dashboard_motion)
         self.speed_label=ttk.Label(self.motion_row,text='Speed (pulses/tick)')
         self.speed_entry=ttk.Entry(self.motion_row,textvariable=a.rate,width=7)
@@ -185,8 +187,6 @@ class NativePages:
                 saved_label=ttk.Label(fields,text="—",width=12);saved_label.grid(row=row,column=3,sticky="w",padx=5)
                 self.mode_rows[name][key]=(label,w,live_label,saved_label)
                 self.bind_help(key,label,w,live_label,saved_label)
-            if name=="UART":
-                self.planner=MotionPlanner(inner,self)
             row=ttk.Frame(frame);row.pack(fill="x",pady=6)
             self.mode_capture[name]=self.button(row,"Read active values",lambda n=name:self.capture_mode(n))
             self.mode_save[name]=self.button(row,"Save profile",lambda n=name:self.save_mode(n))
@@ -198,6 +198,8 @@ class NativePages:
             self.mode_checkpoint[name]=self.editor_values(name)
             for var in self.mode_vars[name].values():var.trace_add("write",lambda *_,n=name:self.mode_edited(n))
             self.update_mode_status(name)
+        self.planner=MotionPlanner(a.dashboard_motion,self)
+        self.planner.frame.pack_forget()
         self.update_edit_toolbar()
         if self.mode_error:self.a.message.set("Local profile file not loaded: "+self.mode_error)
         trace=self.frames["Response trace"]
@@ -399,13 +401,16 @@ class NativePages:
         b=ttk.Button(parent,text=label,command=fn);b.pack(side="left" if parent.winfo_class()=="TFrame" and parent not in self.frames.values() else "top",anchor="w",padx=3,pady=3)
         if write:self.writes.append(b)
         return b
+    def toggle_planner(self):
+        if self.planner.frame.winfo_manager():self.hide_planner()
+        else:self.show_planner()
+    def hide_planner(self):
+        self.planner.frame.pack_forget()
+        self.planner_button.configure(text="Motion planner")
     def show_planner(self):
-        self.navigate("Motor setup");self.setup_tabs.select(3)
-        canvas=self.mode_scrolls["UART"]
-        canvas.update_idletasks()
-        top=self.planner.frame.winfo_y()
-        bbox=canvas.bbox("all")
-        if bbox and bbox[3]>0:canvas.yview_moveto(top/bbox[3])
+        self.navigate("Dashboard")
+        if not self.planner.frame.winfo_manager():self.planner.frame.pack(fill="x",pady=(8,4))
+        self.planner_button.configure(text="Hide planner")
         self.planner.refresh()
     def navigate(self,name):
         if self.s.hold_active:self.s.hold_release()
@@ -817,6 +822,7 @@ class NativePages:
     def close(self):
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
         self.planner.close()
+        self.planner.frame.destroy()
         self.jog_row.destroy()
         self.motion_row.destroy()
         self.s.motion_selector.destroy()

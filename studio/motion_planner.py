@@ -1,4 +1,4 @@
-"""Motion planner UI on the UART settings page."""
+"""Inline Dashboard motion planner; calculations remain PC-side."""
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from .motion_plan import CURVES,DESIGN_CURVES,native_plan,design_plan,parse_control,export_preview
@@ -55,6 +55,7 @@ class MotionPlanner:
         self.use_button.pack(side="left")
         self.export_button=ttk.Button(actions,text="Export preview CSV",command=self.export)
         self.export_button.pack(side="left",padx=6)
+        ttk.Button(actions,text="Close planner",command=self.pages.hide_planner).pack(side="right")
         self.refresh()
     def schedule_refresh(self):
         if self.pending is not None:self.frame.after_cancel(self.pending)
@@ -144,7 +145,11 @@ class MotionPlanner:
         self.pages.curve.set(self.native_curve.get());self.pages.ramp.set(str(self.native_ramp.get()))
         self.pages.jog_distance.set(str(self.native_distance.get()))
         self.pages.jog_kind.set("Planned distance")
-        self.a.message.set("Planned jog distance, speed and curve applied to Dashboard. Select UART and Jog; direction buttons choose direction. No command sent.")
+        if self.pages.s.live["data"][0]==2 and self.a.mode_choice.get()=="UART":
+            self.pages.s.motion_choice.set("Jog")
+            self.a.message.set("Planned jog applied. Hold motor if released, then use Forward or Reverse. No command sent.")
+        else:self.a.message.set("Planned jog saved in Dashboard controls. Explicitly select UART before moving. No command sent.")
+        self.pages.hide_planner()
         self.pages.s.controls()
     def export(self):
         self.refresh()

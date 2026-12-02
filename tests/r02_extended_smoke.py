@@ -16,7 +16,7 @@ class Fake(Client):
         self.events.append("disable")
         if self.fail_stop:raise IOError("test shutdown failure")
         self.inhibited=True;self.gates=0;self.motion=0;self.lease=0
-    def release_inhibit(self,cancel):self.inhibited=False;self.gates=3
+    def release_inhibit(self,cancel):self.inhibited=False;self.gates=3;return True
     def select_mode(self,m):self.mode=m
     def start_increment(self,*a):self.events.append(("finite",a[:3]));return 16
 
@@ -149,7 +149,8 @@ def main():
         assert not c.writes and not pages.mode_file.exists()
         assert pages.library_file.exists()
         a.open_motion_planner();root.update()
-        assert pages.selected_editor()=="UART"
+        assert pages.planner.frame.winfo_ismapped()
+        assert a.workspace_book.select()==str(a.workspace_routes["Dashboard"][1])
         planner=pages.planner
         planner.native_distance.set(90);planner.native_rate.set(5);planner.native_ramp.set(4)
         planner.refresh()
@@ -158,6 +159,7 @@ def main():
         planner.use_native()
         assert a.rate.get()=="5" and pages.ramp.get()=="4"
         assert pages.jog_kind.get()=="Planned distance" and float(pages.jog_distance.get())==90
+        assert a.native.motion_choice.get()=="Jog" and not planner.frame.winfo_manager()
         assert not c.writes
         planner.kind.set("Design preview");planner.refresh()
         assert planner.result["kind"]=="design"
@@ -199,11 +201,17 @@ def main():
         a.native.pages.navigate("Dashboard")
         a.native.motion_choice.set('Jog');a.choose_mode();root.update()
         assert pages.jog_row.winfo_manager() and pages.jog_distance_entry.winfo_manager() and pages.curve_picker.winfo_manager()
-        a.native.enable();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
+        assert a.dashboard_enable.cget("text")=="Hold motor"
+        a.dashboard_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
+        assert a.dashboard_enable.cget("text")=="Release motor"
         a.native.move_steps(-1);wait(lambda:a.native.kind=="Move" and a.native.future is None)
         assert c.events[-1]==("finite",(-90,1,(1,6)))
         assert not any(op==0xf6 for op,args in c.writes)
-        a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
+        assert a.dashboard_enable.cget("text")=="Release motor" and not c.inhibited
+        a.native.move_steps(1);wait(lambda:c.events[-1]==("finite",(90,1,(1,6))) and a.native.future is None)
+        a.dashboard_enable.invoke();wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
+        assert a.dashboard_enable.cget("text")=="Hold motor" and not c.gates
+        assert str(a.dashboard_forward.cget("state"))=="disabled"
         pages.jog_kind.set("Timed lease");a.choose_mode();root.update()
         assert not a.increment_row.winfo_manager() and not a.native.pages.curve_picker.winfo_manager()
         assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()

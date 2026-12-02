@@ -33,3 +33,7 @@ After these regressions pass, measure actual serial response and lease renewal t
 ### Planned jog integration
 
 Baseline: `2ec1ad72032496686feabb69169f9cf3d71f1f56` (published build after precision planner). This increment is Studio-only: planner application selects a finite-distance jog, and the Dashboard dispatches it through the same `start_increment` path as Position. The legacy timed lease remains selectable; no native command handler, motion IRQ, EN logic or factory path changed. The existing firmware accepts profiled finite motion in UART only. OPEN/FOC retain external STEP/DIR; do not bypass the mode checks or switch modes automatically. Independent RPM ramps remain design-only. GUI tests cover local application without writes and reverse finite jog versus timed lease; physical motion remains to be checked on the bench. Revert the Studio integration commit independently if needed.
+
+### Dashboard hold and planner consolidation
+
+Baseline `f63e7f9f582949a0211bc19f3100480f07606cf0`. Studio-only: inline Dashboard planner selects local Jog without changing controller mode or sending motion. Readback-driven Hold/Release uses existing guarded enable and verified disable commands. No automatic enable on connection, fault, lease expiry or mode change. Standalone ownership requires explicit release confirmation. Regression covers two consecutive finite jogs under one hold and release lockout. Physical holding torque and native reference behavior require bench verification. Revert this commit independently to restore the prior UI.

@@ -1332,7 +1332,7 @@ class Studio:
         self.dashboard_hint.set(hint)
 
     def enable_pc_control(self):
-        if self.native is not None:self.native.enable();return
+        if self.native is not None:self.native.toggle_motor();return
         needs_zero=bool(self.snapshot and (self.snapshot[0]["position_lost"] or not self.snapshot[1]["flags"]&32))
         extra="\n\nConfirm the motor is stationary and uncoupled and its present shaft position may be set to local zero. This is not allowed with travel limits." if needs_zero else ""
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())

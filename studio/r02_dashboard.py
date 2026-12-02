@@ -235,7 +235,16 @@ class NativeDashboard:
         a.apply_mode_button.configure(text="Switch mode",state="normal" if disabled and min(selected,2)!=d[0] else "disabled")
         a.save_mode_button.configure(state="disabled")
         a.save_mode_button.pack_forget()
-        a.dashboard_enable.configure(text="Enable motor",state="normal" if ready and disabled and min(selected,2)==d[0] and (not selected or calibrated) else "disabled")
+        # Actual native readback, not a remembered toggle preference.
+        verified=bool(self.live and self.live.get("verified"))
+        released=verified and not self.live["inhibit"]
+        can_hold=ready and disabled and min(selected,2)==d[0] and (not selected or calibrated)
+        if released and self.live["owner"]:
+            a.dashboard_enable.configure(text="Release motor",state="normal" if not self.close_pending and not self.disable_pending else "disabled")
+        elif released:
+            a.dashboard_enable.configure(text="Take control / release",state="normal" if online else "disabled")
+        else:
+            a.dashboard_enable.configure(text="Hold motor" if selected>=2 else "Enable motor",state="normal" if can_hold else "disabled")
         for b in (a.dashboard_forward,a.dashboard_reverse):b.configure(state="normal" if move and (selected<3 or extended) else "disabled")
         a.zero_button.configure(state="normal" if disabled and calibrated and self.position is not None else "disabled")
         for mode,panel in a.motion_panels.items():
@@ -261,9 +270,10 @@ class NativeDashboard:
         elif disabled and d.get(0) and not calibrated:hint="Encoder not calibrated or faulted. Check Calibration before enabling."
         elif disabled and not ready:hint="Inspect the fault/status below before enabling."
         elif disabled and min(selected,2)!=d[0]:hint="Switch mode to apply the selected operating mode."
-        elif disabled:hint="Output disabled. Settings can be changed; enable the motor when ready."
+        elif disabled:hint="Motor output released. Use Hold motor in UART or Enable motor in OPEN/FOC."
         elif not d[24]:hint="PC inhibit released; waiting for native EN input or motor readiness."
-        else:hint="Motor enabled. Disable before changing mode or settings."
+        elif d[0]==2 and not d[25]:hint="UART holding position — ready to move. Release motor for free shaft movement."
+        else:hint="Motor enabled. Release or Stop before changing mode or settings."
         if selected==4 and self.pages.jog_kind.get()=="Planned distance":
             a.dashboard_hint.set(hint+" Planned jog: each direction click runs one finite move using the selected distance, speed and curve.")
         else:a.dashboard_hint.set(hint+" "+hints[selected])
@@ -318,13 +328,20 @@ class NativeDashboard:
         target=MODE_LABELS[mode]
         detail=" Restore its saved PC profile." if target in profiles else " No saved target profile; existing shared values will remain."
         self.action("Mode",lambda c:self.pages.switch_mode(c,mode,profiles,location,self.cancel),"Switch to "+target+" while output is inhibited?"+detail+" The current mode is captured if not already saved.",True)
+    def toggle_motor(self):
+        if not self.live or not self.live.get("verified"):
+            self.app.message.set("Motor state unknown; use STOP / Disable or independent cutoff.");return
+        if not self.live["inhibit"]:
+            if not self.live["owner"] and not messagebox.askyesno("Take control","Stop standalone motion and release motor output to establish Studio ownership?",parent=self.app.root):return
+            self.disable();return
+        self.enable()
     def enable(self):
         if not self.ready():return
         mode=MODE_LABELS.index(self.app.mode_choice.get())
         def work(c):
             if c.identify()!=mode:raise ValueError("Apply the selected mode first")
             return c.release_inhibit(self.cancel)
-        self.action("Enable",work,"Confirm safe clearance, appropriate current and an independent power cutoff. Enable motor? External EN may be ignored in Hold.")
+        self.action("Enable",work,"Confirm safe clearance, appropriate current and an independent power cutoff. "+("Energize UART position hold at the native reference? No movement command will be sent." if mode==2 else "Enable motor output?")+" External EN may be ignored in Hold.")
     def ack(self):
         self.action("Acknowledge fault",lambda c:c.acknowledge_stall())
     def zero(self):
@@ -477,7 +494,7 @@ class NativeDashboard:
         if faults:state="FAULT / CHECK OUTPUT"
         elif not result.get("verified"):state="Read only / control unknown"
         elif data[25] and data[24]:state="Moving (UART)"
-        elif data[24]:state="Motor enabled"
+        elif data[24]:state="Holding / ready (UART)" if data[0]==2 and result["owner"] and not result["inhibit"] else "Motor enabled"
         elif result["inhibit"]:state="Output inhibited"
         elif not result["owner"]:state="Monitoring standalone controller"
         else:state="Waiting for native EN / readiness"
