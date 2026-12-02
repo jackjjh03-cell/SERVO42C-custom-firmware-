@@ -30,6 +30,28 @@ class ExtensionTests(unittest.TestCase):
         c=Client();c.inhibited=True;c.gates=0
         n.start_calibration(c,Event());self.assertEqual(c.writes,[(0x8e,[5])]);self.assertTrue(read_snapshot(c)['cal_busy'])
         c.state=4;self.assertEqual(len(n.read_knots(c,Event())),200);self.assertFalse(read_snapshot(c).get('cal_busy'))
+    def test_reject_failed_or_interrupted_calibration_table(self):
+        c=Client();c.inhibited=True;c.gates=0
+        c.state=5
+        with self.assertRaises(ValueError):n.read_knots(c,Event())
+        c.state=4;c.calibration_fault=lambda:True
+        with self.assertRaises(ValueError):n.read_knots(c,Event())
+        class Interrupted(Client):
+            def exchange(self,op,args,count):
+                if op==0xab and args==[0,199]:self.state=5
+                return super().exchange(op,args,count)
+        c=Interrupted();c.inhibited=True;c.gates=0;c.state=4
+        with self.assertRaisesRegex(ValueError,"changed or became invalid"):n.read_knots(c,Event())
+        self.assertEqual(c.writes,[])
+    def test_calibration_snapshot_transition(self):
+        class Queued(Client):
+            def query(self,i):
+                self.state=1
+                return super().query(i)
+        c=Queued();c.inhibited=True;c.gates=0
+        result=read_snapshot(c)
+        self.assertTrue(result["cal_busy"])
+        self.assertNotIn("data",result)
     def test_motion_and_cancel(self):
         c=Client();cancel=Event();n.leased_motion(c,2,100,-1,False,cancel)
         self.assertEqual(c.writes,[(0xa0,[0,100]),(0xf6,[2])]);n.renew(c,2,-1,cancel)

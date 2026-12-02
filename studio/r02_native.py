@@ -24,15 +24,24 @@ def start_calibration(c,cancel):
     if c.exchange(0x8e,[5],1)!=1:raise IOError('Native calibration request rejected')
 
 
+def calibration_readable(c):
+    ext=read_extension(c)
+    return bool(ext and ext['cal_state'] not in (1,2,3,5) and not ext['gates'] and
+                not c.calibration_fault() and c.exchange(0x8d,[0xf2],4)==0 and
+                c.query(34)==0 and all(c.query(i)==1 for i in (35,36,37)))
+
+
 def read_knots(c,cancel):
     c.disabled()
-    if not read_extension(c) or c.query(35)!=1 or c.query(36)!=1 or c.query(37)!=1:raise ValueError('No verified native calibration table')
+    if not calibration_readable(c):raise ValueError('No verified committed native calibration table')
     out=[]
     for i in range(200):
         if cancel.is_set():raise ValueError('Calibration read cancelled')
         v=c.exchange(0xab,[i>>8,i&255],4)
         if not 0<=v<16384:raise IOError('Invalid native knot')
         out.append(v)
+    if cancel.is_set() or not calibration_readable(c):
+        raise ValueError('Calibration changed or became invalid during read; no table exported')
     return out
 
 

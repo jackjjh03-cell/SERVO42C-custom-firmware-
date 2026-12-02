@@ -54,6 +54,17 @@ def read_snapshot(client,full=False):
     sample=client.encoder_sample(data[0])
     if client.query(0)!=data[0] or client.query(24)!=data[24]:
         raise IOError("Native mode/output changed during snapshot; read again")
+    # A sweep can be queued between the first extension read and the normal
+    # report. Discard ordinary telemetry instead of presenting temporary
+    # calibration settings as a normal snapshot.
+    if ext:
+        final_state=client.exchange(0x8d,[0xf1],4)
+        if final_state in (1,2,3):
+            current=native.read_extension(client)
+            if current and current['cal_state'] in (1,2,3):
+                return {"cal_busy":True,"extension":current,"received":time.monotonic()}
+            raise IOError("Native calibration state changed during snapshot; read again")
+        if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
     return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"extension":ext}
 
 

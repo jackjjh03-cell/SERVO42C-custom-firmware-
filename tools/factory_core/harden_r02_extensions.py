@@ -87,6 +87,45 @@ def apply(root):
  assert not int.from_bytes(cutoff.ram[syms['studio_lease_ticks']-BASE:syms['studio_lease_ticks']-BASE+2],'little')
  assert not int.from_bytes(cutoff.ram[0x6dc:0x6e0],'little')
  print('PASS: native leased velocity/jog, bounded raw torque admission, conflicting-write rejection, calibration knot read and actual gate shutdown.')''')
+ # A failed/cancelled sweep can leave the working knot array incomplete
+ # even though the previous flash markers are still valid. Do not expose
+ # that scratch array as a committed calibration. Read the original flash
+ # records only, after native validity/fault checks. The factory loader
+ # and the knot/LUT generation paths remain untouched.
+ r('factory/src/commands.c','''        if(!MOTION_MODE && LIVE->control_mode && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) && be16()<200){
+            result=RAM16(WORK_RAM(WS_CALIBRATION_KNOTS)+2u*be16());n=4;
+        }''','''        n=4;result=0xffffffffu;
+        if(!MOTION_MODE && LIVE->control_mode && !studio_hard_fault() &&
+           RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) && RAM16(CALIBRATION_KNOT_VALID)==1 &&
+           RAM16(CALIBRATION_LUT_VALID)==1 && be16()<200){
+            result=RAM16(CALIBRATION_KNOT_PAGE+2u*be16());
+        }''')
+ r('factory/src/commands.c','extern uint32_t read_enable_state(void);','extern uint32_t read_enable_state(void),studio_hard_fault(void);')
+ # Real committed-data test: flash has a different sample from the RAM
+ # scratch array, so an accidental return to the RAM read fails.
+ r('tools/test_sysinfo.py',""" put(w.ram,0x748+2*199,12345,2)
+ cmd16(0xab,199)
+ assert int.from_bytes(bytes(w.ram[0x6b5:0x6b9][::-1]),'big')==12345""",""" put(w.ram,0x748+2*199,11111,2)
+ original_flash=w.flash
+ committed_flash=bytearray(w.flash)
+ put(committed_flash,0x7e00+2*199,12345,2)
+ put(committed_flash,0x7f94,1,2);put(committed_flash,0x7f96,1,2)
+ w.flash=bytes(committed_flash)
+ def read_knot(index):
+  cmd16(0xab,index)
+  return int.from_bytes(bytes(w.ram[0x6b5:0x6b9][::-1]),'big')
+ assert read_knot(199)==12345
+ assert read_knot(200)==0xffffffff
+ w.ram[syms['studio_cal_fault']-BASE]=1
+ assert read_knot(199)==0xffffffff
+ w.ram[syms['studio_cal_fault']-BASE]=0
+ w.ram[syms['studio_storage_fault']-BASE]=1
+ assert read_knot(199)==0xffffffff
+ w.ram[syms['studio_storage_fault']-BASE]=0
+ put(committed_flash,0x7f96,0xffff,2);w.flash=bytes(committed_flash)
+ assert read_knot(199)==0xffffffff
+ w.flash=original_flash
+ print('PASS: calibration reads committed factory flash only; invalid marker, sweep fault and storage fault are rejected.')""")
  # Retain two existing native callback boundaries for complete sweep tests.
  r('tools/test_sysinfo.py'," print('PASS: remote calibration queues the native foreground sweep, blocks conflicting commands, cancels before start and never releases ordinary output inhibit.')", """ print('PASS: remote calibration queues the native foreground sweep, blocks conflicting commands, cancels before start and never releases ordinary output inhibit.')
  # Execute the actual compiled calibration entry, native phase stepping,

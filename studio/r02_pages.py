@@ -161,7 +161,8 @@ class NativePages:
         width=max(cv.winfo_width()-24,1);height=max(cv.winfo_height()-24,1)
         cv.create_line(*[v for i,k in enumerate(self.knots) for v in (12+width*i/199,12+height*(1-k/16383))],fill='#66bdf7',width=2)
     def export_knots(self):
-        if not self.knots:self.a.message.set('Read calibration table first.');return
+        if not self.knots or self.cal_export.cget('state')!='normal':
+            self.a.message.set('Read a verified committed calibration table first.');return
         path=filedialog.asksaveasfilename(defaultextension='.csv',filetypes=[('CSV','*.csv')])
         if path:
             try:
@@ -193,8 +194,13 @@ class NativePages:
             ext=self.s.live.get('extension') if self.s.live else None
             cal_ok=bool(disabled and ext and self.s.live['data'][0]!=0 and not self.s.live['storage'] and not ext['gates'])
             self.cal_start.configure(state='normal' if cal_ok else 'disabled')
-            self.cal_read.configure(state='normal' if cal_ok and self.s.live['data'][35]==1 else 'disabled')
-            self.cal_export.configure(state='normal' if self.knots else 'disabled')
+            readable=bool(cal_ok and ext['cal_state'] not in (1,2,3,5) and not self.s.live['calibration'] and
+                          self.s.live['data'][34]==0 and all(self.s.live['data'][i]==1 for i in (35,36,37)))
+            if self.s.live and not readable and (self.s.live['calibration'] or self.s.live['storage'] or
+                                               self.s.live['data'][34] or (ext and ext['cal_state']==5)):
+                self.knots=[];self.draw_knots()
+            self.cal_read.configure(state='normal' if readable else 'disabled')
+            self.cal_export.configure(state='normal' if self.knots and readable else 'disabled')
     def render(self,result,kind):
         data=result["data"]
         if len(data)==len(FIELDS):
