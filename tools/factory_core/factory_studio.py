@@ -186,8 +186,12 @@ class FactoryClient:
             raise IOError("Native mode/address readback invalid: mode={}, address=0x{:02X}".format(mode,address))
         self.abi=abi;self.interface=interface
         if abi not in (0,0x00010001,0x00010002,0x00010003,0x00010004,0x00010005):
-            try:self.rework=self.exchange(0x8d,[0xed],4)==0x52303232
-            except IOError:self.rework=False
+            # Capability discovery is session-sticky: a failed optional
+            # signature read must not silently downgrade a known controller.
+            # Operations requiring the extension still verify live status.
+            try:detected=self.exchange(0x8d,[0xed],4)==0x52303232
+            except IOError:detected=False
+            self.rework=bool(getattr(self,"rework",False) or detected)
         return mode
     def guarded_supported(self):
         return getattr(self,"rework",False) or getattr(self,"abi",None) in (0x00010002,0x00010003,0x00010004,0x00010005)
@@ -376,6 +380,16 @@ class FactoryClient:
         required={7:1,19:65535,24:1,25:0,26:0,31:1,34:0,35:1,36:1,37:1,39:0}
         if any(query(i)!=v for i,v in required.items()) or self.exchange(0x3a,[],1)!=1:
             raise ValueError("Motor not ready, calibrated, protected, enabled and idle")
+        def check_native_motion():
+            if not getattr(self,"rework",False):return
+            for selector,expected in ((0xed,0x52303232),(0xf2,0),(0xf3,0),(0xf6,3)):
+                check()
+                if self.exchange(0x8d,[selector],4)!=expected:
+                    raise ValueError("Native motion signature, fault or PWM gate state invalid")
+            check()
+            if self.exchange(0x8d,[0xf1],4) not in (0,4):
+                raise ValueError("Native calibration state invalid for motion")
+        check_native_motion()
         geometry=(query(11),query(3))
         if expected_geometry is not None and geometry!=expected_geometry:
             raise ValueError("Motor geometry changed; no absolute move sent")
@@ -400,6 +414,9 @@ class FactoryClient:
             self.configure_profile(0,0,cancel=cancel)
         if expected_geometry is not None and (query(11),query(3))!=expected_geometry:
             raise ValueError("Motor geometry changed during admission; no absolute move sent")
+        # A profile write can outlast the status used for admission.
+        # Confirm native gates and faults again before dispatching FD.
+        check_native_motion()
         check()
         if self.exchange(0xfd,list(args),1)!=1:
             raise IOError("Native finite move rejected; no automatic retry")
