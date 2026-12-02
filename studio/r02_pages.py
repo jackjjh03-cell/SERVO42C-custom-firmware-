@@ -106,8 +106,46 @@ class NativePages:
         sb=ttk.Scrollbar(body,orient="vertical",command=self.tree.yview);sb.pack(side="right",fill="y");self.tree.pack(side="left",fill="both",expand=True);self.tree.configure(yscrollcommand=sb.set)
         self.ids={i:self.tree.insert("","end",values=(name,"—")) for i,name in enumerate(FIELDS)}
         ttk.Label(diag,textvariable=self.details,wraplength=650).pack(anchor="w")
+        self.console_button=self.button(buttons,"Native serial console",self.open_console)
+        self.console_window=None
         # Travel limits deliberately excluded from the R02 scope.
         a.workspace_buttons["Travel limits"].pack_forget()
+    def open_console(self):
+        if self.console_window is not None and self.console_window.winfo_exists():
+            self.console_window.lift();return
+        win=tk.Toplevel(self.a.root);self.console_window=win
+        win.title("R02 native serial console");win.geometry("720x440")
+        box=ttk.Frame(win,padding=8);box.pack(fill="both",expand=True)
+        ttk.Label(box,text="Diagnostic reads: 8D + hex selector (e.g. 8D 21). Use normal controls for writes.",wraplength=680).pack(anchor="w")
+        row=ttk.Frame(box);row.pack(fill="x",pady=4)
+        command=tk.StringVar(value="8D 21");entry=ttk.Entry(row,textvariable=command,width=15);entry.pack(side="left")
+        status=tk.StringVar(value="");all_frames=tk.BooleanVar(value=False)
+        log=tk.Text(box,background="#151a21",foreground="#e0e5ee",wrap="none",height=16)
+        def refresh():
+            c=self.s.client
+            value=c.traffic_text(all_frames.get()) if c and hasattr(c,"traffic_text") else "No native traffic captured."
+            log.configure(state="normal");log.delete("1.0","end");log.insert("end",value);log.configure(state="disabled");log.see("end")
+        def copy():
+            self.a.root.clipboard_clear();self.a.root.clipboard_append(log.get("1.0","end-1c"))
+        def save():
+            path=filedialog.asksaveasfilename(parent=win,defaultextension=".txt",filetypes=[("Text","*.txt")])
+            if path:
+                try:
+                    with open(path,"w",encoding="utf-8") as stream:stream.write(log.get("1.0","end-1c")+"\n")
+                except OSError as exc:status.set(str(exc))
+        # Capture Tk variables on the UI thread, never inside the serial worker.
+        def read_command():
+            from .r02_native import diagnostic_read
+            request=command.get()
+            if self.s.action("Diagnostic read",lambda c:diagnostic_read(c,request)):
+                status.set("Read requested; refresh log for response.")
+        ttk.Button(row,text="Read",command=read_command).pack(side="left",padx=4)
+        ttk.Button(row,text="Refresh",command=refresh).pack(side="left")
+        ttk.Checkbutton(row,text="Include polling",variable=all_frames,command=refresh).pack(side="left",padx=4)
+        ttk.Button(row,text="Copy",command=copy).pack(side="left")
+        ttk.Button(row,text="Save",command=save).pack(side="left",padx=4)
+        ttk.Label(box,textvariable=status).pack(anchor="w")
+        log.pack(fill="both",expand=True);refresh()
     def native_motion_controls(self,selected,extended,move):
         if selected in (4,5) and extended:
             if not self.motion_row.winfo_manager():self.motion_row.pack(fill='x',pady=(0,5),before=self.a.motion_panels[1].master)
@@ -208,6 +246,7 @@ class NativePages:
             for key,value in zip(("Kp raw","Ki raw","Kd raw"),self.recommendation):self.fields[key].set(str(value))
             self.navigate("Motor setup")
     def close(self):
+        if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
         self.motion_row.destroy()
         for widget,label in self.old_labels:widget.configure(text=label)
         for frame in self.frames.values():frame.destroy()

@@ -52,6 +52,13 @@ class ExtensionTests(unittest.TestCase):
         with self.assertRaises(IOError):n.renew(c,2,1,cancel)
         self.assertEqual(len(c.writes),3)
 
+    def test_native_diagnostic_console(self):
+        c=Client()
+        self.assertEqual(n.diagnostic_read(c,"8D 07"),"8D 07 -> 0x00000001 (1)")
+        for command in ("F6 81","8E 04","8D FF","8D 100","8D -1","8D xx","8D","8D 01 02"):
+            with self.assertRaises(ValueError):n.diagnostic_read(c,command)
+        self.assertEqual(c.writes,[])
+
     def test_torque(self):
         c=Client();n.leased_motion(c,100,100,-1,True,Event());self.assertEqual(c.writes[-1],(0xaa,[255,156]))
         c.motion=0

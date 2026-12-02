@@ -84,7 +84,7 @@ class NativeDashboard:
         a.native_report_button.pack(side="left",padx=4);a.native_save_button.pack(side="left",padx=4)
         a.connection_text.set("CONNECTING R02")
         self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.cancel.clear()
-        self.cached=None # Never transfer previous session ownership to a newly opened port.
+        self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None # Never transfer previous-session readings.
         a.message.set("Native R02 identification and readback — no motion or setting writes.")
         def work():
             c=self.opener(self.device)
@@ -307,7 +307,10 @@ class NativeDashboard:
         if self.future is not None and self.kind=="open":return
         if self.live is not None:
             self.app.message.set("Already connected to native R02.");return
-        self.reopen=True;self.close_pending=True
+        # Reconnect uses the same confirmed shutdown path as disconnect;
+        # it cannot skip a pending Disable or silently close an owned session.
+        self.disconnect()
+        if self.close_pending:self.reopen=True
     def disconnect(self,exit_app=False):
         if self.close_pending:return
         # Explicitly stop a PC-owned active session before closing its port.
@@ -342,6 +345,7 @@ class NativeDashboard:
                 self.render(result)
                 if kind=="open":self.app.message.set("Connected to native R02. No writes sent.")
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
+                elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
                 elif kind not in ("open","poll","Move"):self.app.message.set(kind+" completed; native readback refreshed.")
             except Exception as exc:
@@ -415,6 +419,8 @@ class NativeDashboard:
         lines.extend(FIELDS[i]+": "+show(i,v) for i,v in sorted(self.full.items()))
         if self.cached:
             lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"])))
+        if self.client is not None and hasattr(self.client,"traffic_text"):
+            lines.extend(("", "Recent native writes and errors (bounded history):",self.client.traffic_text()))
         report="\n".join(lines)
         if save:
             path=filedialog.asksaveasfilename(defaultextension=".txt",initialfile="R02-report.txt",filetypes=[("Text","*.txt")])

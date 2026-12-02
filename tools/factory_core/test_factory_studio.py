@@ -235,6 +235,10 @@ class Test(unittest.TestCase):
         p.reply=b''
         with self.assertRaises(IOError):c.exchange(0x83,[1],1)
         self.assertEqual(len(p.writes),2);self.assertEqual(p.timeout,.5)
+        self.assertIn("TX attempted E0 8E 02 70",c.traffic_text())
+        self.assertIn("RX E0 01 E1",c.traffic_text())
+        self.assertIn("ERROR",c.traffic_text())
+        self.assertEqual(c.traffic_text().count("TX attempted"),2)
     def test_calibration_failure_prevents_enable(self):
         class Fault(Fake):
             def exchange(self,op,args,n):

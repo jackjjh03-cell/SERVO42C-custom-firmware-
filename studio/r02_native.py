@@ -63,3 +63,19 @@ def renew(c,speed,direction,cancel):
     if cancel.is_set() or c.query(25)!=1 or c.exchange(0x8d,[0xf0],4)==0:raise IOError('Velocity lease ended; explicit enable required')
     if cancel.is_set():raise IOError('Motion cancelled')
     if c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity renewal rejected')
+
+
+def diagnostic_read(c,text):
+    """Native diagnostic selector only; never dispatch arbitrary opcodes."""
+    words=text.split()
+    if len(words)!=2 or words[0].lower() not in ("8d","0x8d"):
+        raise ValueError("Enter 8D followed by a two-digit hexadecimal selector")
+    if len((words[1][2:] if words[1].lower().startswith("0x") else words[1]))>2:raise ValueError("Selector must be one byte")
+    try:selector=int(words[1],16)
+    except ValueError:raise ValueError("Selector must be hexadecimal")
+    if selector not in set(range(45))|{0xed,0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf9,0xfa,0xfb,0xfc,0xfd,0xfe}:
+        raise ValueError("Unsupported native diagnostic selector")
+    value=c.exchange(0x8d,[selector],4)
+    result="8D {:02X} -> 0x{:08X} ({})".format(selector,value,value)
+    if hasattr(c,"_record"):c._record("MANUAL READ",b"",result,True)
+    return result

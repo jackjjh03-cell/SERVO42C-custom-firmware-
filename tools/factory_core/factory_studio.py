@@ -79,8 +79,26 @@ def parse_reply(data,address,n):
 class FactoryClient:
     def __init__(self,port,address=0xe0,echo=False):
         self.port=port;self.address=address;self.echo=echo
+        self._traffic=deque(maxlen=1500);self._important=deque(maxlen=250)
+        self._traffic_lock=threading.Lock()
+    def _record(self,kind,frame,detail="",important=False):
+        item=(time.monotonic(),kind,bytes(frame).hex(" ").upper(),detail)
+        with self._traffic_lock:
+            self._traffic.append(item)
+            if important:self._important.append(item)
+    def traffic_text(self,all_frames=False):
+        with self._traffic_lock:
+            rows=list(self._traffic if all_frames else self._important)
+        return "\n".join("{:.3f} {} {} {}".format(*row).rstrip() for row in rows)
     def exchange(self,op,args,n):
         f=packet(self.address,op,*args)
+        important=op not in (0x8d,0x30)
+        self._record("TX attempted",f,important=important)
+        try:return self._exchange_frame(op,args,n,f,important)
+        except Exception as exc:
+            self._record("ERROR",f,str(exc),True)
+            raise
+    def _exchange_frame(self,op,args,n,f,important):
         self.port.reset_input_buffer()
         if self.port.write(f)!=len(f):raise IOError("Partial factory write; outcome unknown. No automatic retry.")
         self.port.flush()
@@ -90,8 +108,12 @@ class FactoryClient:
         timeout=self.port.timeout
         try:
             if slow and timeout is not None and timeout<3:self.port.timeout=3
-            if self.echo and self.port.read(len(f))!=f:raise IOError("Serial echo mismatch")
-            return parse_reply(self.port.read(n+2),self.address,n)
+            if self.echo:
+                echoed=self.port.read(len(f));self._record("ECHO",echoed,important=important)
+                if echoed!=f:raise IOError("Serial echo mismatch")
+            raw=self.port.read(n+2)
+            self._record("RX",raw,important=important)
+            return parse_reply(raw,self.address,n)
         finally:
             if self.port.timeout!=timeout:self.port.timeout=timeout
     def query(self,index):

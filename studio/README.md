@@ -10,7 +10,7 @@ Desktop configuration and diagnostic software for OpenSERVO42C firmware on the M
 
 ## Installation
 
-Download and extract `R02-Studio-stage1-<commit>` from the [R02 Studio workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/r02-studio.yml). **Connect controller** is native R02, without a confirmation dialog. The existing full Studio shell shows live native position, encoder and fault readbacks, graph/CSV, native reports and explicit Disable. Other native functions are not yet migrated; Archived MOTOR is separate. The rest of this guide describes the retained independent MOTOR functionality and is not a claim of R02 capability.
+Download the matched **R02-matched-development-<commit>** package from the [R02 integration workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml). Connect controller uses native R02. See [native R02 features and operating boundaries](#native-r02-features) below. The older sections describing independent MOTOR remain historical references only.
 
 **Windows:** Install Python with Tcl/Tk. Python 3.8 is the intended Windows 7 baseline; actual Windows 7 behavior has not been verified for every current build. Run `setup_studio.cmd` once, then double-click `Start Studio.vbs`. If startup fails, use `start_studio.cmd` for dependency messages.
 
@@ -145,3 +145,23 @@ Calibration → Create recovery HEX from factory backup is local-only and works 
 All operating mode selection, enable/hold, zero/reference, forward/reverse, stop and mode-specific motion inputs are on Dashboard. PC jog is an explicit temporary UART Jog handover; external FOC/OPEN do not accept native serial movement commands. Enable / hold arms the selected live mode, not merely EN permission. Settings auto-read on connection and recovery, one Apply/Save toolbar including Ma. No duplicate motion workspace. Calibration first-window handling shares OS_CAL_START_WAIT with the sweep (previous target compared stale 1210 to 1700); native regression exercises zero first-window completions followed by full-rate windows. Studio checks active calibration every 100ms and immediately after START, reports actual abort fault and first-failure codes without hiding or automatically acknowledging faults. Physical saturation and motor holding torque still unverified.
 
 Calibration Start now verifies settings storage while inhibited, before CAL_START. A failed save prevents excitation and leaves the real flash diagnostic visible; the subsequent verified table write remains explicit. PC jog may establish local zero with explicit consent only while off, healthy and travel limits disabled; it does not overwrite a valid reference or bypass the firmware ARM checks. This removes a separate setup operation for an uncoupled motor. Physical flash write acceptance and prior powered ADC saturation are not established by host tests.
+
+
+## Native R02 features
+
+The native connection retains the original Studio layout. Use the matched package, not the archived MOTOR executable or firmware.
+
+| Page | Native functionality |
+| --- | --- |
+| Dashboard | Native encoder position, following error, estimated RPM, graph/CSV, session-relative zero, motor enable/disable, OPEN/FOC external STEP/DIR, UART position, leased velocity/jog and experimental raw torque |
+| Motor setup | Read automatically on connect, verified persistent current, microsteps, EN, direction, protection, interpolation and native gains; import/export PC configuration profiles |
+| PID tuning | Supervised bounded trials, native Q9 gains and recommendation; no automatic persistent changes |
+| Response trace | Constant, trapezoid and S-curve finite profiles; host-sampled graph and CSV |
+| Calibration | Native sweep, progress, cancel, board-specific knot read/plot/export. Initial startup calibration remains on the controller menu. |
+| Phase feedback | Native raw ADC feedback and phase index; not calibrated amperes |
+| Diagnostics | Native selector readback, bounded serial frame/error log, copy/save reports and read-only native serial console |
+
+The native console accepts `8D <hex selector>`; ordinary commands and writes use the dedicated verified controls. Do not send MOTOR protocol commands to R02. A disconnect or reconnect of an active PC-owned session requires confirmed shutdown; a standalone read-only session is not taken over. Independent hardware cutoff remains required.
+
+Not part of this R02 scope: travel limits, arbitrary raw writes, direct firmware programming from Studio, calibrated torque in N·m, controller-side high-rate traces, or the retired independent MOTOR recovery-image conversion. Native firmware updates require an external programmer and verified full same-board backup. Windows Python 3.8 automated testing is not a physical Windows 7 test.
+
