@@ -499,7 +499,10 @@ class NativeDashboard:
             # Keep the local zero, but never estimate speed across this edge.
             self.previous=None;self.target=None
             self.timing.end_segment()
+        old_geometry=(self.full.get(11),self.full.get(3))
         self.full.update(data);self.live=result;self.cached=result
+        if old_geometry!=(self.full.get(11),self.full.get(3)) or not result.get("verified") or result.get("warnings") or result["storage"] or result["calibration"] or data[26] or data[34]:
+            self.timing.clear();self.pages.planner.clear_confirmed_timing()
         if was_cal or changed or self.kind=="Mode":
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
             self.origin=self.target=None;self.previous=None

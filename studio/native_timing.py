@@ -49,8 +49,19 @@ class TimingObservation:
                        "intervals":len(rates),"span":duration,
                        "spread":(max(rates)-min(rates))/center}
 
+def valid_frequency(hz):
+    return type(hz) in (int,float) and math.isfinite(hz) and 0<hz<=20000
+
+def physical_points(plan,hz):
+    """Display commanded, not measured, physical units for a native preview."""
+    if plan.get("kind")!="native" or not valid_frequency(hz):
+        raise ValueError("A native plan and valid confirmed timer frequency are required")
+    ppr=plan["ppr"]
+    return [(tick/hz,position,rate*60*hz/ppr,accel*60*hz*hz/ppr)
+            for tick,position,rate,accel in plan["points"]]
+
 def physical_summary(plan,hz):
-    if plan.get("kind")!="native" or not math.isfinite(hz) or not 0<hz<=20000:
+    if plan.get("kind")!="native" or not valid_frequency(hz):
         raise ValueError("A native plan and positive observed tick rate are required")
     return {"seconds":plan["ticks"]/hz,"peak_rpm":60*hz*plan["peak"]/plan["ppr"]}
 

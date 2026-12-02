@@ -8,10 +8,9 @@ from apply_trajectory_research import replace
 
 def apply(root):
     replace(root,"factory/src/sysinfo.c","    if(index==0xf9u){",
-        "    if(index==0xe7u)return 0x55415231u; /* UAR1 */\
-    if(index==0xf9u){")
+        "    if(index==0xe7u)return 0x55415231u; /* UAR1 */\n    if(index==0xf9u){")
     replace(root,"tools/test_sysinfo.py","  if idx==0xed:want=0x52303232",
-        "  if idx==0xe7:want=0x55415231\\n  if idx==0xed:want=0x52303232")
+        "  if idx==0xe7:want=0x55415231\n  if idx==0xed:want=0x52303232")
     # Use the exact supported baud list. Invalid persisted data must not
     # configure a nonsensical divisor or leave the board at an unreachable
     # address. Preserve every valid non-default serial setting.

@@ -1,5 +1,5 @@
 import unittest
-from studio.native_timing import TimingObservation,physical_summary,rpm_to_native
+from studio.native_timing import TimingObservation,physical_summary,physical_points,rpm_to_native
 from studio.motion_plan import native_plan
 
 class TimingTests(unittest.TestCase):
@@ -32,6 +32,19 @@ class TimingTests(unittest.TestCase):
         self.assertIsNone(o.estimate)
         with self.assertRaises(ValueError):physical_summary({"kind":"design"},500)
 
+    def test_confirmed_physical_axes(self):
+        for direction in (-1,1):
+            p=native_plan(direction*90,25,16,5,"S-curve",4)
+            points=physical_points(p,500)
+            self.assertEqual(len(points),len(p["points"]))
+            for (tick,pos,rate,accel),(sec,rev,rpm,ramp) in zip(p["points"],points):
+                self.assertAlmostEqual(sec,tick/500)
+                self.assertEqual(rev,pos)
+                self.assertAlmostEqual(rpm,rate*60*500/3200)
+                self.assertAlmostEqual(ramp,accel*60*500**2/3200)
+            self.assertEqual(points[-1][1],p["revolutions"])
+        for invalid in (None,0,float("nan"),float("inf"),20001):
+            with self.assertRaises(ValueError):physical_points(p,invalid)
     def test_confirmed_rpm_conversion(self):
         # 3200 pulses/rev, 500 Hz => 9.375 RPM per rate unit.
         result=rpm_to_native(50,25,16,500)
