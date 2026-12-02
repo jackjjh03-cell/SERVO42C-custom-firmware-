@@ -24,6 +24,8 @@ Compiled and Python regressions accompany these corrections. The original curren
 
 - Studio presents connection baud/address inline and keeps native controls on their own pages. Position speed/curve/ramp are on the Dashboard; Live graphs is a shared expanded trace with real units, missing-sample gaps, native demand and ADC channels. Unsupported load and travel-limit controls are not presented in the active native workspace.
 
+- Shared settings apply independently of mode-profile values; the existing disabled protection state is shown explicitly. A user action can preempt ordinary polling between requests, with at most one queued action. Disable/disconnect cancel that action before it can transmit. Motion commands still pass the existing native firmware admission checks.
+
 ## Next checks
 
 After these regressions pass, measure actual serial response and lease renewal timing, verify a complete OPEN/FOC/UART mode/profile round trip, check the UI's actual direction and Hold behavior, and verify calibration/enable/disable on the bench. The current firmware has limited application flash; keep additions small and prefer PC-side improvements. The compiled model is not a measurement of electrical UART timing or motor behavior.

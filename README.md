@@ -34,7 +34,7 @@ To get started:
 3. Open `Start Studio.vbs`.
 4. Select your COM port and click **Connect controller**.
 
-The default connection is 115200 baud, address E0. Both can be changed in the controller menu and in Studio's UART settings.
+The default connection is 115200 baud, address E0. Set them in the controller menu, then match the baud and address in Studio's connection bar.
 
 ## More information
 

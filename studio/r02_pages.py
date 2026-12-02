@@ -203,6 +203,12 @@ class NativePages:
         ttk.Label(box,textvariable=status).pack(anchor="w")
         log.pack(fill="both",expand=True);refresh()
     def native_motion_controls(self,selected,extended,move):
+        # Repack only when the movement type changes, not on every poll.
+        layout=(selected,extended)
+        if getattr(self,"motion_layout",None)==layout:
+            if selected==2:self.ramp_picker.configure(state="readonly" if extended and self.curve.get()!="Constant" else "disabled")
+            return
+        self.motion_layout=layout
         for widget in (self.speed_label,self.speed_entry,self.motion_label,self.lease_entry,self.torque_label,self.torque_entry,
                        self.curve_label,self.curve_picker,self.ramp_label,self.ramp_picker):widget.pack_forget()
         if selected==2:
@@ -255,6 +261,7 @@ class NativePages:
         if write:self.writes.append(b)
         return b
     def navigate(self,name):
+        if self.s.hold_active:self.s.hold_release()
         if name=="Dashboard":self.a.workspace_book.select(self.a.workspace_routes[name][1])
         elif name in self.frames:self.a.workspace_book.select(self.frames[name])
         else:self.a.message.set("Travel limits are excluded from native R02.")
@@ -267,7 +274,7 @@ class NativePages:
         self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
         for name in modes.MODES:
             active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
-            self.mode_save[name].configure(state="normal" if self.s.future is None and not self.s.close_pending else "disabled")
+            self.mode_save[name].configure(state="normal" if self.s.available() else "disabled")
             self.mode_capture[name].configure(state="normal" if online and active and self.s.velocity is None else "disabled")
             self.mode_apply[name].configure(state="normal" if disabled and active and self.baseline is not None else "disabled")
         if hasattr(self,"tune"):
@@ -342,7 +349,10 @@ class NativePages:
     def motion_values(self):
         speed=int(self.speed.get());curve=("Constant","Trapezoid","S-curve").index(self.curve.get());shift=int(self.ramp.get())
         if not 1<=speed<=127 or not 0<=shift<=12:raise ValueError("Speed 1–127; ramp 0–12.")
-        return speed,(curve,shift)
+        supported=bool(self.s.live and self.s.live.get("extension"))
+        if not supported and hasattr(self.s.client,"profiles_supported"):
+            supported=self.s.client.profiles_supported()
+        return speed,(curve,shift) if supported else None
     def update_mode_status(self,name):
         active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
         saved=self.mode_profiles.get(name)
@@ -359,7 +369,7 @@ class NativePages:
     def mode_draft(self,name):
         return modes.validate_mode({k:int(v.get()) for k,v in self.mode_vars[name].items()})
     def save_mode(self,name):
-        if self.s.future is not None or self.s.close_pending:
+        if not self.s.available():
             self.a.message.set("Controller busy; save the profile after the operation.");return
         try:
             values=self.mode_draft(name)

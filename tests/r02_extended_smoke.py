@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import messagebox
 import time, pathlib,sys,tempfile
+from threading import Event
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from studio.app import Studio
 from test_studio_r02_extensions import Client
@@ -32,6 +33,22 @@ def main():
                 if time.monotonic()>deadline:raise AssertionError(a.message.get())
         wait(lambda:a.native and a.native.live and a.native.future is None)
         assert not c.writes
+        # Background polling must not swallow a button click. Block an
+        # ordinary read at the serial boundary until the UI queues an action.
+        entered=Event();release=Event();query=c.query
+        def slow(i):
+            if i==0 and not entered.is_set():
+                entered.set();assert release.wait(3)
+            return query(i)
+        c.query=slow
+        a.native.next_poll=0
+        wait(lambda:a.native.kind=="poll" and entered.is_set())
+        assert a.native.action("Read settings",lambda _:None,full=True)
+        assert a.native.pending_action is not None
+        release.set()
+        wait(lambda:a.native.kind=="Read settings" and a.native.future is None)
+        assert not c.writes
+        c.query=query
         a.native.pages.open_console();root.update()
         assert a.native.pages.console_window.winfo_exists() and not c.writes
         a.native.pages.console_window.destroy()
@@ -48,6 +65,15 @@ def main():
         a.native.pages.navigate("Response trace");root.update()
         assert a.native.pages.trace_canvas.winfo_ismapped()
         assert a.display_unit is a.motion_unit
+        # Layout is accessible on a shorter display and graph is a real canvas.
+        root.geometry("850x560");root.update()
+        a.native.pages.navigate("Dashboard");root.update()
+        assert a.dashboard_scroll.yview()[1]<1
+        a.dashboard_scroll.yview_moveto(1);root.update()
+        assert a.dashboard_scroll.yview()[1]>.99
+        a.dashboard_scroll.yview_moveto(0)
+        root.geometry("1100x780");root.update()
+        a.native.pages.navigate("Response trace");root.update()
         a.graph_view.set("Current feedback");a.native.graph()
         a.native.pages.navigate("Dashboard")
         a.native.motion_choice.set('Jog');a.choose_mode();root.update()

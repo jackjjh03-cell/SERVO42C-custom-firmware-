@@ -34,7 +34,7 @@ OPEN and FOC are for external STEP/DIR control. In UART mode, select how you wan
 | Jog | Move at a set speed for a set duration |
 | Torque (raw) | Time-limited experimental raw torque command |
 
-Set a local zero for absolute moves. Finite moves are limited to one revolution per command. Select speed, motion profile and ramp on the Dashboard, alongside the Position controls. Speed is currently entered in pulses per native tick and timed jog duration in native ticks. Releasing a held direction button disables output.
+With output disabled, use **Set local zero** before entering an absolute target. Position units and travel per revolution are shared between the move input and the graphs. Finite moves are limited to one revolution per command. Select speed, motion profile and ramp on the Dashboard, alongside the Position controls. Speed is currently entered in pulses per native tick and timed jog duration in native ticks. Releasing a held direction button disables output.
 
 The Dashboard and Live graphs page share the same history and controls. Graphs show position, following error, estimated speed in RPM, raw drive demand, both raw ADC feedback channels and electrical phase. Position follows the chosen display units, and an accepted absolute move shows its requested target. OPEN still shows available raw feedback without inventing encoder position or load. Freeze, clear, select a time window or export the native samples to CSV.
 
@@ -42,11 +42,11 @@ The Dashboard and Live graphs page share the same history and controls. Graphs s
 
 There are four tabs: **System**, **OPEN**, **FOC** and **UART**.
 
-System contains the shared settings, including microsteps, direction, enable input mode, protection and interpolation. Protection must remain enabled for Studio-controlled motion. The other tabs have separate profiles for motor current, Kp, Ki, Kd, current-loop gain and PWM limit.
+System contains the shared settings, including microsteps, direction, enable input mode, protection and interpolation. Protection must be enabled for Studio-controlled motion. An existing factory-disabled setting can remain unchanged when applying other system settings; Studio will not switch protection off. The other tabs have separate profiles for motor current, Kp, Ki, Kd, current-loop gain and PWM limit.
 
 To keep your FOC settings while experimenting with UART:
 
-1. Select FOC and use **Capture active values** in the FOC tab.
+1. Select FOC and use **Read active values** in the FOC tab.
 2. Click **Save profile**.
 3. Switch to UART through Studio.
 4. Edit the UART profile, then use **Apply to controller** with the motor disabled.

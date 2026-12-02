@@ -142,7 +142,8 @@ class NativeDashboard:
         self.previous=None;self.position=None;self.speed=None
         self.history=deque(maxlen=2400);self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
-        self.cancel=Event();self.origin=None;self.target=None;self.first=True
+        self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
+        self.origin=None;self.target=None;self.first=True
         self.velocity=None;self.cal_busy=False;self.hold_active=False
         self.motion_choice=tk.StringVar(value="Position")
         self.motion_selector=ttk.Frame(app.dashboard_motion)
@@ -179,8 +180,10 @@ class NativeDashboard:
                 error=exc
                 if attempt<2:time.sleep(.15)
         raise error
+    def available(self):
+        return self.pending_action is None and (self.future is None or self.kind=="poll") and not self.disable_pending and not self.close_pending
     def ready(self):
-        if self.live is None or not self.live.get("verified") or self.cal_busy or self.future is not None or self.disable_pending or self.close_pending:return False
+        if self.live is None or not self.live.get("verified") or self.cal_busy or not self.available():return False
         d=self.live["data"]
         return not (self.live["storage"] or self.live["calibration"] or d[26] or d[39] or (d[0] and d[34])) and d[7]==1 and d[19]==65535
     def selected_motion(self):
@@ -188,7 +191,7 @@ class NativeDashboard:
         return mode if mode<2 else 2+MOTION_LABELS.index(self.motion_choice.get())
     def controls(self):
         a=self.app;d=self.live["data"] if self.live else {}
-        online=self.live is not None and self.future is None and not self.disable_pending and not self.close_pending
+        online=self.live is not None and self.available()
         disabled=online and self.live.get("verified") and not self.cal_busy and self.live["inhibit"]==1 and not d[24] and not d[25] and (not self.live.get("extension") or self.live["extension"]["gates"]==0)
         ready=self.ready()
         selected=self.selected_motion()
@@ -223,7 +226,7 @@ class NativeDashboard:
         hints=("External STEP/DIR; native EN mode applies.","External STEP/DIR; native EN mode applies.","Finite moves with native profiles. Set zero for absolute moves.","Continuous velocity; controller stops on lease expiry or Disable.","Timed jog; controller stops on lease expiry.","Experimental bounded raw torque request; not calibrated N·m. Direction buttons apply the demand.")
         if self.client is None:hint="Connecting — select mode after readback."
         elif self.cal_busy:hint="Calibration in progress. Disable cancels the sweep."
-        elif self.disable_pending or self.future is not None:hint="Controller busy — Disable remains available."
+        elif not self.available():hint="Controller busy — Disable remains available."
         elif not online or not self.live.get("verified"):hint="Control state unknown; use Diagnostics to inspect communication."
         elif not self.live["inhibit"] and not self.live["owner"]:hint="Monitoring only. Press Disable to take control before changing settings."
         elif disabled and not d.get(7):hint="Enable Protection in Motor setup → System before enabling the motor."
@@ -238,18 +241,31 @@ class NativeDashboard:
         self.pages.controls(online,disabled,ready)
     def action(self,kind,fn,confirm=None,full=False):
         a=self.app
-        if self.client is None or self.live is None or (not self.live.get("verified") and kind not in ("Diagnostic read","Read settings")) or self.cal_busy or self.future is not None or self.close_pending or self.disable_pending:
-            a.message.set("Controller busy or link unknown. Disable remains available.");return False
-        if self.velocity is not None:
-            a.message.set("Disable continuous movement before another operation.");return False
+        def admissible():
+            return (self.client is not None and self.live is not None and
+                (self.live.get("verified") or kind in ("Diagnostic read","Read settings")) and
+                not self.cal_busy and self.available() and self.velocity is None)
+        if not admissible():
+            a.message.set("Controller busy, moving or link unknown. Disable remains available.");return False
         if confirm and not messagebox.askyesno("Confirm "+kind,confirm,parent=a.root):return False
+        # A modal confirmation may have allowed a fault or shutdown to
+        # arrive. Recheck before queueing; native handlers recheck again.
+        if not admissible():
+            a.message.set("Controller state changed; inspect status before trying again.");return False
+        if self.future is not None:
+            self.pending_action=(kind,fn,full)
+            self.poll_cancel.set()
+            self.controls();a.message.set(kind+" queued after current read…");return True
+        self.run_action(kind,fn,full);return True
+    def run_action(self,kind,fn,full):
         self.cancel.clear()
         def work():
+            if self.cancel.is_set():raise SnapshotCancelled("Action cancelled before transmission")
             value=fn(self.client)
             result=read_snapshot(self.client,full,self.cancel)
             result["action_value"]=value
             return result
-        self.schedule(kind,work);self.controls();a.message.set(kind+" requested…");return True
+        self.schedule(kind,work);self.controls();self.app.message.set(kind+" requested…")
     def diagnostic_read(self,request):
         # A failed normal snapshot must not hide the one tool which can
         # help diagnose it. This path accepts only the native read whitelist.
@@ -451,7 +467,8 @@ class NativeDashboard:
         # A failed action may have changed persistent settings before the
         # acknowledgement was lost. A recovered link needs a complete fresh
         # baseline, not just the previous values plus live telemetry.
-        self.first=True;self.pages.baseline=None
+        self.first=True;self.pages.baseline=None;self.pages.system_baseline=None
+        self.pending_action=None
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
         a.connection_text.set("SERIAL LINK UNKNOWN");a.setup_state.set("Controller state unknown")
         self.hold_active=False
@@ -463,7 +480,8 @@ class NativeDashboard:
     def disable(self):
         if self.client is None or self.close_pending:
             self.app.message.set("No active R02 serial session. Use independent hardware stop.");return
-        self.cancel.set();self.velocity=None;self.hold_active=False;self.disable_pending=True
+        self.cancel.set();self.poll_cancel.set();self.pending_action=None
+        self.velocity=None;self.hold_active=False;self.disable_pending=True
         self.controls()
         self.app.message.set("Disable queued after current serial transaction. Use independent stop for immediate cutoff.")
     def reconnect(self):
@@ -493,7 +511,8 @@ class NativeDashboard:
                 if not messagebox.askyesno("Disconnect R02","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
             elif self.live is None or self.live["data"][24]:
                 if not messagebox.askyesno("Disconnect R02","Standalone motor operation may continue. Disconnect without taking control?",parent=self.app.root):return
-        self.cancel.set();self.velocity=None;self.hold_active=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
+        self.cancel.set();self.poll_cancel.set();self.pending_action=None
+        self.velocity=None;self.hold_active=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
         if stop_first and self.client is not None and not disabling:
             self.disable_pending=True
             self.app.message.set("Disabling output before disconnect. Independent stop remains available.")
@@ -518,6 +537,9 @@ class NativeDashboard:
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
                 elif kind=="Enable" and not result.get("action_value"):self.app.message.set("PC inhibit released; motor not enabled. Check native EN input and drive status.")
                 elif kind not in ("open","poll","Move","manual-read") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
+            except SnapshotCancelled as exc:
+                if kind!="poll" or not (self.pending_action or self.disable_pending or self.close_pending):
+                    self.unknown(exc)
             except Exception as exc:
                 # A write acknowledgement may be lost after motion starts.
                 # Attempt one inhibit for an owned motion/enable failure;
@@ -548,7 +570,7 @@ class NativeDashboard:
                     self.disable_pending=False
         # A queued explicit shutdown takes priority over port closure.
         if self.client is not None and self.disable_pending:
-            self.disable_pending=False
+            self.disable_pending=False;self.pending_action=None
             def stop():
                 # During calibration the logical drive flag remains zero even
                 # while the sweep gates are open. Check physical gate bits too.
@@ -561,17 +583,23 @@ class NativeDashboard:
                 return result
             self.schedule("disable",stop);return
         if self.close_pending:
+            self.pending_action=None
             def close():
                 c=self.client;self.client=None
                 if c is not None:c.port.close()
             self.schedule("close",close);return
         if self.client is None:return
+        if self.pending_action is not None:
+            kind,fn,full=self.pending_action;self.pending_action=None
+            if self.live is None or self.cal_busy or (not self.live.get("verified") and kind not in ("Read settings","Diagnostic read")):
+                self.app.message.set(kind+" cancelled: controller state changed.");self.controls();return
+            self.run_action(kind,fn,full);return
         if time.monotonic()>=self.next_poll and self.failures<3:
             velocity=self.velocity
-            self.cancel.clear()
+            self.cancel.clear();self.poll_cancel.clear()
             def poll():
                 if velocity is not None:native.renew(self.client,*velocity,self.cancel)
-                return read_snapshot(self.client,full=self.cal_busy or self.first,cancel=self.cancel)
+                return read_snapshot(self.client,full=self.cal_busy or self.first,cancel=self.poll_cancel)
             self.schedule("poll",poll)
     def finish(self):
         a=self.app;self.pages.close();a.native=None
