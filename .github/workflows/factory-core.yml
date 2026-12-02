@@ -1,4 +1,4 @@
-name: Factory-core hardware reference and parity verification
+name: R02 foundation and regression verification
 on:
   push:
     branches: [hardware-rework]
@@ -58,7 +58,7 @@ jobs:
           grep -F 'PASS: 96 motion_timer_irq comparisons' control-parity.log
           grep -F 'PASS: 96 current_adc_irq comparisons' control-parity.log
           grep -F 'PASS: 192 exact stock-machine-code comparisons' control-parity.log
-      - name: Export application only and package legacy PC client
+      - name: Export R02 application and native protocol client
         run: |
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
@@ -88,7 +88,7 @@ jobs:
         with:
           name: factory-core-${{ github.sha }}
           path: factory-core-artifacts
-      - name: Verify and publish separately from custom MOTOR
+      - name: Verify R02 application and publish only after regression checks
         run: |
           set -eu
           python3 - <<'PY'

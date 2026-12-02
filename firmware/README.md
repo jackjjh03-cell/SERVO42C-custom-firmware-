@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Development foundation: pinned R02.** The controller successfully booted and calibrated with the factory-derived R02 candidate. Its exact image is [pinned here](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/blob/41fb67ea5d99c4db4c120f606cdfae265eb1f674/firmware/factory-core/FACTORY-CORE-R02-application.hex), SHA-256 `91ae9970a67820764909e11d063db1ef0b079f250103ef67c78f777991425086`. The independent MOTOR runtime failed physical testing and is no longer the development foundation. Do not flash its images for this integration. The full Studio code and MOTOR feature implementations remain available for incremental migration.
+
 # OpenSERVO42C Firmware
 
 > [!WARNING]
@@ -7,7 +10,7 @@
 
 ## Firmware images
 
-**MOTOR is the primary full-feature firmware.** Download the matching MOTOR-Studio package from the [MOTOR workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml). Factory-core is a separate hardware reference; back up all 64 KiB including calibration before switching architectures.
+The native R02 image is the foundation. Independent MOTOR and BRINGUP images described below are archived experiments, not R02 updates.
 
 | Image | Purpose |
 | --- | --- |

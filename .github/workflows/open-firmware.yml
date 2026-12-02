@@ -1,7 +1,7 @@
-name: SERVO42C firmware and Studio
+name: Archived independent firmware and Studio
 on:
   push:
-    branches: [main, hardware-rework]
+    branches: [main]
   workflow_dispatch:
 jobs:
   host-tests:
@@ -111,7 +111,7 @@ jobs:
 
   publish-hex:
     needs: [host-tests, studio-windows]
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/hardware-rework'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
