@@ -84,6 +84,7 @@ class NativeDashboard:
         a.native_report_button.pack(side="left",padx=4);a.native_save_button.pack(side="left",padx=4)
         a.connection_text.set("CONNECTING R02")
         self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.cancel.clear()
+        self.cached=None # Never transfer previous session ownership to a newly opened port.
         a.message.set("Native R02 identification and readback — no motion or setting writes.")
         def work():
             c=self.opener(self.device)
@@ -316,14 +317,15 @@ class NativeDashboard:
         owned=bool(known and known["owner"])
         active=bool(self.live is None or self.cal_busy or self.future is not None or
                     (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
-        stop_first=self.disable_pending or (owned and active)
+        disabling=self.future is not None and self.kind=="disable"
+        stop_first=self.disable_pending or disabling or (owned and active)
         if self.client is not None:
             if stop_first:
                 if not messagebox.askyesno("Disconnect R02","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
             elif self.live is None or self.live["data"][24]:
                 if not messagebox.askyesno("Disconnect R02","Standalone motor operation may continue. Disconnect without taking control?",parent=self.app.root):return
         self.cancel.set();self.velocity=None;self.hold_active=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
-        if stop_first and self.client is not None and self.kind!="disable":
+        if stop_first and self.client is not None and not disabling:
             self.disable_pending=True
             self.app.message.set("Disabling output before disconnect. Independent stop remains available.")
         self.controls()
