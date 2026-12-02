@@ -186,12 +186,12 @@ class NativeDashboard:
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
         self.progress_events=SimpleQueue()
         self.origin=None;self.target=None;self.first=True
-        self.velocity=None;self.cal_busy=False;self.hold_active=False;self.auto_stop_sent=False
+        self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False
         self.motion_choice=tk.StringVar(value="Position")
         self.motion_selector=ttk.Frame(app.dashboard_motion)
         ttk.Label(self.motion_selector,text="UART movement").pack(side="left")
         self.motion_picker=ttk.Combobox(self.motion_selector,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=15)
-        self.motion_picker.pack(side="left",padx=4);self.motion_picker.bind("<<ComboboxSelected>>",lambda _:(self.hold_release(),self.controls()))
+        self.motion_picker.pack(side="left",padx=4);self.motion_picker.bind("<<ComboboxSelected>>",lambda _:(self.hold_release(abort=True),self.controls()))
         self.pages=NativePages(self)
         for cv in (app.graph,self.pages.trace_canvas):
             cv.bind("<Motion>",lambda e,c=cv:native_graph.cursor(c,e),add="+")
@@ -233,7 +233,7 @@ class NativeDashboard:
         a.demand_label.configure(text="Drive demand")
         self.history.clear();self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
-        self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.auto_stop_sent=False;self.cancel.clear()
+        self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False;self.cancel.clear()
         self.timing.clear()
         self.pages.planner.clear_confirmed_timing()
         self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None # Never transfer previous-session readings.
@@ -252,7 +252,7 @@ class NativeDashboard:
                 if attempt<2:time.sleep(.15)
         raise error
     def available(self):
-        return self.pending_action is None and (self.future is None or self.kind=="poll") and not self.disable_pending and not self.close_pending
+        return self.pending_action is None and (self.future is None or self.kind=="poll") and not self.disable_pending and not self.close_pending and not self.hold_stop_pending
     def ready(self,require_protection=True):
         if self.live is None or not self.live.get("verified") or self.cal_busy or not self.available():return False
         d=self.live["data"]
@@ -359,7 +359,7 @@ class NativeDashboard:
         self.run_action(kind,fn,full);return True
     def run_action(self,kind,fn,full):
         self.cancel.clear()
-        if kind in ("Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial"):self.auto_stop_sent=False
+        if kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial"):self.auto_stop_sent=False
         def work():
             if self.cancel.is_set():raise SnapshotCancelled("Action cancelled before transmission")
             value=fn(self.client)
@@ -474,11 +474,27 @@ class NativeDashboard:
         self.hold_active=True
         if not self.start_leased(3,direction,hold=True):self.hold_active=False
         return 'break'
-    def hold_release(self):
+    def hold_release(self,abort=False):
         if self.hold_active:
-            self.hold_active=False;self.disable();return 'break'
+            if abort:self.disable()
+            else:self.stop_motion()
+            return 'break'
         if self.app.mode_choice.get()==MODE_LABELS[2] and self.motion_choice.get()=="Position" and self.app.step_increment.get()=='Hold':return 'break'
         return None
+    def stop_motion(self):
+        # Only a locally requested velocity/jog may retain drive on release.
+        # STOP/Disable, faults and torque continue using the shutdown path.
+        if not self.hold_active and self.velocity is None and not (
+                self.future is not None and self.kind in ("Velocity","Hold jog")) and not (
+                self.pending_action and self.pending_action[0] in ("Velocity","Hold jog")):
+            return
+        if self.disable_pending or self.close_pending:return
+        self.hold_active=False;self.velocity=None;self.hold_stop_pending=True
+        self.cancel.set();self.poll_cancel.set()
+        if self.pending_action and self.pending_action[0] in ("Hold jog","Velocity"):
+            self.pending_action=None
+        self.controls()
+        self.app.message.set("Stopping motion; native position hold will be verified.")
     def start_leased(self,selected,direction,hold=False):
         try:
             torque=selected==5;speed=int(self.app.torque.get() if torque else self.pages.speed.get())
@@ -488,7 +504,7 @@ class NativeDashboard:
         def work(c):
             native.leased_motion(c,speed,ticks,direction,torque,self.cancel)
             return (speed,direction) if selected==3 else None
-        return self.action("Velocity" if selected==3 else "Jog" if selected==4 else "Raw torque",work,None if hold else "Confirm unloaded motor and independent cutoff. Native motion will energize and move the shaft. Proceed?")
+        return self.action("Hold jog" if hold else "Velocity" if selected==3 else "Jog" if selected==4 else "Raw torque",work,None if hold else "Confirm unloaded motor and independent cutoff. Native motion will energize and move the shaft. Proceed?")
     def start_calibration(self):
         self.action("Calibration",lambda c:native.start_calibration(c,self.cancel),"Run the native full-revolution calibration sweep and rewrite this board's LUT? Uncouple the shaft; the native sweep deliberately energizes it even with ordinary motion inhibited. Keep an independent power cutoff. No other settings will be written.")
     def read_knots(self):
@@ -573,7 +589,7 @@ class NativeDashboard:
         if changed and len(data)!=len(FIELDS):
             self.pages.baseline=None
             self.first=True
-        if self.kind=="Velocity" and not self.cancel.is_set():self.velocity=result.get("action_value")
+        if self.kind in ("Hold jog","Velocity") and not self.cancel.is_set() and not self.hold_stop_pending:self.velocity=result.get("action_value")
         if self.velocity and (data[25]!=1 or result['inhibit'] or not data[24]):self.velocity=None
         self.failures=0
         # A continuous-motion lease is finite in native timer ticks. Avoid
@@ -626,7 +642,7 @@ class NativeDashboard:
         if self.kind=="Move":
             angle,count,self.target=result["action_value"]
             a.message.set("Native move accepted: "+str(count)+" pulses; physical position still monitored." if count else "Requested target is within native pulse resolution; no movement command sent.")
-        elif self.kind in ("Jog","Velocity","Raw torque"):self.target=None
+        elif self.kind in ("Hold jog","Jog","Velocity","Raw torque"):self.target=None
         sample=result["sample"];self.position=None;self.speed=None
         if data[0] and (data[34] or not all(data[i]==1 for i in (35,36,37)) or result["calibration"] or result["storage"]):
             # Invalid encoder/calibration makes a previously captured local
@@ -683,14 +699,14 @@ class NativeDashboard:
     def request_motion_inhibit(self):
         # Only one automatic attempt per active episode. An explicit STOP
         # remains available even if the automatic attempt was unconfirmed.
-        self.velocity=None;self.cancel.set();self.hold_active=False
+        self.velocity=None;self.cancel.set();self.hold_active=False;self.hold_stop_pending=False
         if not self.auto_stop_sent:
             self.auto_stop_sent=True;self.disable_pending=True
     def disable(self):
         if self.client is None or self.close_pending:
             self.app.message.set("No active R02 serial session. Use independent hardware stop.");return
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
-        self.velocity=None;self.hold_active=False;self.disable_pending=True
+        self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.disable_pending=True
         self.controls()
         self.app.message.set("Disable queued after current serial transaction. Use independent stop for immediate cutoff.")
     def reconnect(self):
@@ -737,7 +753,7 @@ class NativeDashboard:
             self.app.message.set("Controller state changed during confirmation. Retry disconnect to verify shutdown.")
             return
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
-        self.velocity=None;self.hold_active=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
+        self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
         if stop_first and self.client is not None and not disabling:
             self.disable_pending=True
             self.app.message.set("Disabling output before disconnect. Independent stop remains available.")
@@ -764,12 +780,16 @@ class NativeDashboard:
                     self.render(result)
                 if kind=="open" and not result.get("warnings"):self.app.message.set("Connected to controller. No writes sent.")
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
+                elif kind=="Hold release":
+                    reason=result.get("hold_release_disabled")
+                    self.app.message.set("Normal release unavailable; output disabled: "+reason if reason else "Motion stopped; position hold confirmed.")
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
                 elif kind=="Enable" and not result.get("action_value"):self.app.message.set("PC inhibit released; motor not enabled. Check native EN input and drive status.")
                 elif kind not in ("open","poll","Move","manual-read","Review PID gains") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
-            except SnapshotCancelled as exc:
-                if kind!="poll" or not (self.pending_action or self.disable_pending or self.close_pending):
+            except (SnapshotCancelled,native.MotionCancelled) as exc:
+                expected_stop=self.hold_stop_pending or self.disable_pending or self.close_pending
+                if not expected_stop and (kind!="poll" or not self.pending_action):
                     self.unknown(exc)
             except Exception as exc:
                 # A write acknowledgement may be lost after motion starts.
@@ -782,9 +802,9 @@ class NativeDashboard:
                 # An owned active motion or calibration gets one inhibit,
                 # never a retransmitted move or a standalone stop.
                 cached_active=bool(self.live and self.live.get("data",{}).get(25))
-                motion_failed=(kind in ("Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial") or
+                motion_failed=(kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial") or
                                self.velocity is not None or cached_active or (self.cal_busy and self.failures==0))
-                if kind=="disable":motion_failed=False
+                if kind in ("disable","Hold release"):motion_failed=False # release worker already attempted verified Disable
                 if kind=="UART transport":self.sync_transport()
                 self.unknown(exc)
                 if kind=="manual-read":self.pages.diagnostic_result.set("Read failed: "+str(exc))
@@ -810,7 +830,7 @@ class NativeDashboard:
                     self.disable_pending=False
         # A queued explicit shutdown takes priority over port closure.
         if self.client is not None and self.disable_pending:
-            self.disable_pending=False;self.pending_action=None
+            self.disable_pending=False;self.hold_stop_pending=False;self.pending_action=None
             def stop():
                 # During calibration the logical drive flag remains zero even
                 # while the sweep gates are open. Check physical gate bits too.
@@ -824,6 +844,26 @@ class NativeDashboard:
                 if c is not None:c.port.close()
             self.schedule("close",close);return
         if self.client is None:return
+        if self.hold_stop_pending:
+            self.hold_stop_pending=False;self.pending_action=None
+            def stop_hold():
+                try:
+                    native.stop_hold(self.client)
+                    result=read_snapshot(self.client)
+                    d=result["data"]
+                    if (not result.get("verified") or result.get("warnings") or result["inhibit"]!=0 or
+                            result["owner"]!=1 or d[0]!=2 or d[24]!=1 or d[25]!=0 or
+                            not result.get("extension") or result["extension"]["gates"]!=3 or
+                            d[26] or d[34] or d[39] or result["calibration"] or result["storage"]):
+                        raise IOError("Healthy position hold not confirmed")
+                    return result
+                except (IOError,ValueError) as exc:
+                    # Legacy firmware, lost ACK, expiry or fault: fail closed.
+                    self.client.stop_disable()
+                    result=confirm_shutdown(self.client,read_snapshot(self.client))
+                    result["hold_release_disabled"]=str(exc)
+                    return result
+            self.schedule("Hold release",stop_hold);self.controls();return
         if self.pending_action is not None:
             kind,fn,full=self.pending_action;self.pending_action=None
             if self.cal_busy or (kind!="manual-read" and (self.live is None or (not self.live.get("verified") and kind not in ("Read settings","Diagnostic read")))):
