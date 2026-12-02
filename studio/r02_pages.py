@@ -7,9 +7,9 @@ import csv
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
-from tools.factory_core.factory_tuning import PROFILES,run_trials
+from tools.factory_core.factory_tuning import PROFILES,run_trials,tuning_context
 from . import r02_mode_profiles as modes, native_graph
-from . import preferences, units, r02_native, current_calibration
+from . import preferences, units, r02_native, current_calibration, pid_comparison
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .motion_planner import MotionPlanner
 from .motion_plan import CURVES
@@ -18,7 +18,7 @@ from tools.factory_core.factory_motion import plan_increment
 class NativePages:
     def __init__(self,session):
         self.s=session;self.a=session.app
-        self.frames={};self.fields={};self.editors=[];self.writes=[];self.baseline=None;self.system_baseline=None;self.recommendation=None
+        self.frames={};self.fields={};self.editors=[];self.writes=[];self.baseline=None;self.system_baseline=None;self.recommendation=None;self.trial_report=None;self.trial_context=None
         self.speed=self.a.rate;self.speed.set("1");self.curve=tk.StringVar(value=self.a.ui_preferences["curve"]);self.ramp=tk.StringVar(value=self.a.ui_preferences["ramp"])
         self.decel=tk.StringVar(value="Same")
         self.profile_info=tk.StringVar(value="Motion uses native pulses per auxiliary tick; RPM depends on microsteps and actual timing.")
@@ -247,7 +247,17 @@ class NativePages:
         self.tune=self.button(tune,"Run bounded trials",self.start_tune,True)
         self.button(tune,"Cancel / Disable",session.disable)
         self.use=self.button(tune,"Copy recommended gains to setup",self.use_gains,True)
-        ttk.Label(tune,textvariable=self.trial_info,wraplength=650,justify="left").pack(anchor="w",pady=8)
+        ttk.Label(tune,textvariable=self.trial_info,wraplength=650,justify="left").pack(anchor="w",pady=5)
+        compare=ttk.Frame(tune);compare.pack(fill="x")
+        self.trial_pick=ttk.Combobox(compare,state="disabled",width=29);self.trial_pick.pack(side="left",padx=3)
+        self.trial_direction=ttk.Combobox(compare,values=pid_comparison.DIRECTIONS,state="readonly",width=8);self.trial_direction.current(0);self.trial_direction.pack(side="left",padx=3)
+        self.trial_view=ttk.Combobox(compare,values=pid_comparison.VIEWS,state="readonly",width=20);self.trial_view.current(0);self.trial_view.pack(side="left",padx=3)
+        for picker in (self.trial_pick,self.trial_direction,self.trial_view):picker.bind("<<ComboboxSelected>>",lambda _:self.draw_trials())
+        self.trial_canvas=tk.Canvas(tune,height=170,background="#151a21",highlightthickness=0);self.trial_canvas.pack(fill="x",pady=4)
+        self.trial_canvas.bind("<Configure>",lambda _:self.draw_trials())
+        self.trial_stats=tk.StringVar(value="Measured host response; not control-rate telemetry.")
+        ttk.Label(tune,textvariable=self.trial_stats,wraplength=650).pack(anchor="w")
+        self.trial_export=self.button(tune,"Export trial samples",self.export_trials);self.trial_export.configure(state="disabled")
         cal=self.frames["Calibration"]
         ttk.Label(cal,text="Factory encoder calibration",style="Heading.TLabel").pack(anchor="w")
         ttk.Label(cal,textvariable=self.cal_info,wraplength=650).pack(anchor="w",pady=8)
@@ -493,7 +503,7 @@ class NativePages:
             self.current_read.configure(state="normal" if idle else "disabled")
         if hasattr(self,"tune"):
             self.tune.configure(state="normal" if disabled and ready and self.s.live["data"][0]==2 else "disabled")
-            self.use.configure(state="normal" if disabled and self.recommendation is not None and self.s.live["data"][0]==2 and self.baseline is not None else "disabled")
+            self.use.configure(state="normal" if disabled and ready and self.recommendation_valid() else "disabled")
         if hasattr(self,'cal_start'):
             ext=self.s.live.get('extension') if self.s.live else None
             cal_ok=bool(disabled and ext and self.s.live['data'][0]!=0 and not self.s.live['storage'] and not ext['gates'])
@@ -565,9 +575,18 @@ class NativePages:
         if kind=="Electrical reference":
             self.current_reference.set(r02_native.current_reference_text(result["action_value"]))
         if kind=="PID trial":
-            report=result["action_value"];self.recommendation=report["recommended"]["gains"]
-            rows=["{}  |  score {:.4g}".format(tuple(t["gains"]),t["score"]) for t in report["trials"]]
-            self.trial_info.set("{}\nOriginal gains restored.\nBaseline: {}\nRecommended: {}\n{} trial pairs; lower score is better.\n{}".format(report["reason"],report["baseline"],self.recommendation,len(rows),"\n".join(rows)))
+            report=result["action_value"];self.trial_report=report
+            self.recommendation=report["recommended"]["gains"];self.trial_context=report["context"]
+            self.trial_info.set("{}\nOriginal gains restored. Baseline: {} | Recommended: {}\n{} trial pairs; lower score is better.".format(report["reason"],report["baseline"],self.recommendation,len(report["trials"])))
+            self.trial_pick.configure(values=["{}: {} | {:.3g}".format(i+1,tuple(t["gains"]),t["score"]) for i,t in enumerate(report["trials"])],state="readonly")
+            self.trial_pick.current(next(i for i,t in enumerate(report["trials"]) if t is report["recommended"]))
+            self.trial_export.configure(state="normal");self.draw_trials()
+        elif kind in ("Mode","Calibration","Save system settings") or kind.startswith("Apply "):
+            self.invalidate_trial("Controller configuration changed")
+        if self.recommendation is not None and (not result.get("verified") or result["calibration"] or result["storage"] or data[26] or tuning_context(self.s.full)!=self.trial_context):
+            self.invalidate_trial("Controller configuration or feedback changed")
+        if kind=="Review PID gains":
+            self.copy_reviewed_gains(result)
     def planned_jog_values(self):
         from decimal import Decimal,InvalidOperation
         try:distance=Decimal(self.jog_distance.get())
@@ -902,23 +921,48 @@ class NativePages:
     def read_electrical_reference(self):
         if not self.s.live or self.s.live["data"][25] or self.s.velocity is not None:return
         self.s.action("Electrical reference",r02_native.read_current_reference)
+    def invalidate_trial(self,reason):
+        if self.recommendation is not None:
+            self.recommendation=None;self.trial_context=None
+            self.trial_info.set(reason+"; run fresh trials before copying gains. Previous graphs remain available for review.")
+    def recommendation_valid(self):
+        return bool(self.recommendation is not None and self.trial_context is not None and self.baseline is not None and self.s.live and self.s.live.get("verified") and self.s.live["data"][0]==2 and tuning_context(self.s.full)==self.trial_context)
+    def draw_trials(self):
+        report=self.trial_report;index=self.trial_pick.current()
+        if report is None or index<0:return
+        direction=self.trial_direction.get();view=self.trial_view.get()
+        pid_comparison.draw(self.trial_canvas,report,index,direction,view)
+        base=report["trials"][0][direction.lower()];selected=report["trials"][index][direction.lower()]
+        self.trial_stats.set("RMS error {:.3g}° → {:.3g}° | Overshoot {:.3g}° → {:.3g}° | Settle {:.3g}s → {:.3g}s | Raw RMS demand {:.3g} → {:.3g}".format(base["rms_error"]*360/65536,selected["rms_error"]*360/65536,base["overshoot"]*360/65536,selected["overshoot"]*360/65536,base["settle_s"],selected["settle_s"],base["rms_demand"],selected["rms_demand"]))
+    def export_trials(self):
+        if self.trial_report is None:return
+        path=filedialog.asksaveasfilename(parent=self.a.root,initialfile="pid-trials.csv",defaultextension=".csv",filetypes=[("Trial samples","*.csv")])
+        if not path:return
+        try:
+            with open(path,"w",newline="",encoding="utf-8") as stream:pid_comparison.export(stream,self.trial_report)
+        except OSError as exc:self.a.message.set(str(exc))
     def start_tune(self):
         objective=self.objective.get()
         if self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress),"Run up to nine pairs of 10-degree forward/reverse trials (18 moves)? Confirm unloaded and secured motor, appropriate current-limited supply, clearance and independent cutoff. Disable cancels. Gains are restored, not saved.",True):
-            self.recommendation=None
+            self.recommendation=None;self.trial_report=None;self.trial_context=None
+            self.trial_pick.configure(state="disabled",values=());self.trial_pick.set("");self.trial_canvas.delete("all");self.trial_export.configure(state="disabled")
+            self.trial_stats.set("Measured host response; not control-rate telemetry.")
             self.trial_info.set("Running bounded tuning trials; original gains will be restored.")
             self.s.controls()
     def use_gains(self):
-        if self.recommendation and self.s.live and self.s.live["data"][0]==2 and self.baseline is not None:
-            # The completed tuning operation already supplies a full
-            # restored-settings snapshot. Copy it before overlaying gains.
-            try:values=modes.capture(self.baseline)
-            except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
-            self.mode_checkpoint["UART"]=self.editor_values("UART")
-            self.mode_redo.pop("UART",None)
-            values.update(zip(("Kp raw","Ki raw","Kd raw"),self.recommendation))
-            self.set_editor("UART",values)
-            self.navigate("Motor setup");self.setup_tabs.select(3)
+        if not self.recommendation_valid() or not self.s.ready() or not self.s.live["inhibit"] or self.s.live["data"][24]:return
+        if not self.confirm_replace("UART"):return
+        self.s.action("Review PID gains",lambda c:None,full=True)
+    def copy_reviewed_gains(self,result):
+        if not self.recommendation_valid() or len(result["data"])!=len(FIELDS) or not result["inhibit"] or result["data"][24] or result["data"][25] or result["owner"]!=1:
+            self.invalidate_trial("Fresh readback does not match the tested configuration");return
+        try:values=modes.capture(self.baseline)
+        except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
+        self.mode_checkpoint["UART"]=self.editor_values("UART")
+        self.mode_redo.pop("UART",None)
+        values.update(zip(("Kp raw","Ki raw","Kd raw"),self.recommendation))
+        self.set_editor("UART",values)
+        self.navigate("Motor setup");self.setup_tabs.select(3)
     def close(self):
         if self.current_cal_window is not None and self.current_cal_window.winfo_exists():self.current_cal_window.destroy()
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()

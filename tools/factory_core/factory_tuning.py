@@ -32,6 +32,14 @@ def expected_increment(degrees,geometry,microsteps):
     magnitude=(count*scale+geometry//2)//geometry
     return count,magnitude if args[0]&128 else -magnitude
 
+# Settings that affect the native trial, not changing telemetry.
+CONTEXT_FIELDS=(0,3,4,5,6,7,8,11,12,13,14,19,21,22,23,34,35,36,37)
+METRICS=("rms_error","overshoot","settle_s","rms_demand","samples")
+def tuning_context(data):
+    try:values=tuple(data[i] for i in CONTEXT_FIELDS)
+    except (KeyError,IndexError,TypeError):return None
+    return values if all(type(v) is int for v in values) else None
+
 def candidates(gains):
     if len(gains)!=3 or any(type(v) is not int or not 0<=v<=65535 for v in gains) or not gains[0]:
         raise ValueError("Need valid nonzero factory Kp and native PID gains")
@@ -105,7 +113,7 @@ def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
             "overshoot":max(0,max(direction*(r[3]-target) for r in rows)),
             "settle_s":max(0,stable_since-idle_since),
             "rms_demand":math.sqrt(sum(r[2]**2 for r in rows)/len(rows)),
-            "samples":len(rows)}
+            "samples":len(rows),"trace":rows,"target":target}
 
 def run_trials(c,profile,cancel,measure_move=measure,progress=None):
     if profile not in PROFILES:raise ValueError("Unknown tuning objective")
@@ -118,6 +126,8 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
     if not 0<=data[4]<=2400 or not 0<data[13]<=1200:
         raise ValueError("Need a valid stored OPEN Ma setting and nonzero PWM command")
     baseline=tuple(data[i] for i in (21,22,23))
+    context=tuning_context(data)
+    if context is None:raise ValueError("Incomplete native tuning configuration")
     trials=[]
     options=list(candidates(baseline))
     max_trials=len(options)+2
@@ -128,6 +138,10 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
         if progress:progress("PID trial "+str(index+1),index,max_trials)
         if cancel.is_set():raise RuntimeError("Tuning cancelled")
         try:
+            before=encoder_position(c)
+            if reference is None:reference=before
+            if abs(delta48(before,reference))>364:
+                raise RuntimeError("Starting position drifted while released; no additional enable or movement")
             c.stage_trial_gains(gains)
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             if not c.release_inhibit(cancel):raise RuntimeError("Trial enable not confirmed")
@@ -144,7 +158,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
                 raise RuntimeError("Trial did not return to its starting position")
             if tuple(c.query(i) for i in (21,22,23))!=gains:
                 raise RuntimeError("PID gains changed during trial")
-            trial={"gains":gains,"metrics":{k:(forward[k]+reverse[k])/2 for k in forward},
+            trial={"gains":gains,"metrics":{k:(forward[k]+reverse[k])/2 for k in METRICS},
                    "forward":forward,"reverse":reverse}
             trial["score"]=trial_score(trial,profile)
             trials.append(trial)
@@ -173,4 +187,4 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
             else:reason="Candidate improvement did not repeat; keep original gains"
     if progress:progress("PID trials complete",max_trials,max_trials)
     return {"baseline":baseline,"trials":trials,"recommended":recommendation,
-            "reason":reason,"objective":profile}
+            "reason":reason,"objective":profile,"context":context}

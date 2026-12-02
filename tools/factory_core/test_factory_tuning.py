@@ -1,6 +1,6 @@
 import threading
 import unittest
-from factory_tuning import candidates,choose,run_trials,measure,expected_increment,delta48
+from factory_tuning import candidates,choose,run_trials,measure,expected_increment,delta48,tuning_context
 
 class Fake:
     def __init__(self):
@@ -34,6 +34,7 @@ class Tuning(unittest.TestCase):
         self.assertIn("confirmed",r["reason"])
         self.assertEqual(r["trials"][-1]["gains"],r["recommended"]["gains"])
         self.assertEqual(c.gains,c.saved);self.assertFalse(c.enabled or c.active)
+        self.assertEqual(r["context"],tuning_context(c.report()))
     def test_independent_candidates_and_zero_terms(self):
         base=(1638,1,1638)
         for item in candidates(base)[1:]:
@@ -108,6 +109,8 @@ class Tuning(unittest.TestCase):
             m=measure(c,angle,threading.Event(),c.clock,c.sleep)
             self.assertEqual(m["rms_error"],30)
             self.assertGreater(m["samples"],5)
+            self.assertEqual(len(m["trace"]),m["samples"])
+            self.assertEqual(m["target"],expected_increment(angle,25,16)[1])
         for kind in ("fault","wrong","demand"):
             c=Sample(kind)
             with self.assertRaises(RuntimeError):measure(c,10,threading.Event(),c.clock,c.sleep)
@@ -121,6 +124,23 @@ class Tuning(unittest.TestCase):
                 self.assertEqual(expected_increment(-10,geom,micro),(p,-target))
         self.assertEqual(delta48(10,(1<<48)-10),20)
         self.assertEqual(delta48((1<<48)-10,10),-20)
+    def test_drift_before_reenable(self):
+        class Drift(Fake):
+            def __init__(self):super().__init__();self.enables=0
+            def release_inhibit(self,cancel=None):self.enables+=1;return super().release_inhibit(cancel)
+            def inhibit(self):
+                super().inhibit()
+                if self.moves:self.data[38]=500
+        c=Drift()
+        with self.assertRaisesRegex(RuntimeError,"drifted while released"):
+            run_trials(c,"Balanced",threading.Event(),response)
+        self.assertEqual(c.enables,1)
+        self.assertEqual(c.moves,[10,-10])
+    def test_context_missing_or_changed(self):
+        c=Fake();before=tuning_context(c.report())
+        c.data[3]=16
+        self.assertNotEqual(before,tuning_context(c.report()))
+        self.assertIsNone(tuning_context({0:2}))
     def test_invalid_baseline(self):
         c=Fake();c.data[35]=0
         with self.assertRaises(ValueError):run_trials(c,"Balanced",threading.Event(),response)

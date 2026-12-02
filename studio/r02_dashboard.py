@@ -463,6 +463,7 @@ class NativeDashboard:
     def render(self,result):
         a=self.app
         if result.get('cal_busy'):
+            self.pages.invalidate_trial('Calibration changed the reference')
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
             self.cal_busy=True;self.pages.knots=[];self.pages.draw_knots();self.live=None;self.previous=None;self.position=self.speed=None;self.origin=self.target=None
             self.failures=0;self.next_poll=time.monotonic()+.4
@@ -578,6 +579,7 @@ class NativeDashboard:
         # acknowledgement was lost. A recovered link needs a complete fresh
         # baseline, not just the previous values plus live telemetry.
         self.first=True;self.pages.baseline=None;self.pages.system_baseline=None
+        self.pages.invalidate_trial('Serial link became uncertain')
         self.pending_action=None
         self.timing.clear();self.pages.planner.clear_confirmed_timing()
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
@@ -651,7 +653,7 @@ class NativeDashboard:
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
                 elif kind=="Enable" and not result.get("action_value"):self.app.message.set("PC inhibit released; motor not enabled. Check native EN input and drive status.")
-                elif kind not in ("open","poll","Move","manual-read") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
+                elif kind not in ("open","poll","Move","manual-read","Review PID gains") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
             except SnapshotCancelled as exc:
                 if kind!="poll" or not (self.pending_action or self.disable_pending or self.close_pending):
                     self.unknown(exc)
