@@ -103,6 +103,40 @@ jobs:
           path: factory-core-artifacts/
           if-no-files-found: error
           retention-days: 30
+      - name: Qualify independent ramps in disposable target (not published)
+        continue-on-error: true
+        run: |
+          set -eu
+          src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
+          mkdir -p asymmetric-qualification research-results
+          # Copy only after production artifacts have been generated and uploaded.
+          tar --exclude=build -cf - -C "$src" . | tar -xf - -C asymmetric-qualification
+          set +e
+          (
+            set -eu
+            python3 tools/factory_core/qualify_asymmetric_target.py "$PWD/asymmetric-qualification"
+            python3 tools/factory_core/check_factory_source.py "$PWD/factory-pristine" "$PWD/asymmetric-qualification/factory"
+            cmake -S "$PWD/asymmetric-qualification" -B "$PWD/asymmetric-qualification/build/compare" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
+            cmake --build "$PWD/asymmetric-qualification/build/compare"
+            cmake --build "$PWD/asymmetric-qualification/build/compare" --target verify
+            python3 tools/factory_core/compare_factory_control.py "$PWD/asymmetric-qualification" "$PWD/factory-reference/build/compare/servo42c.elf" "$PWD/asymmetric-qualification/build/compare/servo42c.elf" --stock-prefix factory-upstream/assembly/build/reference.bin
+          ) > research-results/asymmetric-target.log 2>&1
+          result=$?
+          cat research-results/asymmetric-target.log
+          printf '%s\n' "$result" > research-results/exit-status.txt
+          if [ -f asymmetric-qualification/build/compare/build_report.json ]; then
+            cp asymmetric-qualification/build/compare/build_report.json research-results/
+          fi
+          # Logs and size evidence only; never upload the research HEX.
+          exit "$result"
+      - name: Upload independent-ramp qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asymmetric-target-evidence-${{ github.sha }}
+          path: research-results/
+          if-no-files-found: ignore
+          retention-days: 30
   studio-tests:
     runs-on: ubuntu-latest
     steps:
