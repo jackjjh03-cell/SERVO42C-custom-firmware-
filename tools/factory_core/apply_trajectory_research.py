@@ -766,7 +766,18 @@ uint32_t factory_read_encoder(void) {
  # A genuine SPI timeout must deassert CS even on an OPEN motor.
  # Closed-loop fault shuts the gates and cannot be mistaken for a
  # successfully enabled drive after refresh. Peripheral status is modeled.
- spi=VM(flash,ins,bytearray(8192),{0x40000808:0})
+ class FaultVM(VM):
+  def step(self,p):
+   # The upstream interpreter is sequential; model the architectural
+   # barriers and interrupt mask as explicit instruction checkpoints.
+   if p in self.ins:
+    size,op,arg=self.ins[p]
+    if op in ('dsb','isb','dmb','cpsid'):
+     self.barriers.append(op);return p+size
+   return super().step(p)
+  def __init__(self,*args,**kwargs):
+   super().__init__(*args,**kwargs);self.barriers=[]
+ spi=FaultVM(flash,ins,bytearray(8192),{0x40000808:0})
  spi.ram[0x735]=0
  spi.execute(addr('factory_read_encoder'))
  assert spi.mmio[0x40000804]==1 and spi.ram[0x620]==0
@@ -798,6 +809,18 @@ uint32_t factory_read_encoder(void) {
   assert good.r[0]==angle and good.ram[0x620]==0 and not good.rx
   assert good.tx==[0x83,0x55,0x84,0xa0] and good.mmio[0x40000804]==1
  print('PASS: compiled encoder SPI success path preserves transaction order and 14-bit angle, including zero.')
+ # CPU exception vectors must shut down actual gates before halting.
+ for entry in ('hardfault_handler','default_handler'):
+  trap=FaultVM(flash,ins,bytearray(8192),{a0:0x1000 for a0 in gates})
+  for a0 in compares:trap.mmio[a0]=100
+  try:trap.execute(addr(entry),limit=1000)
+  except AssertionError as exc:assert exc.args[0][0]=='instruction limit',exc
+  else:raise AssertionError('exception handler returned')
+  assert 'cpsid' in trap.barriers
+  assert all(not(trap.mmio[a0]&0x1000) for a0 in gates)
+  assert all((trap.mmio[a0]&65535)==1200 for a0 in compares)
+ print('PASS: compiled CPU exception vectors mask interrupts, clear gates and neutralize compares before halting.')
+
 
 """)
         return
