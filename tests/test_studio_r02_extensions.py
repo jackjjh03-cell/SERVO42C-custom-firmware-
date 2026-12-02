@@ -26,6 +26,39 @@ class Client:
         return 1
 
 class ExtensionTests(unittest.TestCase):
+    def test_optional_position_timestamp(self):
+        c=Client()
+        result=read_snapshot(c)
+        self.assertIsNotNone(result["pulse_stamp"])
+        self.assertLessEqual(result["pulse_stamp"],result["received"])
+        original=c.query
+        def fail(i):
+            if i==28:raise IOError("pulse timeout")
+            return original(i)
+        c.query=fail
+        result=read_snapshot(c)
+        self.assertIsNone(result["pulse_stamp"])
+        self.assertIsNone(result["data"][28])
+    def test_current_reference(self):
+        c=Client()
+        self.assertIsNone(n.read_current_reference(c))
+        class Electrical(Client):
+            def exchange(self,op,args,count):
+                if op==0x8d and args[0] in (0xe8,0xe9,0xea,0xeb):
+                    return {0xe8:0x43555231,0xe9:2048,0xea:2050,0xeb:1800}[args[0]]
+                return super().exchange(op,args,count)
+            def query(self,i):
+                return {42:1900,43:2200}.get(i,super().query(i))
+        c=Electrical()
+        value=n.read_current_reference(c)
+        self.assertTrue(value["valid"])
+        self.assertEqual((value["difference1"],value["difference2"]),(148,-150))
+        self.assertIn("148 / -150 counts",n.current_reference_text(value))
+        self.assertEqual(c.writes,[])
+        c.query=lambda i:65535
+        value=n.read_current_reference(c)
+        self.assertFalse(value["valid"]);self.assertIsNone(value["difference1"])
+        self.assertEqual(c.writes,[])
     def test_calibration(self):
         c=Client();c.inhibited=True;c.gates=0
         n.start_calibration(c,Event());self.assertEqual(c.writes,[(0x8e,[5])]);self.assertTrue(read_snapshot(c)['cal_busy'])

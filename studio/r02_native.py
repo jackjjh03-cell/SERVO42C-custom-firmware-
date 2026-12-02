@@ -11,6 +11,33 @@ def read_extension(c):
     return dict(cal_state=state,cal_progress=progress,gates=gates)
 
 
+def read_current_reference(c):
+    """One explicit diagnostic read; never change current, output or settings."""
+    if c.exchange(0x8d,[0xe8],4)!=0x43555231:return None
+    offset1=c.exchange(0x8d,[0xe9],4)
+    offset2=c.exchange(0x8d,[0xea],4)
+    supply=c.exchange(0x8d,[0xeb],4)
+    raw1=c.query(42);raw2=c.query(43)
+    # Startup offsets are validated by the original factory code against
+    # 1861..2234. ADC samples are unsigned 12-bit, not current in mA.
+    valid=all(type(x) is int and 1861<=x<=2234 for x in (offset1,offset2))
+    valid=valid and all(type(x) is int and 0<=x<=4095 for x in (raw1,raw2,supply))
+    return dict(offset1=offset1,offset2=offset2,supply=supply,adc1=raw1,adc2=raw2,
+                difference1=offset1-raw1 if valid else None,
+                difference2=offset2-raw2 if valid else None,valid=valid)
+
+def current_reference_text(value):
+    if value is None:return "Electrical reference readback unavailable on this firmware."
+    lines=["Startup offset ADC1: {}".format(value["offset1"]),
+           "Startup offset ADC2: {}".format(value["offset2"]),
+           "Sample ADC1 / ADC2: {} / {}".format(value["adc1"],value["adc2"]),
+           "Supply-scale ADC: {}".format(value["supply"])]
+    if value["valid"]:
+        lines.append("Offset minus ADC1 / ADC2: {} / {} counts".format(value["difference1"],value["difference2"]))
+    else:lines.append("Invalid or uninitialized ADC reference; no difference calculated.")
+    lines.append("Sequential diagnostic reads, not simultaneous winding current measurements. Disabled-drive samples may be stale.")
+    return "\n".join(lines)
+
 def put16(c,op,value):
     value&=65535
     if c.exchange(op,[value>>8,value&255],1)!=1:raise IOError('Native command rejected; not retransmitted')
@@ -83,7 +110,7 @@ def parse_diagnostic(text):
     if len((words[1][2:] if words[1].lower().startswith("0x") else words[1]))>2:raise ValueError("Selector must be one byte")
     try:selector=int(words[1],16)
     except ValueError:raise ValueError("Selector must be hexadecimal")
-    if selector not in set(range(45))|{0xed,0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf9,0xfa,0xfb,0xfc,0xfd,0xfe}:
+    if selector not in set(range(45))|{0xe8,0xe9,0xea,0xeb,0xec,0xed,0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf9,0xfa,0xfb,0xfc,0xfd,0xfe}:
         raise ValueError("Unsupported native diagnostic selector")
     return selector
 

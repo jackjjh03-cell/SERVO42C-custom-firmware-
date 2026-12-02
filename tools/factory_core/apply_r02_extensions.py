@@ -107,12 +107,19 @@ __attribute__((used,noinline)) void studio_abort_lease(void){
     r('sysinfo.c','    if(index==0xf1u){','''    if(index==0xf0u){extern volatile uint16_t studio_lease_left;return studio_lease_left;}
     if(index==0xefu){extern volatile int16_t studio_torque_command;return (uint16_t)studio_torque_command;}
     if(index==0xeeu){extern volatile uint16_t studio_lease_ticks;return studio_lease_ticks;}
+    if(index==0xe8u)return 0x43555231u; /* CUR1: read-only electrical references */
+    if(index==0xe9u)return RAM32(WORK_RAM(WS_ADC_OFFSET_CHANNEL_1));
+    if(index==0xeau)return RAM32(WORK_RAM(WS_ADC_OFFSET_CHANNEL_2));
+    if(index==0xebu)return RAM32(WORK_RAM(WS_ADC_DMA_SAMPLE_RAW));
     if(index==0xedu)return 0x52303232u;
     if(index==0xf5u){extern volatile uint16_t studio_cal_progress;return studio_cal_progress;}
     if(index==0xf6u)return !!(RAM32(0x40000c30u)&0x1000u)|((!!(RAM32(0x40000d30u)&0x1000u))<<1);
     if(index==0xf1u){''')
     t='tools/test_sysinfo.py'
     replace(root,t,"  if idx==0xf1:want=w.ram[syms['studio_cal_state']-BASE]", """  if idx==0xf1:want=w.ram[syms['studio_cal_state']-BASE]
+  if idx==0xe8:want=0x43555231
+  for selector,offset in ((0xe9,0x6e8),(0xea,0x6e4),(0xeb,0x8e0)):
+   if idx==selector:want=int.from_bytes(w.ram[offset:offset+4],'little')
   if idx==0xed:want=0x52303232
   if idx==0xf6:want=0
   for selector,name in ((0xf0,'studio_lease_left'),(0xef,'studio_torque_command'),(0xee,'studio_lease_ticks'),(0xf5,'studio_cal_progress')):

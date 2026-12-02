@@ -86,9 +86,7 @@ def read_snapshot(client,full=False,cancel=None):
     data={};pulse_stamp=None
     for i in fields:
         if i in OPTIONAL_FIELDS:continue
-        if i==28:
-            before=time.monotonic();data[i]=query(i);pulse_stamp=(before+time.monotonic())/2
-        else:data[i]=query(i)
+        data[i]=query(i)
     def optional_status(name,selector):
         try:
             value=exchange(0x8d,[selector],4)
@@ -114,7 +112,10 @@ def read_snapshot(client,full=False,cancel=None):
     if invalid:raise IOError("Invalid R02 readback: "+", ".join("{}={}".format(k,v) for k,v in invalid.items()))
     for i in fields:
         if i not in OPTIONAL_FIELDS:continue
-        try:data[i]=query(i)
+        try:
+            if i==28:
+                before=time.monotonic();data[i]=query(i);pulse_stamp=(before+time.monotonic())/2
+            else:data[i]=query(i)
         except (IOError,ValueError) as exc:
             data[i]=None;warnings.append(FIELDS[i]+": "+str(exc))
     check()
@@ -747,6 +748,8 @@ class NativeDashboard:
         lines.extend(FIELDS[i]+": "+show(i,v) for i,v in sorted(self.full.items()))
         if self.cached:
             lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"])))
+        if hasattr(self.pages,"current_reference"):
+            lines.extend(("", "Last explicit electrical reference capture (may be stale):",self.pages.current_reference.get()))
         if self.client is not None and hasattr(self.client,"traffic_text"):
             lines.extend(("", "Recent native writes and errors (bounded history):",self.client.traffic_text(),
                           "", "Last 40 raw traffic records:", "\n".join(self.client.traffic_text(True).splitlines()[-40:])))

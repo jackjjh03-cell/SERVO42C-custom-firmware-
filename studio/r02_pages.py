@@ -9,7 +9,7 @@ from tkinter import ttk,filedialog,messagebox,simpledialog
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
 from tools.factory_core.factory_tuning import PROFILES,run_trials
 from . import r02_mode_profiles as modes, native_graph
-from . import preferences, units
+from . import preferences, units, r02_native
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .motion_planner import MotionPlanner
 from .motion_plan import CURVES
@@ -267,6 +267,10 @@ class NativePages:
         ttk.Label(phase,text="Native current feedback and electrical phase",style="Heading.TLabel").pack(anchor="w")
         ttk.Label(phase,textvariable=self.phase_info,wraplength=650,justify="left").pack(anchor="w",pady=8)
         self.button(phase,"Export samples",session.export)
+        self.current_reference=tk.StringVar(value="No electrical reference captured.")
+        self.current_read=self.button(phase,"Read electrical reference",self.read_electrical_reference)
+        ttk.Label(phase,textvariable=self.current_reference,wraplength=650,justify="left").pack(anchor="w",pady=6)
+        ttk.Label(phase,text="For current calibration, compare offset-corrected ADC counts with independently measured winding current. Never infer amperes from the stored Ma setting or raw torque command.",wraplength=650).pack(anchor="w")
         diag=self.frames["Diagnostics"]
         ttk.Label(diag,text="Controller diagnostics",style="Heading.TLabel").pack(anchor="w")
         buttons=ttk.Frame(diag);buttons.pack(fill="x")
@@ -446,6 +450,9 @@ class NativePages:
             self.mode_switch[name].configure(state="normal" if disabled and not active else "disabled")
             self.mode_capture[name].configure(state="normal" if online and active and self.s.velocity is None else "disabled")
             self.update_mode_status(name)
+        if hasattr(self,"current_read"):
+            idle=bool(online and self.s.live and self.s.live.get("verified") and self.s.live["data"][25]==0 and self.s.velocity is None and self.s.available())
+            self.current_read.configure(state="normal" if idle else "disabled")
         if hasattr(self,"tune"):
             self.tune.configure(state="normal" if disabled and ready and self.s.live["data"][0]==2 else "disabled")
             self.use.configure(state="normal" if disabled and self.recommendation is not None and self.s.live["data"][0]==2 and self.baseline is not None else "disabled")
@@ -517,6 +524,8 @@ class NativePages:
         self.planner.refresh_if_changed()
         self.phase_info.set("Current feedback 1: {} raw\nCurrent feedback 2: {} raw\nElectrical phase: {} / 1024\nNative closed-loop demand: {} raw\nStored OPEN Ma: {} (not measured current)".format(show(42,data[42]),show(43,data[43]),data[44],show(32,data[32]),data[4]))
         self.details.set("PC inhibit: {} | Storage fault: {} | Calibration fault: {}".format(result["inhibit"],result["storage"],result["calibration"]))
+        if kind=="Electrical reference":
+            self.current_reference.set(r02_native.current_reference_text(result["action_value"]))
         if kind=="PID trial":
             report=result["action_value"];self.recommendation=report["recommended"]["gains"]
             rows=["{}  |  score {:.4g}".format(tuple(t["gains"]),t["score"]) for t in report["trials"]]
@@ -852,6 +861,9 @@ class NativePages:
             with open(path,"w",encoding="utf-8") as stream:stream.write(content)
             self.a.message.set(name+" editor profile exported.")
         except OSError as exc:self.a.message.set(str(exc))
+    def read_electrical_reference(self):
+        if not self.s.live or self.s.live["data"][25] or self.s.velocity is not None:return
+        self.s.action("Electrical reference",r02_native.read_current_reference)
     def start_tune(self):
         objective=self.objective.get()
         if self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress),"Run up to nine pairs of 10-degree forward/reverse trials (18 moves)? Confirm unloaded and secured motor, appropriate current-limited supply, clearance and independent cutoff. Disable cancels. Gains are restored, not saved.",True):
