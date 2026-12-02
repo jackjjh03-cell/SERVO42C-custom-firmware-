@@ -1,5 +1,5 @@
 import unittest
-from studio.r02_dashboard import read_snapshot, signed32, package_build_info, SnapshotCancelled
+from studio.r02_dashboard import read_snapshot, signed32, package_build_info, SnapshotCancelled, confirm_shutdown
 from threading import Event
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -106,6 +106,28 @@ class R02Tests(unittest.TestCase):
             self.assertFalse(c.writes)
         c.exchange=original
         self.assertTrue(read_snapshot(c)["verified"])
+    def test_shutdown_requires_native_gate_and_idle_confirmation(self):
+        from test_studio_r02_extensions import Client
+        c=Client()
+        c.rework=True
+        good={"extension":{"gates":0},"inhibit":1,"data":{24:0,25:0}}
+        self.assertIs(confirm_shutdown(c,good),good)
+        for changes,label in (
+            ({"extension":None},"readback unavailable"),
+            ({"extension":{"gates":3}},"gate shutdown not confirmed"),
+            ({"extension":{}}, "gate shutdown not confirmed"),
+            ({"cal_busy":True},"Calibration cancellation"),
+            ({"inhibit":None},"motion stop not confirmed"),
+            ({"data":{24:1,25:0}},"motion stop not confirmed"),
+            ({"data":{24:0,25:2}},"motion stop not confirmed"),
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(IOError,label):
+                    confirm_shutdown(c,dict(good,**changes))
+        # The legacy ABI has no native gate extension. Its confirmed logical
+        # output and idle readbacks remain sufficient for that interface.
+        legacy=dict(good,extension=None)
+        self.assertIs(confirm_shutdown(Fake(),legacy),legacy)
     def test_bad_readback(self):
         c=Fake();c.bad=True
         self.assertFalse(read_snapshot(c)["verified"])
