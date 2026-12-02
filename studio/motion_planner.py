@@ -56,7 +56,7 @@ class MotionPlanner:
         self.decel_note=tk.StringVar(value="")
         ttk.Label(decel_row,textvariable=self.decel_note,wraplength=300).pack(side="left",padx=4)
         physical=ttk.LabelFrame(self.native_box,text="RPM conversion (bench-confirmed timing)",padding=4);physical.pack(fill="x",pady=3)
-        self.confirmed_hz=None;self.confirmed_geometry=None
+        self.confirmed_hz=None;self.confirmed_geometry=None;self.timing_generation=0
         self.physical_axes=tk.BooleanVar(value=False)
         self.confirmed_note=tk.StringVar(value="No confirmed timing; native controls remain available.")
         self.request_rpm=tk.StringVar(value="")
@@ -184,18 +184,22 @@ class MotionPlanner:
         if not live or not live.get("verified"):return None
         return (live["data"].get(11),self.pages.s.full.get(3))
     def clear_confirmed_timing(self):
+        self.timing_generation+=1
         self.confirmed_hz=None;self.confirmed_geometry=None
         self.confirmed_note.set("No confirmed timing; native controls remain available.")
-        self.convert_button.configure(state="disabled")
+        self.convert_button.configure(state="disabled");self.design_convert.configure(state="disabled")
         self.physical_axes.set(False);self.physical_toggle.configure(state="disabled")
     def confirm_timing(self):
         if not self.can_apply() or self.geometry() is None:return
+        original_geometry=self.geometry();generation=self.timing_generation;client=self.pages.s.client
         estimate=self.pages.s.timing.estimate
         observed="" if estimate is None else "\\nPassive estimate: {:.2f} Hz (not independently verified).".format(estimate["hz"])
         hz=simpledialog.askfloat("Confirm native timer frequency","Enter independently measured auxiliary timer frequency in Hz."+observed,parent=self.frame,minvalue=.001,maxvalue=20000)
         if hz is None:return
-        if not valid_frequency(hz) or not self.can_apply():
+        if (not valid_frequency(hz) or not self.can_apply() or generation!=self.timing_generation or
+                client is not self.pages.s.client or original_geometry!=self.geometry()):
             self.clear_confirmed_timing();self.confirmed_note.set("Invalid or stale timing measurement.");self.draw();return
+        estimate=self.pages.s.timing.estimate
         if estimate and abs(hz-estimate["hz"])>.1*estimate["hz"]:
             self.clear_confirmed_timing();self.confirmed_note.set("Measurement differs from passive estimate by more than 10%; investigate timing first.");self.draw();return
         self.confirmed_hz=hz;self.confirmed_geometry=self.geometry()
@@ -270,7 +274,7 @@ class MotionPlanner:
             values=design_to_native(self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get(),
                                     *self.confirmed_geometry,self.confirmed_hz,self.pages.independent_ramps())
         except (ValueError,TypeError,ArithmeticError) as exc:self.design_conversion_note.set(str(exc));return
-        detail="Native rate {} | accel 2^{} / decel 2^{} ticks | actual quantized peak {:.4g} RPM | {:.4g} s | factory-scaled travel {:.5g} rev. Weighted ramp envelopes {:.4g} / {:.4g} RPM/s, not instantaneous pulse acceleration or measured motion. Review and Apply; no command sent.".format(values["rate"],values["ramp"],values["decel"],values["peak_rpm"],values["seconds"],values["target_rev"],values["accel_envelope"],values["decel_envelope"])
+        detail="Native rate {} | accel 2^{} / decel 2^{} ticks | actual quantized peak {:.4g} RPM | {:.4g} s | factory-scaled travel {:.5g} rev (quantization error {:+.6g} rev). Weighted ramp envelopes {:.4g} / {:.4g} RPM/s, not instantaneous pulse acceleration or measured motion. Review and Apply; no command sent.".format(values["rate"],values["ramp"],values["decel"],values["peak_rpm"],values["seconds"],values["target_rev"],values["distance_error_rev"],values["accel_envelope"],values["decel_envelope"])
         self.kind.set("Native preview");self.preset_name.set("")
         self.set_preset({key:values[key] for key in ("distance","rate","curve","ramp","decel")})
         self.physical_axes.set(True);self.draw();self.preset_note.set(detail)

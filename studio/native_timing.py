@@ -2,8 +2,8 @@
 from collections import deque
 from statistics import median
 import math
-from decimal import Decimal, InvalidOperation, ROUND_FLOOR
-from tools.factory_core.factory_motion import native_pulse_scale,plan_increment
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
+from tools.factory_core.factory_motion import native_pulse_scale,pulses_per_revolution
 from .motion_plan import native_plan
 
 class TimingObservation:
@@ -100,11 +100,17 @@ def design_to_native(distance_rev,rpm,accel,decel,curve,geometry,microsteps,hz,i
         raise ValueError("Confirmed timing and a supported curve are required")
     if not all(type(v) in (int,float) and math.isfinite(v) and v>0 for v in (distance_rev,rpm,accel,decel)):
         raise ValueError("Positive finite design values are required")
-    degrees=distance_rev*360
-    if not .001<=degrees<=360 or rpm>1000:
+    if not .001<=distance_rev*360<=360 or rpm>1000:
         raise ValueError("Native design conversion supports 0.001–360 degrees and at most 1000 RPM")
-    _,count=plan_increment(degrees,geometry,microsteps,1)
-    unit=60*hz*native_pulse_scale(geometry,microsteps)/(geometry*65536)
+    scale=native_pulse_scale(geometry,microsteps)
+    ppr=pulses_per_revolution(geometry,microsteps)
+    # Convert physical travel using the factory integer pulse scale, then
+    # translate that exact pulse count into the existing native angle input.
+    count=int((Decimal(str(distance_rev))*65536*geometry/scale).to_integral_value(rounding=ROUND_HALF_UP))
+    if not 1<=count<=ppr:
+        raise ValueError("Physical distance is not representable within one native revolution")
+    degrees=float(Decimal(count)*360/ppr)
+    unit=60*hz*scale/(geometry*65536)
     max_rate=min(127,math.floor(rpm/unit+1e-12))
     if max_rate<1:raise ValueError("Requested RPM is below one native pulse per tick")
     # Native midpoint weights and their largest increment, including
@@ -137,8 +143,9 @@ def design_to_native(distance_rev,rpm,accel,decel,curve,geometry,microsteps,hz,i
     if best is None:raise ValueError("Requested ramp ceilings cannot be represented by the native exponents at this timing")
     _,rate,up,down,a,b=best
     plan=native_plan(degrees,geometry,microsteps,rate,curve,up,down)
+    if plan["pulses"]!=count:raise ValueError("Native distance encoding changed pulse count")
     summary=physical_summary(plan,hz)
     if summary["peak_rpm"]>rpm+1e-9:raise ValueError("Quantized peak exceeds requested RPM")
     return {"distance":degrees,"rate":rate,"curve":curve,"ramp":up,"decel":down,
             "peak_rpm":summary["peak_rpm"],"seconds":summary["seconds"],"accel_envelope":a,"decel_envelope":b,
-            "target_rev":plan["target_revolutions"]}
+            "target_rev":plan["target_revolutions"],"distance_error_rev":plan["target_revolutions"]-distance_rev}

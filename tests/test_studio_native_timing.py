@@ -82,3 +82,17 @@ class TimingTests(unittest.TestCase):
                 self.assertAlmostEqual(v["seconds"],p["ticks"]/500)
         for distance,rpm,a,b in ((2,60,300,150),(.25,1,300,150),(.25,60,.000001,.000001)):
             with self.assertRaises(ValueError):design_to_native(distance,rpm,a,b,"Trapezoid",25,16,500,True)
+
+    def test_physical_design_distance_uses_factory_scale(self):
+        from tools.factory_core.factory_motion import native_pulse_scale
+        for geometry in (25,50):
+            for micro in (3,37,127,255):
+                scale=native_pulse_scale(geometry,micro)
+                for curve in ("Trapezoid","S-curve"):
+                    v=design_to_native(.75,120,1000,800,curve,geometry,micro,500,True)
+                    p=native_plan(v["distance"],geometry,micro,v["rate"],curve,v["ramp"],v["decel"])
+                    self.assertLessEqual(abs(p["target_revolutions"]-.75),scale/(2*geometry*65536)+1e-12)
+                    self.assertAlmostEqual(v["distance_error_rev"],p["target_revolutions"]-.75)
+                    self.assertLessEqual(v["peak_rpm"],120)
+        with self.assertRaisesRegex(ValueError,"not representable"):
+            design_to_native(1,120,1000,800,"Trapezoid",25,255,500,True)
