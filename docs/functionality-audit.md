@@ -41,3 +41,7 @@ Baseline `f63e7f9f582949a0211bc19f3100480f07606cf0`. Studio-only: inline Dashboa
 ### Planner-to-UART packet and scheduler parity audit
 
 Baseline `0d830e135b2df0add1b6449ec06078403eed02b8`. No firmware source changes. Default UART Jog is planned distance (10 degrees, rate 1 at session start); timed lease remains explicit. GUI regression now invokes the real FactoryClient finite-command implementation over a mock transport, checks exact A6 and FD bytes for two different graph configurations, verifies reverse/forward direction and no writes on Apply, then exercises the original timed path. A separate Linux regression compiles the same C profile module used by the firmware and compares each shaped tick against Studio's Python graph model, not just the total. Native compiled ISR/command tests and factory-control comparison remain required by CI. The graph is commanded pulse progression, not measured rotor motion; constant-rate final timing depends on original completion logic. Physical motion and tick duration still require bench validation.
+
+### Motion input admission
+
+Baseline `927a3aea64f6a3175fbcdf8b5c522c05fb497f58`. Local Dashboard validation checks native limits and geometry-dependent pulse quantization before jog dispatch. Invalid inputs disable direction buttons immediately; the serial worker still independently validates the native request before sending it. Regression covers zero-pulse distance and out-of-range speed, with no UART writes. No firmware source changed. Hardware-dependent operating limits remain to be established.

@@ -224,6 +224,16 @@ def main():
         assert a.dashboard_enable.cget("text")=="Release motor" and not c.inhibited
         a.native.move_steps(1);wait(lambda:c.writes[-1]==(0xfd,[133,0,0,3,32]) and a.native.future is None)
         assert c.profile==0x0204
+        # Bad edits must block jog buttons and direct dispatch, without UART writes.
+        before=list(c.writes)
+        pages.jog_distance.set("0.00001");root.update()
+        assert str(a.dashboard_forward.cget("state"))=="disabled"
+        a.native.move_steps(1);assert c.writes==before
+        pages.jog_distance.set("90");a.rate.set("128");root.update()
+        assert str(a.dashboard_forward.cget("state"))=="disabled"
+        a.native.move_steps(-1);assert c.writes==before
+        a.rate.set("5");root.update()
+        assert str(a.dashboard_forward.cget("state"))=="normal"
         # Change the graph, then prove the next jog uses all new values.
         a.open_motion_planner();root.update()
         planner.native_distance.set(45);planner.native_rate.set(3);planner.native_ramp.set(2);planner.native_curve.set("Trapezoid")

@@ -245,7 +245,8 @@ class NativeDashboard:
             a.dashboard_enable.configure(text="Take control / release",state="normal" if online else "disabled")
         else:
             a.dashboard_enable.configure(text="Hold motor" if selected>=2 else "Enable motor",state="normal" if can_hold else "disabled")
-        for b in (a.dashboard_forward,a.dashboard_reverse):b.configure(state="normal" if move and (selected<3 or extended) else "disabled")
+        input_error=self.pages.motion_input_error(selected) if move else ""
+        for b in (a.dashboard_forward,a.dashboard_reverse):b.configure(state="normal" if move and not input_error and (selected<3 or extended) else "disabled")
         a.zero_button.configure(state="normal" if disabled and calibrated and self.position is not None else "disabled")
         for mode,panel in a.motion_panels.items():
             if selected==2 and mode==1:panel.grid()
@@ -274,6 +275,7 @@ class NativeDashboard:
         elif not d[24]:hint="PC inhibit released; waiting for native EN input or motor readiness."
         elif d[0]==2 and not d[25]:hint="UART holding position — ready to move. Release motor for free shaft movement."
         else:hint="Motor enabled. Release or Stop before changing mode or settings."
+        if input_error:hint="Motion blocked: "+input_error+". "+hint
         if selected==4 and self.pages.jog_kind.get()=="Planned distance":
             a.dashboard_hint.set(hint+" Planned jog: each direction click runs one finite move using the selected distance, speed and curve.")
         else:a.dashboard_hint.set(hint+" "+hints[selected])
@@ -362,6 +364,8 @@ class NativeDashboard:
     def move_steps(self,direction):
         selected=self.selected_motion()
         if selected<2:return
+        error=self.pages.motion_input_error(selected)
+        if error:self.app.message.set(error);return
         if selected==4 and self.pages.jog_kind.get()=="Planned distance":
             try:distance=self.pages.planned_jog_values()
             except ValueError as exc:self.app.message.set(str(exc));return

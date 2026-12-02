@@ -12,6 +12,8 @@ from . import r02_mode_profiles as modes, native_graph
 from . import preferences, units
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .motion_planner import MotionPlanner
+from .motion_plan import CURVES
+from tools.factory_core.factory_motion import plan_increment
 
 class NativePages:
     def __init__(self,session):
@@ -200,6 +202,10 @@ class NativePages:
             self.update_mode_status(name)
         self.planner=MotionPlanner(a.dashboard_motion,self)
         self.planner.frame.pack_forget()
+        self.motion_traces=[]
+        for var in (self.speed,self.ramp,self.curve,self.jog_distance,self.jog_kind,a.lease,a.torque,a.step_increment):
+            token=var.trace_add("write",lambda *_:self.s.controls())
+            self.motion_traces.append((var,token))
         self.update_edit_toolbar()
         if self.mode_error:self.a.message.set("Local profile file not loaded: "+self.mode_error)
         trace=self.frames["Response trace"]
@@ -510,14 +516,39 @@ class NativePages:
         try:distance=Decimal(self.jog_distance.get())
         except InvalidOperation:raise ValueError("Enter a planned jog distance in degrees")
         if not distance.is_finite() or not 0<distance<=360:raise ValueError("Planned jog distance must be greater than zero and at most 360 degrees")
+        # Check quantization against the actual known geometry; reject a
+        # nonzero angle that rounds to zero native pulses before dispatch.
+        live=self.s.live
+        if not live or not live.get("verified"):raise ValueError("Read controller geometry before jogging")
+        speed,_=self.motion_values()
+        plan_increment(distance,live["data"].get(11),self.s.full.get(3),speed)
         return distance
     def motion_values(self):
-        speed=int(self.speed.get());curve=("Constant","Trapezoid","S-curve").index(self.curve.get());shift=int(self.ramp.get())
+        speed=int(self.speed.get());curve=CURVES.index(self.curve.get());shift=int(self.ramp.get())
         if not 1<=speed<=127 or not 0<=shift<=12:raise ValueError("Speed 1–127; ramp 0–12.")
         supported=bool(self.s.live and self.s.live.get("extension"))
         if not supported and hasattr(self.s.client,"profiles_supported"):
             supported=self.s.client.profiles_supported()
         return speed,(curve,shift) if supported else None
+    def motion_input_error(self,selected):
+        """Local validation only; never poll the controller or change state."""
+        if selected<2:return ""
+        try:
+            if selected==5:
+                if not 1<=int(self.a.torque.get())<=1000:raise ValueError("Raw torque demand must be 1–1000")
+            else:
+                if not 1<=int(self.speed.get())<=127:raise ValueError("Native speed must be 1–127")
+            if selected==4 and self.jog_kind.get()=="Planned distance":
+                self.planned_jog_values()
+            elif selected in (4,5):
+                if not 1<=int(self.a.lease.get())<=2000:raise ValueError("Lease must be 1–2000 native ticks")
+            elif selected==2 and self.a.step_increment.get()!="Hold":
+                self.motion_values()
+                geom=self.s.live["data"].get(11)
+                if geom not in (25,50):raise ValueError("Unknown native geometry")
+                if not 1<=int(self.a.step_increment.get())<=geom*8:raise ValueError("Increment exceeds one revolution")
+        except (ValueError,TypeError,ArithmeticError,KeyError) as exc:return str(exc) or "Invalid motion inputs"
+        return ""
     def update_mode_status(self,name):
         active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
         selected=self.profile_selected.get(name,"")
@@ -821,6 +852,7 @@ class NativePages:
             self.navigate("Motor setup");self.setup_tabs.select(3)
     def close(self):
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
+        for var,token in self.motion_traces:var.trace_remove("write",token)
         self.planner.close()
         self.planner.frame.destroy()
         self.jog_row.destroy()
