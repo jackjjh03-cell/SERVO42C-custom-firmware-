@@ -7,7 +7,7 @@ Desktop configuration and diagnostic software for OpenSERVO42C firmware on the M
 
 ## Installation
 
-Download and extract the `OpenSERVO42C-PRIMARY-<commit>` package from the successful [factory-core build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml). It includes the primary HEX and Studio together. Do not use the LEGACY-ONLY application artifact for the primary candidate.
+Download and extract the `OpenSERVO42C-MOTOR-Studio-<commit>` package from the successful [MOTOR build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml). It contains the full Studio and matching MOTOR HEX.
 
 **Windows:** Install Python with Tcl/Tk. Python 3.8 is the intended Windows 7 baseline; actual Windows 7 behavior has not been verified for every current build. Run `setup_studio.cmd` once, then double-click `Start Studio.vbs`. If startup fails, use `start_studio.cmd` for dependency messages.
 
@@ -22,9 +22,7 @@ Studio is supplied as Python source and launch scripts, not a standalone install
 
 ## Connecting
 
-Use a voltage-compatible UART adapter, confirm TX/RX/GND wiring and set the controller UART to 115200 baud, E0. Select the COM port and click **Connect controller**. The factory-core workspace opens directly after read-only identification. If identification fails, Studio displays the actual serial error and likely causes. No motion is commanded when connecting.
-
-The separate **Bring-up / legacy** button is only for the older independent MOTOR and BRINGUP images. The rest of the legacy workspace documentation below is not a description of the factory-core workspace.
+Use a voltage-compatible UART adapter, confirm TX/RX/GND wiring, select the COM port and click **Connect controller**. MOTOR opens the full Studio interface; BRINGUP opens diagnostics. Connection is read-only. The separate **Factory reference** button uses the factory-derived UART protocol at 115200 baud, address E0.
 
 If a cable is disconnected or communication fails, the controller state becomes unknown and ordinary commands are blocked. Reconnect after independently verifying the motor state. Failed writes are not automatically retried and interrupted operations do not resume automatically.
 

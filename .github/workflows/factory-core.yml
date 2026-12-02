@@ -1,16 +1,10 @@
-name: Factory-core candidate and parity verification
+name: Factory-core hardware reference and parity verification
 on:
   push:
     branches: [hardware-rework]
     paths:
       - '.github/workflows/factory-core.yml'
       - 'tools/factory_core/**'
-      - 'studio/**'
-      - 'Start Studio.vbs'
-      - 'setup_studio.cmd'
-      - 'start_studio.cmd'
-      - 'README.md'
-      - 'firmware/README.md'
       - 'docs/factory-candidate-validation.md'
   workflow_dispatch:
 jobs:
@@ -74,38 +68,6 @@ jobs:
           cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
           python3 tools/factory_core/test_factory_studio.py
           python3 tools/factory_core/test_factory_tuning.py
-      - name: Assemble one primary firmware and Studio package
-        run: |
-          set -eu
-          mkdir -p primary-package
-          git -c safe.directory="$PWD" archive --output=primary-source.tar HEAD studio tools/factory_core 'Start Studio.vbs' setup_studio.cmd start_studio.cmd LICENSE NOTICE.md README.md docs
-          tar -xf primary-source.tar -C primary-package
-          cp factory-core-artifacts/FACTORY-CORE-R02-application.hex factory-core-artifacts/FACTORY-CORE-BUILD.json factory-core-artifacts/control-parity.log primary-package/
-          python3 - <<'PY'
-          import hashlib,json,pathlib,os
-          p=pathlib.Path('primary-package')
-          hexfile=p/'FACTORY-CORE-R02-application.hex'
-          m=json.loads((p/'FACTORY-CORE-BUILD.json').read_text())
-          assert m['integration_commit']==os.environ['GITHUB_SHA']
-          assert hashlib.sha256(hexfile.read_bytes()).hexdigest()==m['hex_sha256']
-          assert list(p.rglob('*.hex'))==[hexfile], 'Only primary firmware may be in this package'
-          assert (p/'studio/app.py').is_file() and (p/'Start Studio.vbs').is_file()
-          (p/'START-HERE.txt').write_text(
-              'OpenSERVO42C primary experimental test package\n'
-              'Build: '+m['integration_commit']+'\n\n'
-              '1. Restore and verify the complete original backup from THIS controller if MOTOR or BRINGUP was previously flashed.\n'
-              '2. Flash only FACTORY-CORE-R02-application.hex without mass erase. Secure the unloaded motor and use current-limited power and an independent cutoff.\n'
-              '3. In the controller menu, verify UART baud 115200 and address E0. Calibrate locally if required.\n'
-              '4. Extract this entire package. On Windows, run setup_studio.cmd, then Start Studio.vbs. Select the COM port and click Connect controller.\n'
-              '5. Connection does not command motion. Verify status before enabling or moving. See docs/factory-candidate-validation.md.\n'
-              'Physical operation is not yet qualified. Do not use on an operating machine.\n',encoding='utf-8')
-          PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: OpenSERVO42C-PRIMARY-${{ github.sha }}
-          path: primary-package/
-          if-no-files-found: error
-          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: factory-core-${{ github.sha }}

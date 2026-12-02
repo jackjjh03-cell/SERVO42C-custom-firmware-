@@ -39,7 +39,14 @@ def main():
                 if errors:raise AssertionError(errors)
                 if time.monotonic()>deadline:raise AssertionError('GUI transaction did not complete: '+app.message.get())
         try:
-            root.update();app.connect();until(lambda:app.connected and app.snapshot is not None)
+            root.update()
+            def widgets(parent):
+                for child in parent.winfo_children():
+                    yield child
+                    yield from widgets(child)
+            from tkinter import ttk
+            primary=next(w for w in widgets(root) if isinstance(w,ttk.Button) and w.cget("text")=="Connect controller")
+            primary.invoke();until(lambda:app.connected and app.snapshot is not None)
             assert app.connection_text.get()=='CONNECTED 0.1.30'
             assert not app.bench_tools.winfo_manager()
             app.open_diagnostic_guide();root.update()

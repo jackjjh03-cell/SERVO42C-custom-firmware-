@@ -66,7 +66,7 @@ jobs:
       - name: Publish development application images (not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: LEGACY-ONLY-MOTOR-BRINGUP-${{ github.sha }}
+          name: MOTOR-and-BRINGUP-images-${{ github.sha }}
           path: build/open/images/
           retention-days: 14
           if-no-files-found: error
@@ -75,7 +75,7 @@ jobs:
         if: always()
         run: |
           # Source snapshot is not a firmware distribution. Never bundle a
-          # stale generated HEX or the unrelated independent MOTOR image.
+          # stale generated application image.
           git archive --format=zip --output=openservo-source.zip HEAD -- . ':!firmware/*.hex' ':!firmware/factory-core/*.hex' ':!firmware/legacy-development/*.hex'
 
       - name: Publish source snapshot
@@ -111,7 +111,7 @@ jobs:
 
   publish-hex:
     needs: [host-tests, studio-windows]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/hardware-rework'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,7 +121,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
-          name: LEGACY-ONLY-MOTOR-BRINGUP-${{ github.sha }}
+          name: MOTOR-and-BRINGUP-images-${{ github.sha }}
           path: verified-images
       - name: Verify and publish application HEX files
         shell: bash
@@ -158,6 +158,14 @@ jobs:
               assert eof and len(seen)>192 and set(range(192))<=seen
               print(name, len(seen), hex(max(seen)))
           PY
+          mkdir -p primary-package/firmware
+          git archive HEAD -- studio tools tests docs firmware 'Start Studio.vbs' setup_studio.cmd start_studio.cmd README.md LICENSE NOTICE.md CMakeLists.txt ':!firmware/*.hex' ':!firmware/factory-core/*.hex' ':!firmware/legacy-development/*.hex' | tar -x -C primary-package
+          cp verified-images/MOTOR-development.hex primary-package/firmware/
+          cp verified-images/README.txt primary-package/firmware/BUILD-INFO.txt
+          (cd primary-package/firmware && sha256sum MOTOR-development.hex > SHA256SUMS.txt)
+          test "$(find primary-package -iname '*.hex' | wc -l)" -eq 1
+          test -f primary-package/tools/inspect_factory_backup.py
+          printf '%s\n' 'MOTOR and full Studio, experimental bench build.' 'Read README.md and studio/README.md before programming.' 'Back up the entire same-board 64 KiB flash, including the newly working calibration, before switching from factory-core.' 'Do not mass erase or overwrite reserved calibration. Use Calibration > Create recovery HEX from factory backup to prepare a board-specific image offline if appropriate.' 'Electrical operation remains unqualified; do not enable on a working machine.' > primary-package/START-HERE.txt
           branch="$GITHUB_REF_NAME"
           case "$branch" in main|hardware-rework) ;; *) exit 1 ;; esac
           git fetch origin "$branch"
@@ -179,3 +187,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Publish compiled firmware application images"
           git push origin "HEAD:refs/heads/$branch"
+
+      - name: Publish matching full MOTOR and Studio package
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenSERVO42C-MOTOR-Studio-${{ github.sha }}
+          path: primary-package/
+          retention-days: 30
+          if-no-files-found: error

@@ -7,9 +7,7 @@
 
 ## Firmware images
 
-**On hardware-rework, use only the [OpenSERVO42C-PRIMARY artifact](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml).** It contains `FACTORY-CORE-R02-application.hex` and matching Studio. The legacy images documented below are a different firmware architecture and flash layout. Restore the complete original same-board backup before switching architectures.
-
-### Legacy independent firmware (not the primary candidate)
+**MOTOR is the primary full-feature firmware.** Download the matching MOTOR-Studio package from the [MOTOR workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml). Factory-core is a separate hardware reference; back up all 64 KiB including calibration before switching architectures.
 
 | Image | Purpose |
 | --- | --- |

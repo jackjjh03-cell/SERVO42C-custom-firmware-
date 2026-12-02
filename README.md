@@ -1,7 +1,7 @@
 # OpenSERVO42C
 
 > [!WARNING]
-> **Experimental firmware. Not qualified for normal motor operation.** The primary candidate uses the reconstructed factory control architecture. Compiled control-loop regression tests have passed, but reliable physical calibration, holding torque, motion and electrical protection have not yet been established. Use stock firmware on working machines. Experimental images can cause unexpected movement, overheating, hardware damage or loss of calibration.
+> **Experimental firmware. Not qualified for normal motor operation.** MOTOR is the full-feature development candidate. The factory-derived hardware reference has calibrated on a test controller, but MOTOR electrical operation is not yet qualified. Use stock firmware on working machines. Experimental images can cause unexpected movement, overheating, hardware damage or loss of calibration.
 
 OpenSERVO42C is an unofficial replacement firmware for the MKS SERVO42C closed-loop stepper controller. OpenSERVO42C Studio is the companion desktop application for configuration, monitoring, tuning and diagnostics.
 
@@ -11,33 +11,15 @@ The project targets the original SERVO42C with an HC32L130F8UA microcontroller a
 
 ## Primary development candidate
 
-The `hardware-rework` branch uses the pinned, factory-derived R02 implementation for motor control. It retains the original ADC/current regulation, encoder and position control, startup, calibration, OLED menu and reserved flash layout. The companion Studio interface adds the following capabilities:
+MOTOR is the independent, full-feature OpenSERVO42C controller. Studio is the primary configuration, motion, calibration, tuning and diagnostic interface. Existing FOC, OPEN and UART modes, motion profiles, travel limits, PID tuning, telemetry, configuration profiles and OLED functions remain in the project. Hardware qualification is still required.
 
-| Controller | Studio |
-| --- | --- |
-| OPEN and FOC external Step/Dir; UART motion | Mode selection and explicit enable/disable |
-| Native finite UART motion with constant, trapezoidal and S-shaped profiles | Dashboard forward/reverse, angle and native speed |
-| Original calibration, settings and protection | Configuration profiles and verified readback |
-| Native PID, RAM-only trial gain staging | Bounded automatic response trials and recommendation review |
-| Factory stall acknowledgement with PC-session inhibit | Live encoder position, estimated RPM, graph and CSV |
-| Original firmware-compatible OLED operation | Full diagnostics and report export |
-
-Travel limits are optional research source and excluded from the primary image. The previous independent MOTOR implementation has additional experimental features (including torque and velocity commands); these are **not** advertised as validated features of the current candidate. Calibration uses the local controller menu. The tuning wizard varies Kp/Kd in a small range and leaves Ki unchanged; it is not a fully general control-rate identifier.
+The factory-derived R02 build is retained separately as a hardware reference and recovery comparison, not a substitute for MOTOR or full Studio.
 
 ## Downloads
 
-**Download the single `OpenSERVO42C-PRIMARY-<commit>` artifact** from the latest successful factory-core workflow. It contains the correct application HEX, its manifest, the matching Studio source and Windows launch scripts. No older MOTOR or BRINGUP HEX is included. Extract the whole package and read START-HERE.txt first.
+Download the matching `OpenSERVO42C-MOTOR-Studio-<commit>` package from a successful [MOTOR and Studio workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml) on hardware-rework. It includes exactly one application HEX, `firmware/MOTOR-development.hex`, checksums, Studio and launch scripts. BRINGUP is a separate diagnostic image in the MOTOR-and-BRINGUP-images artifact.
 
-Use [Factory-core candidate builds](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) on the `hardware-rework` branch and download the artifact from a successful run. The branch also contains the [published application and matching manifest](firmware/factory-core/).
-
-| File | Purpose |
-| --- | --- |
-| `FACTORY-CORE-R02-application.hex` | Primary factory-layout experimental firmware |
-| `FACTORY-CORE-BUILD.json` | Source revision, checksums, application extent and model qualification |
-| `factory_studio.py` and companion Python modules | Matching standalone Studio commissioning interface |
-| `control-parity.log` | Compiled control-loop comparison evidence |
-
-The PRIMARY package is the supported test download for this branch. The separate SERVO42C firmware and Studio workflow publishes source-only and explicitly labeled LEGACY-ONLY artifacts for earlier experiments. Do not use those artifacts to flash the primary candidate. The older BRINGUP and MOTOR images use a different flash layout.
+The [factory-core image](firmware/factory-core/) uses a different flash layout and protocol. It is a reference build only.
 
 ## Install Studio
 
@@ -46,7 +28,7 @@ On Windows, install Python with Tcl/Tk support. Python 3.8 is the intended compa
 1. Extract the complete source ZIP.
 2. Run `setup_studio.cmd` to install the serial dependency.
 3. Open `Start Studio.vbs` to launch the application, or use `start_studio.cmd` for startup troubleshooting.
-4. Connect a voltage-compatible UART adapter, select the serial port and click **Connect controller** for the factory-derived image. **Bring-up / legacy** uses the old independent firmware protocol.
+4. Connect a voltage-compatible UART adapter, select the serial port and click **Connect controller** for MOTOR or BRINGUP. **Factory reference** is for the separate factory-derived image.
 
 On Linux or from a terminal in the repository root:
 
@@ -55,7 +37,7 @@ python -m pip install -r studio/requirements.txt
 python -m studio.app
 ```
 
-The primary connection expects factory UART at 115200 baud, address E0, with the extended factory-derived diagnostic interface. The old independent firmware protocol is separate. See the [Studio user guide](studio/README.md).
+The primary connection uses the independent MOTOR/BRINGUP protocol at 115200 baud. The factory reference connection uses the separate factory protocol. See the [Studio user guide](studio/README.md).
 
 ## Before programming firmware
 
@@ -63,7 +45,7 @@ The primary connection expects factory UART at 115200 baud, address E0, with the
 - Read and verify two complete factory backups from that controller using an appropriate HC32 programmer. Keep them private and establish a recovery method.
 - Do not mass erase. The development HEX images replace the application only and do not contain the complete original device data.
 - For diagnostic testing, use an unloaded, secured motor, suitable current-limited power and independent power removal. Do not install on a working machine.
-- Before switching from MOTOR/BRINGUP to the factory-core application, restore and verify the complete same-board original stock backup. Their reserved flash regions differ. See the [factory qualification procedure](docs/factory-candidate-validation.md).
+- Before switching from factory-core to MOTOR, retain a complete same-board backup of the currently calibrated image. Studio's offline recovery image builder can preserve verified calibration and generate native settings without another energized sweep. Before switching from MOTOR/BRINGUP to the factory-core application, restore and verify the complete same-board original stock backup. Their reserved flash regions differ. See the [factory qualification procedure](docs/factory-candidate-validation.md).
 
 See the [firmware guide](firmware/README.md), [backup and qualification procedure](docs/hardware-rework.md) and [scope testing guide](docs/bringup-scope.md). Studio does not program the firmware itself.
 
@@ -94,6 +76,6 @@ The [SERVO42C Bench Tester](tools/SERVO42C_Bench_Tester/) is a standalone Arduin
 
 Project-authored code and documentation are available under the [MIT license](LICENSE). This project is not affiliated with Makerbase. Factory firmware research is maintained separately in the [firmware reconstruction repository](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation); see [NOTICE](NOTICE.md).
 
-## Factory-based development direction
+## Factory hardware reference
 
-See [factory-core implementation and build details](tools/factory_core/README.md), the [published application](firmware/factory-core/) and [factory candidate qualification](docs/factory-candidate-validation.md). The original factory position PID uses Q9, while the previous custom implementation uses Q12; do not copy raw gain values between them. No development candidate is a hardware-qualified release.
+See [factory-core implementation and build details](tools/factory_core/README.md), the [published application](firmware/factory-core/) and [factory candidate qualification](docs/factory-candidate-validation.md). The original factory position PID uses Q9, while MOTOR uses Q12; do not copy raw gain values between them. No development candidate is a hardware-qualified release.
