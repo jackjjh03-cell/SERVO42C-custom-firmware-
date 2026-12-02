@@ -20,6 +20,7 @@ class NativePages:
         self.s=session;self.a=session.app
         self.frames={};self.fields={};self.editors=[];self.writes=[];self.baseline=None;self.system_baseline=None;self.recommendation=None
         self.speed=self.a.rate;self.speed.set("1");self.curve=tk.StringVar(value=self.a.ui_preferences["curve"]);self.ramp=tk.StringVar(value=self.a.ui_preferences["ramp"])
+        self.decel=tk.StringVar(value="Same")
         self.profile_info=tk.StringVar(value="Motion uses native pulses per auxiliary tick; RPM depends on microsteps and actual timing.")
         self.cal_info=tk.StringVar(value="Calibration not inspected")
         self.phase_info=tk.StringVar(value="No native phase feedback")
@@ -84,8 +85,10 @@ class NativePages:
         self.torque_entry=ttk.Entry(self.motion_row,textvariable=a.torque,width=7)
         self.curve_label=ttk.Label(self.motion_row,text="Finite move profile")
         self.curve_picker=ttk.Combobox(self.motion_row,textvariable=self.curve,values=("Constant","Trapezoid","S-curve"),state="readonly",width=12)
-        self.ramp_label=ttk.Label(self.motion_row,text="Ramp (2^n ticks)")
+        self.ramp_label=ttk.Label(self.motion_row,text="Accel (2^n ticks)")
         self.ramp_picker=ttk.Combobox(self.motion_row,textvariable=self.ramp,values=tuple(str(i) for i in range(13)),state="readonly",width=4)
+        self.decel_label=ttk.Label(self.motion_row,text="Decel")
+        self.decel_picker=ttk.Combobox(self.motion_row,textvariable=self.decel,values=("Same",)+tuple(str(i) for i in range(13)),state="readonly",width=5)
         self.curve_picker.bind("<<ComboboxSelected>>",lambda _:self.s.controls())
         a.lease.set('100');a.torque.set('100')
         # Put the native controls in the same sidebar and main notebook,
@@ -204,7 +207,7 @@ class NativePages:
         self.planner=MotionPlanner(a.dashboard_motion,self)
         self.planner.frame.pack_forget()
         self.motion_traces=[]
-        for var in (self.speed,self.ramp,self.curve,self.jog_distance,self.jog_kind,a.lease,a.torque,a.step_increment):
+        for var in (self.speed,self.ramp,self.decel,self.curve,self.jog_distance,self.jog_kind,a.lease,a.torque,a.step_increment):
             token=var.trace_add("write",lambda *_:self.s.controls())
             self.motion_traces.append((var,token))
         self.update_edit_toolbar()
@@ -322,9 +325,12 @@ class NativePages:
         idle=bool(self.s.available() and not self.s.hold_active and not (self.s.live and self.s.live["data"].get(25)))
         self.jog_picker.configure(state="readonly" if idle else "disabled")
         self.jog_distance_entry.configure(state="normal" if idle else "disabled")
-        layout=(selected,extended,planned)
+        independent=self.independent_ramps()
+        layout=(selected,extended,planned,independent)
+        shaped=extended and self.curve.get()!="Constant"
+        self.decel_picker.configure(values=("Same",)+tuple(str(i) for i in range(13)) if independent else ("Same",),state="readonly" if finite and shaped and idle else "disabled")
         if getattr(self,"motion_layout",None)==layout:
-            if finite:self.ramp_picker.configure(state="readonly" if extended and self.curve.get()!="Constant" else "disabled")
+            if finite:self.ramp_picker.configure(state="readonly" if shaped else "disabled")
             return
         if selected==4 and extended:
             if not self.jog_row.winfo_manager():self.jog_row.pack(fill="x",pady=(0,3),before=self.a.motion_panels[1].master)
@@ -336,13 +342,15 @@ class NativePages:
         else:self.jog_row.pack_forget()
         self.motion_layout=layout
         for widget in (self.speed_label,self.speed_entry,self.motion_label,self.lease_entry,self.torque_label,self.torque_entry,
-                       self.curve_label,self.curve_picker,self.ramp_label,self.ramp_picker):widget.pack_forget()
+                       self.curve_label,self.curve_picker,self.ramp_label,self.ramp_picker,self.decel_label,self.decel_picker):widget.pack_forget()
         if finite:
             if not self.motion_row.winfo_manager():self.motion_row.pack(fill="x",pady=(0,5),before=self.a.motion_panels[1].master)
             if planned:
                 self.speed_label.pack(side="left");self.speed_entry.pack(side="left",padx=4)
             self.curve_label.pack(side="left");self.curve_picker.pack(side="left",padx=4)
+            self.ramp_label.configure(text="Accel (2^n ticks)" if independent else "Ramp (2^n ticks)")
             self.ramp_label.pack(side="left",padx=(8,2));self.ramp_picker.pack(side="left",padx=4)
+            self.decel_label.pack(side="left",padx=(5,2));self.decel_picker.pack(side="left",padx=2)
             self.curve_picker.configure(state="readonly" if extended else "disabled")
             self.ramp_picker.configure(state="readonly" if extended and self.curve.get()!="Constant" else "disabled")
         elif selected in (3,4,5) and extended:
@@ -525,9 +533,15 @@ class NativePages:
         speed,_=self.motion_values()
         plan_increment(distance,live["data"].get(11),self.s.full.get(3),speed)
         return distance
+    def independent_ramps(self):
+        return bool(self.s.live and self.s.live.get("verified") and (self.s.live.get("extension") or {}).get("independent_ramps"))
     def motion_values(self):
         speed=int(self.speed.get());curve=CURVES.index(self.curve.get());shift=int(self.ramp.get())
-        if not 1<=speed<=127 or not 0<=shift<=12:raise ValueError("Speed 1–127; ramp 0–12.")
+        down=shift if self.decel.get()=="Same" else int(self.decel.get())
+        if not 1<=speed<=127 or not 0<=shift<=12 or not 0<=down<=12:raise ValueError("Speed 1–127; ramp exponents 0–12.")
+        if curve and shift!=down:
+            if not self.independent_ramps():raise ValueError("Independent ramps unavailable; select Same deceleration")
+            return speed,(curve|128,(shift<<4)|down)
         supported=bool(self.s.live and self.s.live.get("extension"))
         if not supported and hasattr(self.s.client,"profiles_supported"):
             supported=self.s.client.profiles_supported()

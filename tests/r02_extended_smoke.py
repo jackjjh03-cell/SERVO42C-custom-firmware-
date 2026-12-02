@@ -12,7 +12,7 @@ class Port:
     def close(self):self.events.append("close")
 class Fake(Client):
     def __init__(self):
-        super().__init__();self.events=[];self.port=Port(self.events);self.fail_stop=False;self.profile=0
+        super().__init__();self.events=[];self.port=Port(self.events);self.fail_stop=False;self.profile=0;self.asymmetric=False
     def stop_disable(self):
         self.events.append("disable")
         if self.fail_stop:raise IOError("test shutdown failure")
@@ -28,6 +28,7 @@ class Fake(Client):
     finite_supported=FactoryClient.finite_supported
     def exchange(self,op,args,n):
         if op==0x3a:return 1 if self.gates else 2
+        if op==0x8d and args==[0xec]:return 0x41535931 if self.asymmetric else 0xffffffff
         if op==0x8d and args==[0xf9]:return self.profile
         if op==0xa6:
             self.writes.append((op,args));self.profile=(args[0]<<8)|args[1];return 1
@@ -248,6 +249,18 @@ def main():
         before=list(c.writes);planner.use_native();assert c.writes==before
         a.native.move_steps(1);wait(lambda:c.writes[-1]==(0xfd,[131,0,0,1,144]) and a.native.future is None)
         assert c.writes[-2:]==[(0xa6,[1,2]),(0xfd,[131,0,0,1,144])]
+        a.open_motion_planner();root.update()
+        planner.native_decel.set("4");planner.refresh()
+        before=list(c.writes)
+        assert planner.result and str(planner.use_button.cget("state"))=="disabled"
+        planner.use_native();assert c.writes==before and pages.decel.get()=="Same"
+        c.asymmetric=True;c.independent_ramps=True
+        wait(lambda:a.native.live and a.native.live["extension"].get("independent_ramps") and a.native.future is None)
+        planner.refresh();assert str(planner.use_button.cget("state"))=="normal"
+        planner.use_native();assert c.writes==before and pages.decel.get()=="4"
+        a.native.move_steps(-1);wait(lambda:c.writes[-1]==(0xfd,[3,0,0,1,144]) and a.native.future is None)
+        assert c.writes[-2:]==[(0xa6,[129,0x24]),(0xfd,[3,0,0,1,144])]
+        pages.decel.set("Same")
         a.dashboard_enable.invoke();wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         assert a.dashboard_enable.cget("text")=="Hold motor" and not c.gates
         assert str(a.dashboard_forward.cget("state"))=="disabled"

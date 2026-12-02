@@ -25,6 +25,8 @@ class MotionPlanner:
         self.native_distance=tk.DoubleVar(value=float(pages.jog_distance.get()))
         self.native_rate=tk.IntVar(value=int(pages.speed.get()))
         self.native_ramp=tk.IntVar(value=int(pages.ramp.get()))
+        self.native_decel=tk.StringVar(value=pages.decel.get())
+        self.last_independent=None
         self.native_curve=tk.StringVar(value=pages.curve.get())
         self.preset_path=self.a.preferences_path.with_name("motion-presets.json")
         self.preset_error=None
@@ -46,7 +48,13 @@ class MotionPlanner:
         pick.pack(side="left",padx=4);pick.bind("<<ComboboxSelected>>",lambda _:self.refresh())
         self.slider(self.native_box,"Distance (deg)",self.native_distance,.001,360,1)
         self.slider(self.native_box,"Rate (pulses/tick)",self.native_rate,1,127,1)
-        self.slider(self.native_box,"Ramp exponent",self.native_ramp,0,12,1)
+        self.slider(self.native_box,"Accel exponent",self.native_ramp,0,12,1)
+        decel_row=ttk.Frame(self.native_box);decel_row.pack(fill="x",pady=2)
+        ttk.Label(decel_row,text="Decel exponent",width=19).pack(side="left")
+        self.decel_picker=ttk.Combobox(decel_row,textvariable=self.native_decel,values=("Same",)+tuple(str(i) for i in range(13)),state="readonly",width=9)
+        self.decel_picker.pack(side="left",padx=5);self.decel_picker.bind("<<ComboboxSelected>>",lambda _:self.refresh())
+        self.decel_note=tk.StringVar(value="")
+        ttk.Label(decel_row,textvariable=self.decel_note,wraplength=300).pack(side="left",padx=4)
         physical=ttk.LabelFrame(self.native_box,text="RPM conversion (bench-confirmed timing)",padding=4);physical.pack(fill="x",pady=3)
         self.confirmed_hz=None;self.confirmed_geometry=None
         self.confirmed_note=tk.StringVar(value="No confirmed timing; native controls remain available.")
@@ -86,11 +94,14 @@ class MotionPlanner:
         self.refresh()
     def preset_values(self):
         if any(parent is self.native_box for parent,_ in self.invalid.values()):raise ValueError("Correct invalid native planner fields first")
-        return motion_presets.validate({"distance":self.native_distance.get(),"rate":self.native_rate.get(),"curve":self.native_curve.get(),"ramp":self.native_ramp.get()})
+        values={"distance":self.native_distance.get(),"rate":self.native_rate.get(),"curve":self.native_curve.get(),"ramp":self.native_ramp.get()}
+        if self.native_decel.get()!="Same":values["decel"]=int(self.native_decel.get())
+        return motion_presets.validate(values)
     def set_preset(self,values):
         values=motion_presets.validate(values)
         self.native_distance.set(values["distance"]);self.native_rate.set(values["rate"])
         self.native_curve.set(values["curve"]);self.native_ramp.set(values["ramp"])
+        self.native_decel.set(str(values["decel"]) if "decel" in values else "Same")
         self.refresh()
     def default_preset(self):
         self.preset_name.set("");self.set_preset(motion_presets.DEFAULT)
@@ -199,9 +210,9 @@ class MotionPlanner:
         else:self.timing_note.set("Observed native tick rate: {:.1f} Hz (approximate, session only).".format(estimate["hz"]))
     def refresh_if_changed(self):
         self.refresh_timing()
-        if self.geometry()!=self.last_geometry:self.refresh()
+        if self.geometry()!=self.last_geometry or self.pages.independent_ramps()!=self.last_independent:self.refresh()
         elif self.pending is None:
-            self.use_button.configure(state="normal" if self.result and self.result["kind"]=="native" and self.can_apply() else "disabled")
+            self.use_button.configure(state="normal" if self.result and self.result["kind"]=="native" and self.can_apply_native() else "disabled")
     def refresh(self):
         if self.pending is not None:
             self.frame.after_cancel(self.pending);self.pending=None
@@ -210,7 +221,9 @@ class MotionPlanner:
         other=self.design_box if native else self.native_box
         if other.winfo_manager():other.pack_forget()
         if not selected.winfo_manager():selected.pack(fill="x",before=self.canvas,pady=4)
-        self.last_geometry=self.geometry();self.result=None
+        self.last_geometry=self.geometry();self.last_independent=self.pages.independent_ramps();self.result=None
+        self.decel_picker.configure(state="disabled" if self.native_curve.get()=="Constant" else "readonly")
+        self.decel_note.set("Executable on this controller" if self.last_independent else "Independent preview only; select Same for older firmware.")
         sign=1 if self.direction.get()=="Forward" else -1
         try:
             problems=[message for parent,message in self.invalid.values() if parent is selected]
@@ -218,28 +231,35 @@ class MotionPlanner:
             if native:
                 if self.last_geometry is None:raise ValueError("Read controller geometry and microsteps for a native preview.")
                 self.result=native_plan(sign*self.native_distance.get(),*self.last_geometry,
-                    self.native_rate.get(),self.native_curve.get(),self.native_ramp.get())
+                    self.native_rate.get(),self.native_curve.get(),self.native_ramp.get(),self.down_shift())
                 p=self.result
                 self.stats.set("Travel: {:.5g} rev  |  Pulses: {:,}  |  Duration: {:,} ticks  |  Peak: {} pulses/tick".format(p["revolutions"],p["pulses"],p["ticks"],p["peak"]))
-                self.note.set(("Native constant-rate command; final timing depends on the factory completion path. " if self.native_curve.get()=="Constant" else "Exact shaped command pulse schedule; shared ramp = 2^{} ticks. ".format(self.native_ramp.get()))+"This is commanded motion, not measured shaft response. Timing is in native ticks, not verified seconds. Apply copies distance, rate, curve and ramp into planned jog (one revolution maximum).")
+                self.note.set(("Native constant-rate command; final timing depends on the factory completion path. " if self.native_curve.get()=="Constant" else "Exact shaped pulse schedule; accel 2^{} and decel 2^{} ticks. ".format(self.native_ramp.get(),self.down_shift()))+"This is commanded motion, not measured shaft response. Apply copies the validated settings into planned jog (one revolution maximum)."+(" Independent ramps are not supported by the connected firmware; preview only." if self.requires_independent() and not self.last_independent else ""))
             else:
                 self.result=design_plan(sign*self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get())
                 p=self.result
                 self.stats.set("Time: {:.3f} s  |  Peak: {:.1f} RPM  |  Accel: {:.3f} s  |  Cruise: {:.3f} s  |  Decel: {:.3f} s".format(p["seconds"],p["peak"],p["accel_time"],p["cruise_time"],p["decel_time"]))
                 self.note.set("Design only: independent peak acceleration/deceleration. "+("Smooth velocity ramps; acceleration starts and ends at zero. " if p["curve"]=="S-curve" else "Ideal linear velocity ramps. ")+"Not transferable to current firmware.")
         except (ValueError,TypeError,ArithmeticError) as exc:self.stats.set(str(exc));self.note.set("Preview unavailable.")
-        self.use_button.configure(state="normal" if native and self.result is not None and self.can_apply() else "disabled")
+        self.use_button.configure(state="normal" if native and self.result is not None and self.can_apply_native() else "disabled")
         self.export_button.configure(state="normal" if self.result is not None else "disabled")
         self.refresh_timing()
         self.draw()
     def can_apply(self):
         s=self.pages.s
         return bool(s.live and s.live.get("verified") and s.live.get("extension") and s.available() and not s.hold_active and not s.live["data"].get(25))
+    def down_shift(self):
+        return self.native_ramp.get() if self.native_decel.get()=="Same" else int(self.native_decel.get())
+    def requires_independent(self):
+        return self.native_curve.get()!="Constant" and self.down_shift()!=self.native_ramp.get()
+    def can_apply_native(self):
+        return self.can_apply() and (not self.requires_independent() or self.pages.independent_ramps())
     def use_native(self):
         self.refresh()
-        if not self.result or self.result["kind"]!="native" or not self.can_apply():return
+        if not self.result or self.result["kind"]!="native" or not self.can_apply_native():return
         self.a.rate.set(str(self.native_rate.get()))
         self.pages.curve.set(self.native_curve.get());self.pages.ramp.set(str(self.native_ramp.get()))
+        self.pages.decel.set(self.native_decel.get() if self.requires_independent() else "Same")
         self.pages.jog_distance.set(str(self.native_distance.get()))
         self.pages.jog_kind.set("Planned distance")
         if self.pages.s.live["data"][0]==2 and self.a.mode_choice.get()=="UART":
