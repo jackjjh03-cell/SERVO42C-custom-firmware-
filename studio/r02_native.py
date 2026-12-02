@@ -1,0 +1,90 @@
+"""Native R02 extensions; all safety decisions are checked by the controller."""
+SIGNATURE=0x52303232
+
+
+def read_extension(c):
+    if c.exchange(0x8d,[0xed],4)!=SIGNATURE:return None
+    state=c.exchange(0x8d,[0xf1],4)
+    progress=c.exchange(0x8d,[0xf5],4)
+    gates=c.exchange(0x8d,[0xf6],4)
+    if state not in range(6) or not 0<=progress<=400 or gates not in range(4):raise IOError('Invalid native calibration/gate status')
+    return dict(cal_state=state,cal_progress=progress,gates=gates)
+
+
+def put16(c,op,value):
+    value&=65535
+    if c.exchange(op,[value>>8,value&255],1)!=1:raise IOError('Native command rejected; not retransmitted')
+
+
+def start_calibration(c,cancel):
+    c.disabled()
+    status=read_extension(c)
+    if not status or status['cal_state'] in (1,2,3) or status['gates'] or c.query(0)==0:raise ValueError('Disable the drive and select FOC/UART before calibration')
+    if cancel.is_set():raise ValueError('Calibration cancelled before transmission')
+    if c.exchange(0x8e,[5],1)!=1:raise IOError('Native calibration request rejected')
+
+
+def calibration_readable(c):
+    ext=read_extension(c)
+    return bool(ext and ext['cal_state'] not in (1,2,3,5) and not ext['gates'] and
+                not c.calibration_fault() and c.exchange(0x8d,[0xf2],4)==0 and
+                c.query(34)==0 and all(c.query(i)==1 for i in (35,36,37)))
+
+
+def read_knots(c,cancel):
+    c.disabled()
+    if not calibration_readable(c):raise ValueError('No verified committed native calibration table')
+    out=[]
+    for i in range(200):
+        if cancel.is_set():raise ValueError('Calibration read cancelled')
+        v=c.exchange(0xab,[i>>8,i&255],4)
+        if not 0<=v<16384:raise IOError('Invalid native knot')
+        out.append(v)
+    if cancel.is_set() or not calibration_readable(c):
+        raise ValueError('Calibration changed or became invalid during read; no table exported')
+    return out
+
+
+def motion_ready(c):
+    if c.identify()!=2 or c.pc_inhibited() or c.calibration_fault():raise ValueError('Enable owned, calibrated UART mode first')
+    if c.exchange(0x8d,[0xfb],4)!=1 or c.exchange(0x8d,[0xf2],4)!=0:raise ValueError('No PC ownership or flash fault')
+    if any(c.query(i)!=v for i,v in ((7,1),(19,65535),(24,1),(25,0),(26,0),(31,1),(34,0),(35,1),(36,1),(37,1),(39,0))):raise ValueError('Native readiness check failed')
+    ext=read_extension(c)
+    if not ext or ext['gates']!=3 or ext['cal_state'] in (1,2,3):raise ValueError('Native gate or calibration state invalid')
+
+
+def leased_motion(c,speed,ticks,direction,torque,cancel):
+    if not 1<=ticks<=2000 or direction not in (-1,1):raise ValueError('Lease must be 1–2000 native ticks')
+    if torque:
+        if not 1<=abs(speed)<=1000:raise ValueError('Raw experimental torque demand: 1–1000')
+    elif not 1<=speed<=127:raise ValueError('Native speed: 1–127 pulses/tick')
+    motion_ready(c)
+    if cancel.is_set():raise ValueError('Motion cancelled before transmission')
+    put16(c,0xa0,ticks)
+    if cancel.is_set():raise ValueError('Motion cancelled before transmission')
+    if torque:put16(c,0xaa,abs(speed)*direction)
+    elif c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity rejected; no automatic retry')
+
+
+def renew(c,speed,direction,cancel):
+    # Never restart a stopped motor as part of renewal. Controller admission
+    # also checks active ownership, direction, speed, faults, and the lease.
+    if cancel.is_set() or c.query(25)!=1 or c.exchange(0x8d,[0xf0],4)==0:raise IOError('Velocity lease ended; explicit enable required')
+    if cancel.is_set():raise IOError('Motion cancelled')
+    if c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity renewal rejected')
+
+
+def diagnostic_read(c,text):
+    """Native diagnostic selector only; never dispatch arbitrary opcodes."""
+    words=text.split()
+    if len(words)!=2 or words[0].lower() not in ("8d","0x8d"):
+        raise ValueError("Enter 8D followed by a two-digit hexadecimal selector")
+    if len((words[1][2:] if words[1].lower().startswith("0x") else words[1]))>2:raise ValueError("Selector must be one byte")
+    try:selector=int(words[1],16)
+    except ValueError:raise ValueError("Selector must be hexadecimal")
+    if selector not in set(range(45))|{0xed,0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf9,0xfa,0xfb,0xfc,0xfd,0xfe}:
+        raise ValueError("Unsupported native diagnostic selector")
+    value=c.exchange(0x8d,[selector],4)
+    result="8D {:02X} -> 0x{:08X} ({})".format(selector,value,value)
+    if hasattr(c,"_record"):c._record("MANUAL READ",b"",result,True)
+    return result

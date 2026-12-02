@@ -33,6 +33,25 @@ class ClientTests(unittest.TestCase):
         port = FakePort(responder)
         return ControllerClient(port, timeout=0.2, clock=port.clock), port
 
+    def test_serial_log_records_fragmentation_echo_and_timeout(self):
+        from studio.traffic import TrafficLog, select, describe
+        def response(seq,op,data):
+            good=reply(seq,op,p.DRIVE_DATA.pack(16,1000,500,286,300,25,0,600,0))
+            return [p.frame(seq,op,data),good[:5],good[5:]]
+        client,port=self.client(response);client.traffic=TrafficLog();client.traffic_source="console"
+        self.assertEqual(client.read(p.GET_DRIVE)[2],500)
+        rows=client.traffic.snapshot()[0]
+        self.assertEqual([e.kind for e in rows],["TX","BYTES","RX","BYTES","BYTES","RX"])
+        self.assertEqual(rows[0].data,port.writes[0])
+        self.assertIn("ignored",rows[2].note)
+        self.assertIn("phase_current_raw=500",describe(rows[-1]))
+        self.assertEqual(len(list(select(rows,"Raw RX chunks"))),3)
+        client,port=self.client(lambda *args:[]);client.traffic=TrafficLog();client.traffic_source="poll"
+        with self.assertRaises(LinkError):client.read(p.HELLO)
+        rows=client.traffic.snapshot()[0]
+        self.assertEqual(len(list(select(rows,"Errors"))),2)
+        self.assertEqual(len(port.writes),2)
+        self.assertTrue(any("retry" in e.note for e in rows))
     def test_reader_resync(self):
         reader = FrameReader()
         good = reply(3, p.HELLO, b"abcd")

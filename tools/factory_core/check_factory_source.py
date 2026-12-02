@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Reject unapproved edits to the pinned R02 factory source.
+
+Compare the actual generated source, not just patch filenames or runtime
+vectors. Compiler-only boundary annotations are ignored; original logic in
+protected source files must otherwise remain byte-for-byte identical.
+"""
+import argparse
+from pathlib import Path
+
+# Explicit integration exceptions. Do not expand this list for convenience.
+# In particular, encoder.c, current_feedback.c, motor_math.c, startup_prepare.c,
+# board/clock/timer initialization and the low-level flash driver are protected.
+EXCEPTIONS = {
+    "src/application_flow.c": "Studio foreground requests and ownership",
+    "src/application_ui.c": "Native fault acknowledgement and UI",
+    "src/auxiliary_timer.c": "UART-only profiles, leases and completion",
+    "src/calibration_work.c": "Native sweep admission, progress, cancellation and flash guard",
+    "src/commands.c": "Native UART extensions and admission",
+    "src/control_flow.c": "Output interlocks",
+    "src/encoder_io.c": "Native SPI error/timeout shutdown",
+    "src/layout_assets.c": "Exact sine data expansion at startup",
+    "include/layout_assets.h": "Sine storage declaration",
+    "src/link_aliases.c": "Native flash and shutdown error checks",
+    "src/menu.c": "Native menu interlock",
+    "src/menu_navigation.c": "Local/remote operation interlock",
+    "src/motion_controller.c": "Raw torque only; original body independently checked",
+    "src/remaining_helpers.c": "Enable and fault guards",
+    "src/reset.c": "Exception shutdown and sine initialization",
+    "src/settings.c": "Native settings transaction checks",
+    "src/sysinfo.c": "Read-only diagnostics",
+    "src/telemetry.c": "OLED presentation",
+    "src/uart.c": "Studio-owned completion handling",
+    "layout.ld": "RAM table placement and stack budget",
+}
+ADDED = {"src/factory_profile.c", "include/factory_profile.h", "src/studio_trial.c"}
+
+
+def normalized(path):
+    return path.read_text(encoding="utf-8").replace("__attribute__((used,noinline)) ", "")
+
+
+def remove_once(text, fragment):
+    if text.count(fragment) != 1:
+        raise AssertionError("Expected exact torque-only extension: " + fragment[:80])
+    return text.replace(fragment, "", 1)
+
+
+def native_motion(text):
+    text = remove_once(text, "extern volatile int16_t studio_torque_command;\n")
+    text = remove_once(text, "extern void studio_abort_lease(void);\n")
+    text = remove_once(text, """        if(studio_torque_command && mode==2 && abs_word((uint32_t)(POSITION->encoder-POSITION->previous_encoder))>512u){
+            CONTROL_OUTPUT=0;studio_abort_lease();RAM32(0x40005814u)=0xfeu;return;
+        }
+""")
+    torque = """        if(studio_torque_command && mode==2){
+            /* Do not fall through to position PID after a torque fault. */
+            if(FEEDBACK->stalled || LIVE->protection!=1){
+                CONTROL_OUTPUT=0;studio_abort_lease();
+                RAM32(0x40005814u)=0xfeu;return;
+            }
+            /* Bounded experimental native q-axis demand, NOT measured torque.
+             * Native encoder/current/PWM processing remains in charge. */
+            CONTROL_OUTPUT=(uint32_t)(int32_t)studio_torque_command;
+            FEEDBACK->integral=0;
+            FEEDBACK->previous_error=FEEDBACK->error;
+        }else if (!FEEDBACK->stalled||!LIVE->protection) {"""
+    if text.count(torque) != 1:
+        raise AssertionError("Unexpected change to torque or native position-control boundary")
+    return text.replace(torque, "        if (!FEEDBACK->stalled||!LIVE->protection) {", 1)
+
+
+def inputs(root):
+    return {str(p.relative_to(root)):p for sub in ("src","include")
+            for p in (root/sub).rglob("*") if p.is_file()} | {"layout.ld":root/"layout.ld"}
+
+
+def audit(original, generated):
+    a,b=inputs(original),inputs(generated)
+    if set(a)-set(b):
+        raise AssertionError("Missing factory files: "+str(sorted(set(a)-set(b))))
+    if set(b)-set(a)!=ADDED:
+        raise AssertionError("Unexpected added files: "+str(sorted(set(b)-set(a))))
+    unknown=set(EXCEPTIONS)-set(a)
+    if unknown:
+        raise AssertionError("Unknown exception: "+str(sorted(unknown)))
+    changed=[]
+    for name in sorted(a):
+        old,new=normalized(a[name]),normalized(b[name])
+        if old==new:
+            continue
+        if name not in EXCEPTIONS:
+            raise AssertionError("Protected factory source changed: "+name)
+        changed.append(name)
+        print("Approved boundary:",name,"—",EXCEPTIONS[name])
+    motion="src/motion_controller.c"
+    if native_motion(normalized(b[motion]))!=normalized(a[motion]):
+        raise AssertionError("Factory motion implementation changed outside torque-only hooks")
+    print("PASS: native motion body unchanged outside exact torque hooks")
+    print("PASS: factory source preservation; {} unchanged files, {} changed integration boundaries, {} new extension files".format(len(a)-len(changed),len(changed),len(ADDED)))
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("original",type=Path)
+    p.add_argument("generated",type=Path)
+    args=p.parse_args()
+    audit(args.original,args.generated)

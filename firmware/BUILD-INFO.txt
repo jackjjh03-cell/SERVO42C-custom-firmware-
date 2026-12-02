@@ -1,3 +1,0 @@
-Commit: 0dc37a1ceec6ddfb13412242ccfb5cc93e0d901a
-Development application images only. Not physically validated.
-Do not mass erase. Retain a complete board-specific backup.

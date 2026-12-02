@@ -1,0 +1,10 @@
+{
+  "baseline_publication_commit": "41fb67ea5d99c4db4c120f606cdfae265eb1f674",
+  "integration_commit": "5bbc5fc39a96fe07eeede938b9c59022ec342dda",
+  "upstream_commit": "8b8e51611a0a497b6cec638fbcdfb0de16a47391",
+  "hex_sha256": "91ae9970a67820764909e11d063db1ef0b079f250103ef67c78f777991425086",
+  "application_sha256": "c35fb73952e6c90da40f493aa45f01e2193b51efd2bfe0d5e32d0694b3dd152b",
+  "application_extent": 30900,
+  "application_limit": 31232,
+  "hardware_evidence": "User reports boot and calibration successful; motion and Studio not qualified."
+}

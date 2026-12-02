@@ -1,104 +1,30 @@
 # OpenSERVO42C Studio
 
-Desktop configuration and diagnostic software for OpenSERVO42C firmware on the MKS SERVO42C.
+The current Studio works with the native factory-derived development firmware. It is a dark desktop application, with Python 3.8 compatibility intended for Windows 7 and support for newer Windows and Linux Python environments.
 
-> [!WARNING]
-> The motor firmware is experimental. Use BRINGUP for passive diagnostics; do not perform energized calibration or motion until the electrical feedback issue has been resolved and hardware qualified. Serial disable is not an independent emergency stop.
+## Start
 
-## Installation
-
-Download and extract the matching source ZIP from the firmware's successful [GitHub Actions build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml).
-
-**Windows:** Install Python with Tcl/Tk. Python 3.8 is the intended Windows 7 baseline; actual Windows 7 behavior has not been verified for every current build. Run `setup_studio.cmd` once, then double-click `Start Studio.vbs`. If startup fails, use `start_studio.cmd` for dependency messages.
-
-**Linux or terminal:** From the repository root:
+Extract the [matched package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml). Install Python/Tcl-Tk and run `setup_studio.cmd`, then `Start Studio.vbs`. If startup fails use `start_studio.cmd`; the windowed launcher records startup errors. From the repository root on Linux:
 
 ```sh
 python -m pip install -r studio/requirements.txt
 python -m studio.app
 ```
 
-Studio is supplied as Python source and launch scripts, not a standalone installer.
+Select the COM port and use **Connect controller**. Set matching baud and address in **UART settings**. The controller's normal menu provides UartBaud and UartAddr. A zero saved baud becomes 115200 after normal startup. Initial calibration may be required before UART becomes available. The program does not require an exact firmware revision to connect; actual capability and control-state readbacks determine which operations can be used. Unknown control state remains read-only.
 
-## Connecting
+## Dashboard
 
-Use a voltage-compatible UART adapter, confirm the wiring against the board, select the serial port and click **Connect / reconnect**. Studio uses 115200 baud and the custom firmware protocol; stock Makerbase firmware is not supported.
+OPEN and FOC retain external STEP/DIR. UART communications provide monitoring and configuration in every normal mode. Select OPEN, FOC or UART and apply while output is disabled. UART mode separately exposes Position, Velocity, Jog and experimental raw torque. Direction buttons perform the selected movement. Position supports finite full-step increments and session-relative absolute targets; Hold stops by Disable on release. Velocity is leased and requires renewals; timed jog and torque use a bounded duration in native ticks. Speed is native pulses/tick, not a calibrated RPM command. Stop/Disable remains accessible.
 
-Studio identifies the firmware without sending motion commands. This branch supports firmware versions 0.1.1–0.1.3. BRINGUP opens Advanced → Diagnostics automatically. MOTOR exposes the full interface, subject to the controller state and capability checks.
+## Settings
 
-If a cable is disconnected or communication fails, the controller state becomes unknown and ordinary commands are blocked. Reconnect after independently verifying the motor state. Failed writes are not automatically retried and interrupted operations do not resume automatically.
+Motor setup has System, OPEN, FOC and UART tabs. System contains shared microsteps, enable polarity, direction, protection and interpolation. Each mode profile holds current index, raw Kp/Ki/Kd, current-loop gain and PWM limit. Factory PID gains use Q9. Capture active settings, save a PC profile, and apply it to the selected mode with output inhibited. The outgoing mode is captured if no profile exists; saved target settings are restored on an explicit Studio mode switch. The controller has one shared persistent record: local menu mode changes do not apply PC-stored profiles. Verify the connected motor before using a saved profile. No automatic profile write on connect.
 
-## Workspace
+## Calibration, tuning and diagnostics
 
-| Page | Purpose |
-| --- | --- |
-| Dashboard | Position, target, following error, RPM, load and recent graphs |
-| Motion | Closed-loop Step/Dir, open-loop Step/Dir and serial motion modes |
-| Motor setup | Protection, PID, motion, drive and travel settings |
-| Tuning / PID editor | Gain editor, response preview and tuning tools |
-| Tuning / Response trace | Controller-side data recording and CSV export |
-| Advanced / Calibration | Readiness checks, encoder sweep and correction table |
-| Advanced / Teach travel | Teach physical endpoints with motor output disabled |
-| Tuning / Phases | Signed winding-feedback readings |
-| Advanced / Diagnostics | Hardware status, calibration inspection and reports |
+Calibration uses the original factory sweep. Initial calibration is local; a subsequent sweep can be requested through Studio while inhibited, with independent cutoff available. Read and export only the verified committed knots. Bounded PID trials require a calibrated, inhibited UART configuration and a secured unloaded motor. Temporary gains are not automatically saved. The response trace uses host-rate samples. Diagnostics includes raw native readbacks, copy/save report and a read-only serial console. Do not treat model or serial readback as a physical safety certification.
 
-The connection bar and Disable output command remain accessible. An independent hardware stop is required for motor operation.
+The offline recovery action requires two matching full independent reads of the same board and a verified application/manifest; it preserves the reserved region and never programs hardware. Keep backups private.
 
-## Diagnostics and BRINGUP
-
-When BRINGUP is detected, Studio opens Advanced → Diagnostics and blocks ordinary motor and configuration commands. The hardware snapshot updates approximately once per second.
-
-- **Read hardware and timing snapshot:** inspect the current hardware readings.
-- **Inspect calibration:** check the correction table and encoder status.
-- **Copy full report:** collect available readings, register data and recent errors. Cached information is labeled when live reads are unavailable. Paste the report into a text file if needed.
-- [Scope testing guide](../docs/bringup-scope.md): expected results, measurement points and equipment precautions.
-
-Rotate the shaft by hand to observe the raw encoder angle. Missing calibration is different from a failed raw encoder. The ADC values are raw counts, not amperes or calibrated supply voltage. Read the scope guide before connecting measurement equipment. Exact probe points depend on board revision.
-
-If readings are unexpected, stop any unsafe testing, copy a report and check [GitHub Issues](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues). Include build commit, OS, hardware revision, motor and supply, steps to reproduce, expected versus observed behavior and relevant files. Review for private details; never attach full factory dumps or device identity.
-
-## Motor setup
-
-The following functions describe the development interface, not hardware-qualified operating instructions.
-
-Read the current settings before editing. **Apply to RAM** changes the running configuration; **Save current configuration to controller** saves the active configuration. Saving invalidates the mechanical reference. Unapplied editor values are not saved.
-
-| Group | Settings |
-| --- | --- |
-| Drive | Motor step angle, microsteps, direction, enable polarity, current and PWM limits |
-| Protection | Following-error and stall thresholds, dwell times and policy |
-| PID | Kp, Ki, Kd, deadband and output limit |
-| Motion | Speed, acceleration, deceleration, jerk and profile |
-| Travel | Absolute minimum, maximum and enable |
-
-Drive setup calculates pulses per revolution and steps/mm from motor and transmission settings. Importing a JSON profile fills the editors only. Exported profiles contain active configuration, not calibration tables or the mechanical reference.
-
-## Monitoring and motion
-
-The Dashboard supports position, error, speed and load graphs with selectable time windows, freeze, clear and CSV export. These graphs are host-rate snapshots, not PWM-rate measurements.
-
-Position can be displayed in counts, degrees, revolutions, millimeters or inches. Motion units are selected separately. Linear units require the actual travel per motor revolution, including gearing. Native calibrated resolution is 65,536 counts/revolution.
-
-Closed-loop and open-loop Step/Dir follow external pulses. Serial modes offer position, velocity, jog and torque commands. Select the appropriate mode before arming. MOTOR 0.1.3 can automatically arm relative closed-loop Step/Dir at startup when valid saved settings and calibration are present, external EN permits and feedback is healthy. Do not rely on automatic holding to secure a load.
-
-## Travel limits
-
-After hardware qualification, disable output and external EN, establish a known physical reference, begin teaching, move the mechanism by hand to each endpoint and capture the minimum and maximum. Enter inward margins, apply the limits and save if needed. Reestablish the reference after saving. Software limits cannot replace physical stops.
-
-## PID tuning
-
-The PID editor accepts Q12 gains (4096 = 1.0), deadband and output limit. Its calculated preview is an illustration of PID contributions, not a prediction of motor behavior.
-
-Controller-side traces contain up to 160 samples at a selected interval. Analysis includes following error, overshoot, settling time and demand. PID Trials compares suitable recorded moves; Gain Search proposes gains within reviewed bounds. It is supervised, not unattended automatic tuning. Faulted or incomplete traces are excluded from ranking.
-
-## Encoder calibration
-
-Energized calibration is not recommended in the current development build. The intended procedure uses an unloaded secured motor, readiness checks, a forward and reverse sweep, correction-table generation and explicit verified programming. Preserve the original full flash first. The current setting is in raw ADC counts. Programming invalidates the mechanical reference. Never increase current or bypass faults to force a sweep.
-
-## Files and recovery
-
-Studio saves serial and graph preferences locally. Configuration profiles, CSV traces and correction-table exports are saved to the selected location. Diagnostic reports are copied to the clipboard. Startup failures may be recorded in `startup-error.log` beside the preferences file.
-
-Firmware programming and restoration require an external programmer; Studio does not currently flash application HEX files. See the [firmware guide](../firmware/README.md) and [bench validation procedure](../docs/bench-validation.md).
-
-[Project overview](../README.md) | [License](../LICENSE)
+See [firmware guide](../firmware/README.md) and [bench qualification](../docs/factory-candidate-validation.md). Obsolete MOTOR/BRINGUP interfaces are not offered as a connection option; shared older UI modules remain temporarily because the current native workspace depends on them. Historical source is in the [archive](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/archive/pre-consolidation).

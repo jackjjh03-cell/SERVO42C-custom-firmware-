@@ -27,6 +27,16 @@ class SessionTests(unittest.TestCase):
     def test_read_only_handshake(self):
         c=Fake();self.assertEqual(probe(c),(None,(0,1,1,0),({'state':0},{'flags':0})))
         self.assertEqual(probe(Fake(version=(0,1,2,0)))[1],(0,1,2,0))
+        self.assertEqual(probe(Fake(version=(0,1,7,0)))[1],(0,1,7,0))
+        self.assertEqual(probe(Fake(version=(0,1,8,0)))[1],(0,1,8,0))
+        self.assertEqual(probe(Fake(version=(0,1,9,0)))[1],(0,1,9,0))
+        self.assertEqual(probe(Fake(version=(0,1,10,0)))[1],(0,1,10,0))
+        self.assertEqual(probe(Fake(version=(0,1,11,0)))[1],(0,1,11,0))
+        c=Fake(version=(0,1,32,0))
+        self.assertEqual(probe(c),(None,c.version,({'state':0},{'flags':0})))
+        self.assertEqual(c.reads,[p.HELLO])
+        self.assertEqual(probe(Fake(version=(0,1,32,p.CAP_DIAGNOSTIC_ONLY)))[0],'Diagnostic firmware')
+        with self.assertRaises(LinkError):probe(Fake(version=(0,1,33,0)))
         with self.assertRaises(LinkError):probe(Fake(version=(2,0,0,0)))
     def test_diagnostic_image(self):
         c=Fake(version=(0,1,1,p.CAP_DIAGNOSTIC_ONLY))

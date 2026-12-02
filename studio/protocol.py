@@ -114,3 +114,24 @@ GET_FAILURE = 52
 FAILURE_DATA = struct.Struct('<11I')
 GET_ACQUISITION = 50
 ACQUISITION_DATA = struct.Struct('<9I')
+
+# Optional read-only diagnostic image extensions.
+GET_ADC_STATS = 54
+ADC_STATS_DATA = struct.Struct('<4I6H')
+GET_INHIBIT_REGS = 55
+INHIBIT_REGS_DATA = struct.Struct('<8I')
+
+GET_BENCH_EVENT = 56
+BENCH_EVENT_DATA = struct.Struct('<7I')
+
+GET_FAST_BENCH = 57
+FAST_BENCH_DATA = struct.Struct('<9I') # passive full-rate startup timing, no PWM writes
+
+GET_FLASH_FAILURE = 58
+FLASH_FAILURE_DATA = struct.Struct('<7I')
+
+# Inhibited BRINGUP 0.1.31+: frozen ADC incident history and register pages.
+ADC_HISTORY, ADC_HISTORY_READ, ADC_CAPTURE_REGS0, ADC_CAPTURE_REGS1 = range(59,63)
+ADC_HISTORY_DATA = struct.Struct('<3I')
+ADC_HISTORY_ROW = struct.Struct('<11I')
+ADC_CAPTURE_REGS_DATA = struct.Struct('<11I')

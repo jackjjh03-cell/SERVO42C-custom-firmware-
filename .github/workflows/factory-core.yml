@@ -1,0 +1,200 @@
+name: R02 foundation and regression verification
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/factory-core.yml'
+      - 'tools/factory_core/**'
+      - 'docs/**'
+      - 'README.md'
+      - 'firmware/README.md'
+      - 'setup_studio.cmd'
+      - 'start_studio.cmd'
+      - 'Start Studio.vbs'
+      - 'studio/**'
+      - 'tests/**'
+  workflow_dispatch:
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    container: swift:6.2.1-noble
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation
+          ref: 8b8e51611a0a497b6cec638fbcdfb0de16a47391
+          path: factory-upstream
+          persist-credentials: false
+      - name: Install reference build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build python3
+          clang --version
+          ld.lld --version
+          clang --version | grep -F 'clang version 17.0.0'
+          ld.lld --version | grep -F 'LLD 17.0.0'
+          clang --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
+          ld.lld --version | grep -F '10999b6d034fe318f3d56c83bddb6572593a8bb0'
+      - name: Check reconstructed original against exact application reference
+        working-directory: factory-upstream/assembly
+        run: python3 build.py
+      - name: Build unoptimized reference and qualify primary candidate
+        run: |
+          set -eu
+          src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
+          cp -a "$src/factory" "$PWD/factory-pristine"
+          cp -a "$src" "$PWD/factory-reference"
+          python3 tools/factory_core/apply_studio_interface.py "$PWD/factory-reference"
+          cmake -S "$PWD/factory-reference" -B "$PWD/factory-reference/build/compare" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake
+          cmake --build "$PWD/factory-reference/build/compare"
+          cmake --build "$PWD/factory-reference/build/compare" --target verify
+          python3 tools/factory_core/apply_trajectory_research.py "$src" --without-limits
+          # Record the protected, already-tested factory implementation before feature additions.
+          python3 tools/factory_core/apply_r02_calibration.py "$src"
+          python3 tools/factory_core/apply_r02_oled.py "$src"
+          python3 tools/factory_core/research_lto.py "$src" boundary-lto
+          python3 tools/factory_core/apply_r02_ram_sine.py "$src"
+          python3 tools/factory_core/apply_r02_extensions.py "$src"
+          python3 tools/factory_core/harden_r02_extensions.py "$src"
+          test ! -f "$src/factory/src/factory_limits.c"
+          python3 tools/factory_core/check_factory_source.py "$PWD/factory-pristine" "$src/factory" > factory-source-audit.log
+          cat factory-source-audit.log
+          cmake -S "$src" -B "$src/build/custom" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
+          cmake --build "$src/build/custom"
+          cmake --build "$src/build/custom" --target verify
+          python3 tools/factory_core/compare_factory_control.py "$src" "$PWD/factory-reference/build/compare/servo42c.elf" "$src/build/custom/servo42c.elf" --stock-prefix factory-upstream/assembly/build/reference.bin > control-parity.log
+          cat control-parity.log
+          grep -F 'PASS: 96 motion_timer_irq comparisons' control-parity.log
+          grep -F 'PASS: 96 current_adc_irq comparisons' control-parity.log
+          grep -F 'PASS: 192 exact stock-machine-code comparisons' control-parity.log
+      - name: Export R02 application and native protocol client
+        run: |
+          set -eu
+          src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
+          python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate --compiler-configuration boundary-lto
+          # Identify the exact stock application without copying any board-specific bytes.
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          prefix=pathlib.Path('factory-upstream/assembly/build/reference.bin').read_bytes()
+          assert len(prefix)==0x7a44 and hashlib.sha256(prefix).hexdigest()=='6538f476ee297aac4bc265b53e21392f6fd56ccb4f52339f2f112aaebfb22e56'
+          path=pathlib.Path('factory-core-artifacts/FACTORY-CORE-BUILD.json')
+          m=json.loads(path.read_text())
+          m['factory_application_sha256']=hashlib.sha256(prefix[:0x7a00]).hexdigest()
+          path.write_text(json.dumps(m,indent=2)+'\n')
+          PY
+          cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" control-parity.log factory-source-audit.log factory-core-artifacts/
+          # Preserve source for direct local inspection, including generated patches and tests.
+          tar --exclude=build -czf factory-core-artifacts/r02-generated-source.tar.gz -C "$src" .
+          cp "$src/tools/config_editor.py" factory-core-artifacts/
+          cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
+          python3 tools/factory_core/test_factory_studio.py
+          python3 tools/factory_core/test_factory_tuning.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factory-core-${{ github.sha }}
+          path: factory-core-artifacts/
+          if-no-files-found: error
+          retention-days: 30
+  studio-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb xauth
+      - run: python3 -m unittest discover -s tests -p 'test_studio*.py'
+      - run: python3 -m unittest discover -s tests -p 'test_factory_backup.py'
+      - run: python3 -m unittest discover -s tools/SERVO42C_Bench_Tester -p 'test_bench.py'
+      - name: Native trajectory sanitizer test
+        run: |
+          clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined tools/factory_core/factory_profile.c tools/factory_core/test_factory_profile.c -o /tmp/factory-profile-test
+          /tmp/factory-profile-test
+      - run: xvfb-run -a /usr/bin/python3 tests/r02_studio_smoke.py
+      - run: xvfb-run -a /usr/bin/python3 tests/r02_extended_smoke.py
+  studio-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
+      - run: python -m pip install -r studio/requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_studio*.py'
+  publish:
+    needs: [build, studio-tests, studio-windows]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: factory-core-${{ github.sha }}
+          path: factory-core-artifacts
+      - name: Assemble matched development package
+        run: |
+          set -eu
+          mkdir -p package/firmware/r02-development
+          git archive HEAD studio tools docs README.md LICENSE NOTICE.md firmware/README.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
+          # Verify the actual application and its runtime modules in the distributed tree.
+          cmp studio/app.py package/studio/app.py
+          cmp studio/r02_dashboard.py package/studio/r02_dashboard.py
+          cmp tools/factory_core/factory_studio.py package/tools/factory_core/factory_studio.py
+          (cd package && python3 -c 'from studio.r02_dashboard import STUDIO_BUILD; print(STUDIO_BUILD)' ) || grep -F 'STUDIO_BUILD = "Rework ' package/studio/r02_dashboard.py
+          cp factory-core-artifacts/FACTORY-CORE-R02-application.hex package/firmware/r02-development/R02-application.hex
+          cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/r02-development/R02-BUILD.json
+          cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log package/firmware/r02-development/
+          cp factory-core-artifacts/r02-generated-source.tar.gz package/firmware/r02-development/
+          test "$(git ls-files '*.hex' | wc -l)" -eq 1
+          test "$(find package -iname '*.hex' | wc -l)" -eq 1
+          printf '%s\n' 'OpenSERVO42C R02 integration candidate — physical validation required.' 'Use only the included R02-application.hex and Studio. Never erase reserved pages.' 'Restore the verified same-board R02 backup first if returning from MOTOR.' 'Use the native R02 connection, 115200 / E0. Initial calibration before UART startup is local.' 'Torque is experimental raw demand, not calibrated N·m. Independent hardware power cutoff is required.' 'Travel limits intentionally omitted.' > package/START-HERE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R02-matched-development-${{ github.sha }}
+          path: package/
+          if-no-files-found: error
+      - name: Verify R02 application and publish only after regression checks
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import hashlib,json,pathlib,sys,os
+          sys.path.insert(0,'tools/factory_core')
+          from export_application import decode
+          p=pathlib.Path('factory-core-artifacts')
+          m=json.loads((p/'FACTORY-CORE-BUILD.json').read_text())
+          h=p/'FACTORY-CORE-R02-application.hex'
+          assert m['integration_commit']==os.environ['GITHUB_SHA']
+          assert m['trajectory_profiles'] is True and m['travel_limits'] is False
+          assert m['control_model_parity'] is True and m['compiler_configuration']=='boundary-lto'
+          assert m['upstream_commit']=='8b8e51611a0a497b6cec638fbcdfb0de16a47391'
+          assert len(m['factory_application_sha256'])==64
+          assert hashlib.sha256(h.read_bytes()).hexdigest()==m['hex_sha256']
+          assert hashlib.sha256(decode(h.read_text())).hexdigest()==m['application_sha256']
+          PY
+          # A newer source commit must not receive a stale generated image.
+          # Publication-only changes are permitted.
+          git fetch origin main
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- .github/workflows/factory-core.yml tools/factory_core studio tests; then
+            echo "Factory source changed; refusing stale factory-core output."
+            exit 0
+          fi
+          git checkout -B main origin/main
+          mkdir -p firmware/r02-development
+          cp factory-core-artifacts/FACTORY-CORE-R02-application.hex firmware/r02-development/R02-application.hex
+          cp factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/r02-development/R02-BUILD.json
+          git add -f firmware/r02-development/R02-application.hex
+          git add firmware/r02-development/R02-BUILD.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git diff --cached --quiet; then
+            git commit -m 'Publish incremental R02 candidate without replacing calibrated baseline'
+            git push origin HEAD:refs/heads/main
+          fi

@@ -6,25 +6,35 @@ import tkinter as tk
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 from . import protocol as p
 from .client import ControllerClient, MODE_NAMES, LinkError, DeviceRejected, WRITE_FORMATS, NO_PAYLOAD
 from .session import probe
+from .r02_dashboard import NativeDashboard, open_r02, STUDIO_BUILD
 from . import preferences
 from .tuning import analyze
 from .tuning_trials import PROFILES, rank_trials
 from .gain_search import suggest
 from .trial_capture import begin_trial, finish_trial, inspect_trial, apply_trial_gains
 from .sweep import Sweep
+from .settings_review import SettingsReview
+from .traffic import TrafficLog, export as export_traffic, NAMES
+from . import console
+from .console_ui import ConsolePanel
+from .factory_calibration import load_factory_calibration
+from .recovery_image import prepare_image_file
+from .r02_recovery import prepare_native_image
 from .lut_transfer import LutTransfer
-from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning
-from .presentation import MODE_LABELS, drive_summary, metric_values, relative_target
+from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning, config_units
+from .presentation import (MODE_LABELS, MODE_FAMILIES, UART_MODES, MODE_DESCRIPTIONS,
+                           mode_id, mode_selection, visible_motion_rows,
+                           drive_summary, metric_values, relative_target)
 
 GROUPS = (
     ("Protection", p.GET_CONFIG, p.SET_CONFIG, ("Following error (counts)", "Stall error (counts)", "Stall speed (counts/s)", "Stall load (permille)", "Fault dwell (ms)", "Clear dwell (ms)", "Policy (0 monitor, 1 warn, 2 protect)")),
     ("PID", p.GET_PID, p.SET_PID, ("Kp (Q12)", "Ki (Q12)", "Kd (Q12)", "Deadband (counts)", "Output limit")),
     ("Motion", p.GET_MOTION, p.SET_MOTION, ("Speed (counts/s)", "Acceleration (counts/s²)", "Deceleration (counts/s²)", "Jerk (counts/s³)", "Curve (0 trapezoid, 1 S)")),
-    ("Drive", p.GET_DRIVE, p.SET_DRIVE, ("Microsteps", "Max encoder delta", "Phase current (raw)", "Current gain (Q11)", "PWM compare limit", "Geometry (25 or 50)", "Reverse (0 or 1)", "Trip current (raw)", "Enable active high (0 or 1)")),
+    ("Drive", p.GET_DRIVE, p.SET_DRIVE, ("Microsteps", "Max encoder delta", "Phase current (raw)", "Current gain (Q11)", "PWM compare limit", "Geometry (25 or 50)", "Reverse (0 or 1)", "Trip current (raw)", "Enable mode (0 low, 1 high, 2 hold)")),
     ("Travel", p.GET_LIMITS, p.SET_LIMITS, ("Minimum (counts)", "Maximum (counts)", "Enabled (0 or 1)")),
 )
 FAULTS = ("Stall", "Following error", "Travel", "Encoder", "Electrical", "Timing", "Reference")
@@ -38,10 +48,13 @@ def fault_names(mask):
 
 
 class Studio:
-    def __init__(self, root, opener=ControllerClient.open, preferences_path=None):
+    def __init__(self, root, opener=ControllerClient.open, preferences_path=None, native_opener=open_r02):
         self.root, self.opener = root, opener
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.client = None  # accessed by serial worker only
+        self.traffic=TrafficLog()
+        self.console_window=None
+        self.traffic_status=None
         self.connected = False
         self.link_uncertain=False; self.recovery=None
         self.last_diagnostic_error='None recorded'; self.last_diagnostic_report=''; self.last_live_report=''
@@ -56,9 +69,10 @@ class Studio:
         self.snapshot = None
         self.history = deque(maxlen=1200)
         self.config_vars = []
+        self.settings_review=SettingsReview();self.settings_notes={};self.settings_inline={}
         self.start = time.monotonic()
         root.title("OpenSERVO42C Studio")
-        root.geometry("{}x{}".format(min(980, max(700, root.winfo_screenwidth()-40)), min(700, max(480, root.winfo_screenheight()-100))))
+        root.geometry("{}x{}".format(min(1160, max(700, root.winfo_screenwidth()-40)), min(800, max(480, root.winfo_screenheight()-100))))
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure("TFrame", background="#20252d")
@@ -71,6 +85,8 @@ class Studio:
         style.configure("TEntry", fieldbackground="#151a21", foreground="#f1f5f9", insertcolor="white", padding=5)
         style.configure("TCombobox", fieldbackground="#151a21", foreground="#f1f5f9", arrowcolor="#e2e8ef", padding=5)
         style.map("TCombobox", fieldbackground=[("readonly","#151a21")], foreground=[("readonly","#f1f5f9")])
+        style.configure("TRadiobutton", background="#20252d", foreground="#e2e8ef")
+        style.map("TRadiobutton", background=[("active","#303844")])
         style.configure("TCheckbutton", background="#20252d", foreground="#e2e8ef")
         style.map("TCheckbutton", background=[("active","#303844")])
         style.configure("Metric.TFrame", background="#29323e")
@@ -81,6 +97,10 @@ class Studio:
         style.configure("TLabel", background="#20252d", foreground="#e2e8ef")
         style.configure("TLabelframe", background="#20252d", foreground="#e2e8ef")
         style.configure("TLabelframe.Label", background="#20252d", foreground="#e2e8ef")
+        style.configure("Treeview",background="#151a21",fieldbackground="#151a21",foreground="#e2e8ef",rowheight=23)
+        style.configure("Treeview.Heading",background="#354252",foreground="#e2e8ef",padding=(5,5))
+        style.map("Treeview",background=[("selected","#385678")],foreground=[("selected","#f1f5f9")])
+        style.configure("Horizontal.TProgressbar",background="#60a5fa",troughcolor="#151a21",bordercolor="#303844",lightcolor="#60a5fa",darkcolor="#60a5fa")
         style.configure("TNotebook", background="#20252d")
         style.configure("TNotebook.Tab", background="#303844", foreground="#e2e8ef")
         style.map("TNotebook.Tab", background=[("selected", "#47576b")])
@@ -92,18 +112,119 @@ class Studio:
         self.port_picker=ttk.Combobox(bar,textvariable=self.port,width=18)
         self.port_picker.pack(side="left",padx=5)
         ttk.Button(bar,text="Refresh ports",command=self.refresh_ports).pack(side="left",padx=4)
-        ttk.Button(bar, text="Connect / reconnect", command=self.connect, style="Primary.TButton").pack(side="left")
+        self.factory_window=None
+        self.native=None
+        self.native_opener=native_opener
+        self.native_baud=tk.StringVar(value="115200")
+        self.native_address=tk.StringVar(value="E0")
+        ttk.Button(bar,text="UART settings",command=self.native_uart_settings).pack(side="left",padx=4)
+        ttk.Button(bar, text="Connect controller", command=self.connect_native, style="Primary.TButton").pack(side="left")
         ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
         ttk.Button(bar, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
         ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
         footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
-        ttk.Button(footer,text="Copy full report",command=self.copy_diagnostics).pack(side="right")
         ttk.Label(footer,textvariable=self.message,wraplength=560).pack(side="left",fill="x",expand=True)
-        tabs = ttk.Notebook(root); tabs.pack(fill="both", expand=True, padx=10, pady=5)
+        self.sidebar=ttk.Frame(root,padding=(8,8,4,8))
+        self.sidebar.pack(side="left",fill="y")
+        ttk.Label(self.sidebar,text="WORKSPACE",foreground="#aeb9c8").pack(anchor="w",pady=(0,8))
+        self.workspace_status=tk.StringVar(value="Not connected")
+        ttk.Label(self.sidebar,textvariable=self.workspace_status,wraplength=130,justify="left").pack(side="bottom",anchor="w",pady=8)
+        # Sidebar is the only top-level navigation. Keep the notebook for
+        # page ownership, but do not show a second set of navigation tabs.
+        style.layout("Workspace.TNotebook.Tab",[])
+        tabs = ttk.Notebook(root,style="Workspace.TNotebook"); tabs.pack(side="left",fill="both", expand=True, padx=8, pady=5)
+        self.workspace_book=tabs
         monitor = ttk.Frame(tabs, padding=12); tabs.add(monitor, text="Dashboard")
         self.status_text = tk.StringVar(value="No controller data")
-        ttk.Label(monitor, text="Motor overview", style="Heading.TLabel").pack(anchor="w", pady=(0,7))
+        self.device_version=None
+        self.mode_family=tk.StringVar(value="FOC")
+        self.uart_mode=tk.StringVar(value="Position")
+        self.mode_choice=tk.StringVar(value=MODE_LABELS[0])
+        self.mode_detail=tk.StringVar(value="")
+        self.active_mode=tk.StringVar(value="Mode: disconnected")
+        self.control_hint=tk.StringVar(value="")
+        self.dashboard_hint=tk.StringVar(value="Connect to load settings.")
+        self.motion_unit=tk.StringVar(value="Degrees")
+        self.relative_distance=tk.StringVar(value="10")
+        self.position=tk.StringVar(value="0")
+        self.rate=tk.StringVar(value="5")
+        self.lease=tk.StringVar(value="250")
+        self.torque=tk.StringVar(value="0")
+        self.dashboard_rpm=self.rate;self.dashboard_duration=self.lease
+        self.step_increment=tk.StringVar(value="10")
+        self.jog_press=None;self.jog_timer=None
+        self.dashboard_motion=ttk.LabelFrame(monitor,text="Motor control",padding=8)
+        self.dashboard_motion.pack(fill="x",pady=(0,6))
+        modebar=ttk.Frame(self.dashboard_motion);modebar.pack(fill="x")
+        ttk.Label(modebar,text="Mode").pack(side="left")
+        self.mode_picker=ttk.Combobox(modebar,textvariable=self.mode_choice,values=MODE_LABELS,state="readonly",width=21)
+        self.mode_picker.pack(side="left",padx=4);self.mode_picker.bind("<<ComboboxSelected>>",self.choose_mode)
+        self.apply_mode_button=ttk.Button(modebar,text="Apply",command=self.apply_operating_mode)
+        self.apply_mode_button.pack(side="left")
+        self.save_mode_button=ttk.Button(modebar,text="Save mode",command=lambda:self.apply_operating_mode(True))
+        self.save_mode_button.pack(side="left",padx=4)
+        self.dashboard_enable=ttk.Button(modebar,text="Enable PC control",command=self.enable_pc_control)
+        self.dashboard_enable.pack(side="right")
+        buttons=ttk.Frame(self.dashboard_motion);buttons.pack(fill="x",pady=(6,4))
+        self.dashboard_reverse=ttk.Button(buttons,text="← Reverse",command=lambda:self.dashboard_jog(-1),style="Primary.TButton")
+        self.dashboard_reverse.grid(row=0,column=0,sticky="ew",padx=(0,3))
+        self.dashboard_forward=ttk.Button(buttons,text="Forward →",command=lambda:self.dashboard_jog(1),style="Primary.TButton")
+        self.dashboard_forward.grid(row=0,column=1,sticky="ew",padx=3)
+        self.dashboard_stop=ttk.Button(buttons,text="STOP / Disable",command=self.disable,style="Stop.TButton")
+        self.dashboard_stop.grid(row=0,column=2,sticky="ew",padx=(3,0))
+        for i in range(3):buttons.columnconfigure(i,weight=1)
+        jogrow=ttk.Frame(self.dashboard_motion);self.increment_row=jogrow;jogrow.pack(fill="x",pady=(0,5))
+        ttk.Label(jogrow,text="Increment (full steps)").pack(side="left")
+        self.increment_picker=ttk.Combobox(jogrow,textvariable=self.step_increment,values=("Hold","1","5","10","25","50","100","200"),state="readonly",width=7)
+        self.increment_picker.pack(side="left",padx=4)
+        self.increment_picker.bind("<<ComboboxSelected>>",self.cancel_dashboard_press)
+        ttk.Label(jogrow,text="Hold speed (RPM)").pack(side="left",padx=(8,2))
+        ttk.Entry(jogrow,textvariable=self.rate,width=7).pack(side="left")
+        ttk.Label(jogrow,text="Hold: press and release   Steps: click once").pack(side="left",padx=8)
+        for button,direction in ((self.dashboard_reverse,-1),(self.dashboard_forward,1)):
+            button.bind("<ButtonPress-1>",lambda event,d=direction:self.start_dashboard_press(event,d))
+            button.bind("<ButtonRelease-1>",self.end_dashboard_press)
+            button.bind("<Leave>",self.cancel_dashboard_press)
+            button.bind("<FocusOut>",self.cancel_dashboard_press)
+        inputs=ttk.Frame(self.dashboard_motion);inputs.pack(fill="x")
+        self.motion_panels={};self.motion_buttons={}
+        for mode in range(6):
+            panel=ttk.Frame(inputs);panel.grid(row=0,column=0,sticky="w");panel.grid_remove()
+            self.motion_panels[mode]=panel;self.motion_buttons[mode]=[]
+        for mode in (0,5):
+            ttk.Label(self.motion_panels[mode],text="External STEP/DIR. Enable PC control to temporarily hand over to UART.").pack(side="left")
+        pos=self.motion_panels[1]
+        ttk.Label(pos,text="Absolute move").pack(side="left")
+        unit=ttk.Combobox(pos,textvariable=self.motion_unit,values=units.UNITS,state="readonly",width=12)
+        unit.pack(side="left");unit.bind("<<ComboboxSelected>>",lambda _:(self.position.set(""),self.relative_distance.set("")))
+        ttk.Label(pos,text="Target").pack(side="left",padx=(8,2))
+        ttk.Entry(pos,textvariable=self.position,width=8).pack(side="left")
+        go=ttk.Button(pos,text="Go",command=lambda:self.motion_command(p.MOVE_ABS,self.position))
+        go.pack(side="left",padx=3);self.motion_buttons[1].append(go)
+        for mode in (2,3):
+            panel=self.motion_panels[mode]
+            ttk.Label(panel,text="RPM").pack(side="left")
+            ttk.Entry(panel,textvariable=self.rate,width=8).pack(side="left",padx=4)
+            if mode==3:
+                ttk.Label(panel,text="Duration (ms)").pack(side="left")
+                ttk.Entry(panel,textvariable=self.lease,width=8).pack(side="left",padx=4)
+            else:ttk.Label(panel,text="Continuous until stopped; link loss does not stop it.").pack(side="left")
+            # Dashboard direction buttons serve these modes too. The single
+            # STOP / Disable remains available regardless of mode.
+        panel=self.motion_panels[4]
+        ttk.Label(panel,text="Torque (raw)").pack(side="left")
+        ttk.Entry(panel,textvariable=self.torque,width=7).pack(side="left",padx=3)
+        ttk.Label(panel,text="Duration (ms)").pack(side="left")
+        ttk.Entry(panel,textvariable=self.lease,width=7).pack(side="left",padx=3)
+        apply=ttk.Button(panel,text="Apply torque",command=lambda:self.numeric_command(p.SET_TORQUE,self.torque,self.lease))
+        apply.pack(side="left");self.motion_buttons[4].append(apply)
+        refbar=ttk.Frame(self.dashboard_motion);refbar.pack(fill="x",pady=(3,0))
+        self.zero_button=ttk.Button(refbar,text="Set zero",command=self.zero_position)
+        self.zero_button.pack(side="left")
+        ttk.Button(refbar,text="Acknowledge fault",command=lambda:self.command(p.ACK)).pack(side="left",padx=4)
+        ttk.Label(refbar,textvariable=self.active_mode).pack(side="right")
+        ttk.Label(self.dashboard_motion,textvariable=self.dashboard_hint,wraplength=650,foreground="#92c6f4").pack(anchor="w",pady=(3,0))
         metrics=ttk.Frame(monitor);metrics.pack(fill="x",pady=(0,8))
         self.metric_vars=[]
         for i,label in enumerate(("Actual position","Target position","Following error","Speed","Load")):
@@ -113,7 +234,7 @@ class Studio:
             ttk.Label(tile,text=label,style="MetricLabel.TLabel").pack(anchor="w")
             var=tk.StringVar(value="—");self.metric_vars.append(var)
             ttk.Label(tile,textvariable=var,style="MetricValue.TLabel").pack(anchor="w")
-        ttk.Label(monitor, textvariable=self.status_text, justify="left",wraplength=850).pack(anchor="w")
+        # Full native status remains in Diagnostics/report, not repeated here.
         self.action_hint=tk.StringVar(value="Connect to inspect the controller.")
         self.setup_state=tk.StringVar(value="Not connected")
         self.setup_detail=tk.StringVar(value="Connect to read hardware and configuration.")
@@ -122,15 +243,16 @@ class Studio:
         readiness_card=ttk.Frame(monitor,style="Metric.TFrame",padding=8);readiness_card.pack(fill="x",pady=(3,5))
         self.encoder_dial=tk.Canvas(readiness_card,width=78,height=78,bg="#29323e",highlightthickness=0);self.encoder_dial.pack(side="left",padx=(0,12))
         info=ttk.Frame(readiness_card,style="Metric.TFrame");info.pack(side="left",fill="both",expand=True)
-        ttk.Label(info,textvariable=self.setup_state,style="MetricValue.TLabel").pack(anchor="w")
+        ttk.Label(info,textvariable=self.setup_state,style="Heading.TLabel").pack(anchor="w")
         ttk.Label(info,textvariable=self.setup_detail,style="MetricLabel.TLabel",wraplength=650).pack(anchor="w")
         ttk.Label(info,textvariable=self.telemetry_text,style="MetricLabel.TLabel",wraplength=650).pack(anchor="w",pady=(3,0))
-        ttk.Label(monitor,textvariable=self.action_hint,wraplength=780).pack(anchor="w",pady=(3,1))
+
         quick=ttk.Frame(monitor);quick.pack(fill="x",pady=4)
         ttk.Button(quick,text="Calibrate motor",command=self.open_calibration,style="Primary.TButton").pack(side="left")
-        ttk.Button(quick,text="Phase monitor",command=self.open_phases).pack(side="left",padx=4)
-        ttk.Button(quick,text="Read all settings",command=self.read_profile).pack(side="left",padx=4)
-        ttk.Button(quick,text="Copy report",command=self.copy_diagnostics).pack(side="left")
+        ttk.Button(quick,text="Diagnostics",command=lambda:self.navigate_workspace("Diagnostics")).pack(side="left",padx=4)
+        ttk.Button(quick,text="Motor setup",command=lambda:self.navigate_workspace("Motor setup")).pack(side="left",padx=4)
+        self.native_report_button=ttk.Button(quick,text="Copy R02 report",command=lambda:self.copy_diagnostics())
+        self.native_save_button=ttk.Button(quick,text="Save R02 report",command=lambda:self.copy_diagnostics(True))
         unit_bar=ttk.Frame(monitor);unit_bar.pack(fill="x",pady=5)
         self.display_unit=tk.StringVar(value="Revolutions");self.travel_per_rev=tk.StringVar(value="")
         ttk.Label(unit_bar,text="Display units").pack(side="left")
@@ -140,7 +262,7 @@ class Studio:
         ttk.Entry(unit_bar,textvariable=self.travel_per_rev,width=10).pack(side="left")
         self.travel_per_rev.trace_add("write",lambda *_:self.update_units())
         self.unit_text=tk.StringVar(value="Monitor units are independent of motion inputs. CSV uses counts.")
-        ttk.Label(monitor,textvariable=self.unit_text,wraplength=850).pack(anchor="w")
+
         graph_bar=ttk.Frame(monitor);graph_bar.pack(fill="x",pady=4)
         self.graph_view=tk.StringVar(value=prefs["graph_view"])
         self.graph_range=tk.StringVar(value=prefs["graph_range"])
@@ -150,81 +272,112 @@ class Studio:
             picker.pack(side="left",padx=3);picker.bind("<<ComboboxSelected>>",lambda _:self.draw_graph())
         ttk.Checkbutton(graph_bar,text="Freeze graph",variable=self.graph_paused,command=self.toggle_graph).pack(side="left",padx=5)
         ttk.Button(graph_bar,text="Clear history",command=self.clear_history).pack(side="left")
-        self.graph = tk.Canvas(monitor, background="#151a21", highlightthickness=0, height=280)
-        self.graph.pack(fill="both", expand=True, pady=10)
+        self.graph = tk.Canvas(monitor, background="#151a21", highlightthickness=0, height=130)
+        self.graph.pack(fill="both", expand=True, pady=3)
         self.graph.bind("<Configure>", lambda _: self.draw_graph())
         self.graph.bind("<Map>", lambda _: self.draw_graph())
         self.graph_caption=tk.StringVar(value="Position · counts")
         ttk.Label(monitor,textvariable=self.graph_caption).pack(anchor="w")
         ttk.Button(monitor, text="Export recent samples to CSV", command=self.export_csv).pack(anchor="w", pady=5)
-        motion = ttk.Frame(tabs, padding=12); tabs.add(motion, text="Motion")
-        self.mode = tk.StringVar(value=MODE_LABELS[0])
-        ttk.Combobox(motion, textvariable=self.mode, values=MODE_LABELS, state="readonly", width=24).grid(row=0, column=0, sticky="w")
-        ttk.Button(motion, text="Select mode", command=lambda: self.command(p.SELECT_MODE, MODE_LABELS.index(self.mode.get()))).grid(row=0, column=1)
-        ttk.Button(motion, text="Arm", command=self.arm).grid(row=1, column=0, sticky="w", pady=8)
-        ttk.Button(motion, text="Acknowledge fault", command=lambda: self.command(p.ACK)).grid(row=1, column=1)
-        self.position = self.field(motion, 2, "Absolute target (selected units)", "0")
-        ttk.Button(motion, text="Move", command=lambda: self.motion_command(p.MOVE_ABS, self.position)).grid(row=2, column=2)
-        self.rate = self.field(motion, 3, "Signed rate (selected units/s)", "0")
-        self.lease = self.field(motion, 4, "Jog/torque lease (ms)", "250")
-        ttk.Button(motion, text="Set velocity", command=lambda: self.motion_command(p.SET_RATE, self.rate, 0)).grid(row=3, column=2)
-        ttk.Button(motion, text="Jog for lease", command=lambda: self.motion_command(p.SET_RATE, self.rate, self.lease)).grid(row=4, column=2)
-        self.torque = self.field(motion, 5, "Signed torque (raw current)", "0")
-        ttk.Button(motion, text="Apply torque for lease", command=lambda: self.numeric_command(p.SET_TORQUE, self.torque, self.lease)).grid(row=5, column=2)
-        ttk.Button(motion, text="Zero velocity/jog demand", command=lambda: self.command(p.SET_RATE, 0, 0)).grid(row=6, column=0, pady=8)
-        ttk.Button(motion, text="Zero torque demand", command=lambda: self.command(p.SET_TORQUE, 0, 0)).grid(row=6, column=1)
-        unit_controls=ttk.Frame(motion);unit_controls.grid(row=7,column=0,columnspan=3,sticky="w",pady=6)
-        self.motion_unit=tk.StringVar(value="Revolutions")
-        ttk.Label(unit_controls,text="Motion input units").pack(side="left")
-        unit_select=ttk.Combobox(unit_controls,textvariable=self.motion_unit,values=units.UNITS,state="readonly",width=14)
-        unit_select.pack(side="left",padx=4)
-        unit_select.bind("<<ComboboxSelected>>",lambda _: (self.position.set(""),self.rate.set(""),self.relative_distance.set("")))
-        ttk.Label(unit_controls,text="Travel per motor rev (mm)").pack(side="left",padx=4)
-        ttk.Entry(unit_controls,textvariable=self.travel_per_rev,width=10).pack(side="left")
-        self.relative_distance=self.field(motion,8,"Relative distance (selected units)","")
-        ttk.Button(motion,text="Move by distance",command=self.move_relative,style="Primary.TButton").grid(row=8,column=2,sticky="w")
-        ttk.Button(motion,text="Set current position to zero",command=self.zero_position).grid(row=9,column=0,sticky="w",pady=8)
-        ttk.Label(motion, text="Select mode while disabled. External EN must be active before arming. Serial disable is not a hardware emergency stop.", wraplength=680).grid(row=10, column=0, columnspan=3, sticky="w", pady=8)
-        settings = ttk.Frame(tabs, padding=12); tabs.insert(1,settings,text="Motor setup")
-        inner = ttk.Notebook(settings); inner.pack(fill="both", expand=True)
-        self.setup_tabs=inner
+        settings = ttk.Frame(tabs, padding=8); tabs.add(settings,text="Motor setup")
+        # Single scrollable configuration view; common motor controls first.
+        bar=ttk.Frame(settings);bar.pack(fill="x",pady=(0,5))
+        ttk.Button(bar,text="Refresh settings",command=self.read_profile).pack(side="left")
+        ttk.Button(bar,text="Apply settings",command=lambda:self.apply_configuration(False)).pack(side="left",padx=4)
+        ttk.Button(bar,text="Save settings",command=lambda:self.apply_configuration(True),style="Primary.TButton").pack(side="left")
+        ttk.Button(bar,text="Calibrate",command=self.open_calibration).pack(side="right")
+        self.config_overview=tk.StringVar(value="Settings load on connect. No automatic writes.")
+        ttk.Label(settings,textvariable=self.config_overview,wraplength=720).pack(anchor="w",pady=(0,4))
+        scroll=ttk.Frame(settings);scroll.pack(fill="both",expand=True)
+        canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0)
+        sb=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
+        sb.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True)
+        canvas.configure(yscrollcommand=sb.set)
+        content=ttk.Frame(canvas);window=canvas.create_window((0,0),window=content,anchor="nw")
+        content.bind("<Configure>",lambda _:canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",lambda e:canvas.itemconfigure(window,width=e.width))
+        self.config_canvas=canvas;self.config_content=content
+        def wheel(event):
+            if tabs.select()==str(settings):
+                delta=-1 if getattr(event,"num",0)==4 else 1 if getattr(event,"num",0)==5 else -int(event.delta/120)
+                if delta:canvas.yview_scroll(delta,"units")
+        root.bind("<MouseWheel>",wheel,add="+");root.bind("<Button-4>",wheel,add="+");root.bind("<Button-5>",wheel,add="+")
+        current_panel=ttk.LabelFrame(content,text="Motor current (Ma)",padding=(8,5))
+        current_panel.pack(fill="x",pady=(0,7))
+        self.motor_current_status=tk.StringVar(value="Settings load automatically when connected.")
+        self.motor_current_row=ttk.Frame(current_panel);self.motor_current_row.pack(fill="x")
+        ttk.Label(self.motor_current_row,text="Nominal mA").pack(side="left")
+        # One read/apply/save workflow for all settings, including Ma.
+        ttk.Label(current_panel,textvariable=self.motor_current_status,wraplength=690).pack(anchor="w",pady=(4,0))
+        ttk.Label(current_panel,text="Ma uses nominal command numbers, not calibrated winding amperage. ADC trip is independent. Save and confirm reference after Drive changes; saved FOC with physical EN may hold automatically. Keep independent stop available.",wraplength=690).pack(anchor="w")
+        mode_setup=ttk.Frame(content);mode_setup.pack(fill="x",pady=(0,5))
+        ttk.Label(mode_setup,textvariable=self.active_mode).pack(side="left")
+        self.arm_button=ttk.Button(mode_setup,text="Enable selected mode",command=self.arm,style="Primary.TButton")
+        self.arm_button.pack(side="left",padx=8)
+        ttk.Button(mode_setup,text="Dashboard",command=lambda:self.navigate_workspace("Dashboard")).pack(side="right")
+        self.config_sections={};self.config_display={}
+        group_titles={"Drive":"Motor and driver","Motion":"Motion limits (UART profiles)","Protection":"Protection and fault detection","PID":"Position-loop gains","Travel":"Travel limits"}
         for name, get, put, labels in GROUPS:
-            panel = ttk.Frame(inner, padding=10); inner.add(panel, text=name)
+            panel=ttk.LabelFrame(content,text=group_titles[name],padding=8)
+            self.config_sections[name]=panel
             if name=="Drive":
                 # Keep the wire-format variables, but present meaningful motor labels.
                 variables=[]
                 for i,label in enumerate(labels):
+                    row=(0,8,4,7,5,1,2,6,3)[i]
                     if i in (5,6,8):
                         var=tk.StringVar(value="");variables.append(var)
-                        choices={5:("1.8° (200 steps/rev)","0.9° (400 steps/rev)"),6:("Normal","Reversed"),8:("Active low","Active high")}[i]
-                        codes={5:("25","50"),6:("0","1"),8:("0","1")}[i]
-                        ttk.Label(panel,text={5:"Motor step angle",6:"Direction",8:"Enable input polarity"}[i]).grid(row=i,column=0,sticky="w",padx=4,pady=3)
+                        choices={5:("1.8° (200 steps/rev)","0.9° (400 steps/rev)"),6:("Normal","Reversed"),8:("L - Active low","H - Active high","Hold - ignore EN")}[i]
+                        codes={5:("25","50"),6:("0","1"),8:("0","1","2")}[i]
+                        ttk.Label(panel,text={5:"Motor step angle",6:"Direction",8:"Enable input mode"}[i]).grid(row=row,column=0,sticky="w",padx=4,pady=3)
                         display=tk.StringVar()
                         menu=ttk.Combobox(panel,textvariable=display,values=choices,state="readonly",width=22)
-                        menu.grid(row=i,column=1,sticky="w",padx=5)
+                        menu.grid(row=row,column=1,sticky="w",padx=5)
                         def reflect(*_, v=var, d=display, c=codes, labels=choices):
                             d.set(labels[c.index(v.get())] if v.get() in c else "")
                         var.trace_add("write",reflect)
                         menu.bind("<<ComboboxSelected>>",lambda _,v=var,d=display,c=codes,labels=choices:v.set(c[labels.index(d.get())]))
+                    elif i==0:
+                        var=tk.StringVar(value="");variables.append(var)
+                        ttk.Label(panel,text="Microsteps / full step").grid(row=row,column=0,sticky="w",padx=4,pady=3)
+                        ttk.Combobox(panel,textvariable=var,values=("1","2","4","8","16","32","64","128","256"),width=18).grid(row=row,column=1,sticky="w",padx=5)
+                    elif i==2:
+                        variables.append(tk.StringVar(value="")) # Ma editor above is the single current entry.
                     else:
-                        variables.append(self.field(panel,i,label,""))
+                        variables.append(self.config_field(panel,name,i,row,"Overcurrent trip (raw ADC)" if i==7 else label))
                 self.drive_summary_text=tk.StringVar(value="Read Drive settings to calculate pulses/rev.")
                 ttk.Label(panel,textvariable=self.drive_summary_text,wraplength=620).grid(row=len(labels)+1,column=0,columnspan=3,sticky="w",pady=5)
                 for var in (variables[0],variables[5],self.travel_per_rev):
                     var.trace_add("write",lambda *_:self.update_drive_summary())
             else:
-                variables = [self.field(panel, i, label, "") for i, label in enumerate(labels)]
+                variables = [self.config_field(panel,name,i,i,label) for i,label in enumerate(labels)]
             self.config_vars.append(variables)
-            ttk.Button(panel, text="Read controller", command=lambda g=get,v=variables: self.submit(lambda c: c.read(g), lambda data: self.fill(v,data))).grid(row=len(labels), column=0, sticky="w", pady=10)
-            ttk.Button(panel, text="Apply to RAM", command=lambda o=put,v=variables: self.numeric_command(o,*v)).grid(row=len(labels), column=1, sticky="w")
-            ttk.Button(panel,text="Apply & save",command=lambda o=put,v=variables:self.apply_save(o,v),style="Primary.TButton").grid(row=len(labels),column=2,sticky="w",padx=4)
-        inner.select(3)
-        ttk.Label(settings, text="Read → edit → Apply to RAM → Save. Setup automatically inhibits EN; Arm and Start calibration release it only after confirmation. Current values are raw ADC counts, not amperes.", wraplength=680).pack(anchor="w", pady=4)
-        ttk.Button(settings, text="Save current configuration to controller", command=self.save).pack(anchor="w", pady=8)
-        profile_bar=ttk.Frame(settings);profile_bar.pack(fill="x",pady=4)
-        ttk.Button(profile_bar,text="Read all RAM settings",command=self.read_profile).pack(side="left")
+            # All editable settings share the workspace Apply/Save buttons.
+            note=tk.StringVar(value="Controller settings not read yet");self.settings_notes[name]=note
+            ttk.Label(panel,textvariable=note,foreground="#92c6f4",wraplength=650).grid(row=len(labels)+2,column=0,columnspan=3,sticky="w",pady=(2,5))
+            # Existing settings rows show the last readback, with previous
+            # value and an asterisk when the draft is different.
+            inline=[]
+            for i in range(len(labels)):
+                value=tk.StringVar(value="—");inline.append(value)
+                if name!="Drive" or i!=2:ttk.Label(panel,textvariable=value,foreground="#aeb9c8").grid(row=(0,8,4,7,5,1,2,6,3)[i] if name=="Drive" else i,column=2,sticky="w",padx=5)
+            self.settings_inline[name]=inline
+            for var in variables:var.trace_add("write",lambda *_,n=name:self.refresh_settings_note(n))
+        self.motor_current=self.config_vars[3][2]
+        self.motor_current_picker=ttk.Combobox(self.motor_current_row,textvariable=self.motor_current,width=10,values=(),state="disabled")
+        self.motor_current_picker.pack(side="left",padx=5)
+        ttk.Label(self.motor_current_row,text="Use Apply settings or Save settings above.").pack(side="left",padx=4)
+        self.refresh_motor_current()
+        for name in ("Drive","Motion","Protection","Travel"):
+            self.config_sections[name].pack(fill="x",pady=(0,6))
+        ttk.Button(content,text="Edit position-loop gains in PID tuning",command=lambda:self.navigate_workspace("PID tuning")).pack(anchor="w",pady=(0,6))
+        ttk.Label(content,text="Settings affect real hardware. Readbacks show applied RAM; flash save is separate. Setup inhibits output; explicit Arm releases inhibit. PID and motion previews are available in the existing Tuning and Motion views.",wraplength=700).pack(anchor="w",pady=4)
+        ttk.Label(content,text="Factory settings not yet implemented: UART baud/address, STEP/DIR interpolation, automatic origin return, display sleep, separate hold current. Actual current in amperes not calibrated.",wraplength=700).pack(anchor="w",pady=4)
+
+        profile_bar=ttk.Frame(content);profile_bar.pack(fill="x",pady=4)
         ttk.Button(profile_bar,text="Export controller profile",command=self.export_profile).pack(side="left",padx=4)
         ttk.Button(profile_bar,text="Load profile into editors",command=self.import_profile).pack(side="left")
+
         tuning_page=ttk.Frame(tabs,padding=8);tabs.add(tuning_page,text="Tuning")
         tune_tabs=ttk.Notebook(tuning_page);tune_tabs.pack(fill="both",expand=True)
         advanced=ttk.Frame(tabs,padding=8);tabs.add(advanced,text="Advanced")
@@ -246,9 +399,11 @@ class Studio:
             var.trace_add("write",lambda *_:self.refresh_pid_preview())
         gains.columnconfigure(1,weight=1)
         pidbar=ttk.Frame(pid_panel);pidbar.pack(fill="x",pady=5)
-        ttk.Button(pidbar,text="Read gains",command=lambda:self.submit(lambda c:c.read(p.GET_PID),lambda v:self.fill(self.pid_preview_vars,v))).pack(side="left")
+        ttk.Button(pidbar,text="Read gains",command=lambda:self.read_settings_group("PID")).pack(side="left")
         ttk.Button(pidbar,text="Apply to RAM",command=lambda:self.numeric_command(p.SET_PID,*self.pid_preview_vars),style="Primary.TButton").pack(side="left",padx=4)
         ttk.Button(pidbar,text="Save configuration",command=self.save).pack(side="left")
+        self.pid_compare=tk.BooleanVar(value=True)
+        ttk.Checkbutton(pidbar,text="Compare readback",variable=self.pid_compare,command=self.refresh_pid_preview).pack(side="right")
         self.pid_preview=tk.Canvas(pid_panel,height=180,background="#151a21",highlightthickness=0)
         self.pid_preview.pack(fill="both",expand=True,pady=4)
         self.pid_preview.bind("<Configure>",lambda _:self.refresh_pid_preview())
@@ -286,9 +441,28 @@ class Studio:
         ttk.Button(diagnostics, text="Inspect calibration", command=self.inspect_calibration).pack(anchor="w")
         ttk.Label(diagnostics, textvariable=self.calibration_text, justify="left", wraplength=850).pack(anchor="w", pady=10)
         self.detail_text=tk.StringVar(value="No diagnostic snapshot")
+        self.diagnostic_notice=tk.StringVar(value="If readings differ from expected behavior, review the test guide and report reproducible problems.")
+        ttk.Label(diagnostics,textvariable=self.diagnostic_notice,wraplength=700,justify="left").pack(anchor="w",pady=4)
         ttk.Button(diagnostics,text="Read hardware and timing snapshot",command=self.read_diagnostics).pack(anchor="w")
-        ttk.Button(diagnostics,text="Copy diagnostics",command=self.copy_diagnostics).pack(anchor="w",pady=4)
-        ttk.Label(diagnostics,textvariable=self.detail_text,justify="left",wraplength=850).pack(anchor="w",pady=8)
+        report_actions=ttk.Frame(diagnostics);report_actions.pack(anchor="w",pady=4)
+        ttk.Button(report_actions,text="Copy full report",command=self.copy_diagnostics).pack(side="left")
+        ttk.Button(report_actions,text="Save report (.txt)",command=lambda:self.copy_diagnostics(save=True)).pack(side="left",padx=6)
+        ttk.Button(report_actions,text="Testing & issue guide",command=self.open_diagnostic_guide).pack(side="left")
+        self.bench_tools=ttk.Frame(diagnostics)
+        self.bench_capture_button=ttk.Button(self.bench_tools,text="Capture 5 s bench CSV",command=self.capture_bench_csv)
+        self.bench_capture_button.pack(anchor="w",pady=4)
+        ttk.Label(self.bench_tools,text="Copy full report includes frozen ADC history and register configuration on BRINGUP 0.1.31+. Copy before power cycling; no scope required.",wraplength=700).pack(anchor="w")
+        self.diagnostic_details=ttk.Frame(diagnostics)
+        self.diagnostic_details.pack(fill="x",pady=3)
+        detail=tk.Text(self.diagnostic_details,height=4,wrap="word",background="#151a21",foreground="#d8e2f0",state="disabled")
+        detail_scroll=ttk.Scrollbar(self.diagnostic_details,command=detail.yview)
+        detail.configure(yscrollcommand=detail_scroll.set);detail_scroll.pack(side="right",fill="y");detail.pack(side="left",fill="x",expand=True)
+        def refresh_detail(*_):
+            detail.configure(state="normal");detail.delete("1.0","end");detail.insert("1.0",self.detail_text.get());detail.configure(state="disabled")
+        self.detail_text.trace_add("write",refresh_detail);refresh_detail()
+        terminal=ttk.LabelFrame(diagnostics,text="Serial command console / traffic log",padding=3)
+        terminal.pack(fill="both",expand=True,pady=(3,0))
+        self.console_panel=ConsolePanel(terminal,self);self.console_panel.pack(fill="both",expand=True)
         tuning = ttk.Frame(tune_tabs, padding=12); tune_tabs.add(tuning, text="Response trace")
         self.trace_count = self.field(tuning, 0, "Samples (1–160)", "160")
         self.trace_interval = self.field(tuning, 1, "Sample interval (ms)", "5")
@@ -344,9 +518,9 @@ class Studio:
         controls=ttk.Frame(calibrate);controls.pack(fill="x",pady=(5,2))
         ttk.Label(controls,text="1. Prepare",style="Heading.TLabel").pack(side="left")
         ttk.Button(controls,text="Refresh checks",command=self.check_calibration).pack(side="right")
-        ttk.Button(controls,text="Save settings (optional)",command=self.save).pack(side="right",padx=4)
-        ttk.Button(controls,text="Drive settings",command=lambda:(tabs.select(settings),inner.select(3))).pack(side="right",padx=4)
-        ttk.Label(calibrate,text="Start directly when readiness passes. Save & program stores both settings and calibration; reboot only after programming.",wraplength=740).pack(anchor="w",pady=3)
+
+        ttk.Button(controls,text="Drive settings",command=lambda:(tabs.select(settings),self.config_canvas.yview_moveto(0))).pack(side="right",padx=4)
+        ttk.Label(calibrate,text="Start checks readiness automatically. After a successful sweep, Save & program writes the table and settings. Original same-board backup recovery is below.",wraplength=640).pack(anchor="w",pady=3)
         ttk.Label(calibrate,textvariable=self.cal_ready_summary,wraplength=780).pack(anchor="w")
         readiness=ttk.Frame(calibrate);readiness.pack(fill="both",expand=True,pady=3)
         self.cal_tree=ttk.Treeview(readiness,columns=("check","result","action"),show="headings",height=4)
@@ -354,15 +528,16 @@ class Studio:
             self.cal_tree.heading(key,text=title);self.cal_tree.column(key,width=width,minwidth=60,stretch=key=="action")
         scroll=ttk.Scrollbar(readiness,orient="vertical",command=self.cal_tree.yview)
         self.cal_tree.configure(yscrollcommand=scroll.set)
-        self.cal_tree.tag_configure("ok",foreground="#146b38")
-        self.cal_tree.tag_configure("blocked",foreground="#a52a22")
+        self.cal_tree.tag_configure("ok",foreground="#86d7a3")
+        self.cal_tree.tag_configure("blocked",foreground="#f2a09a")
         self.cal_tree.pack(side="left",fill="both",expand=True);scroll.pack(side="right",fill="y")
         current=ttk.Frame(calibrate);current.pack(fill="x",pady=(4,0))
         ttk.Label(current,text="2. Sweep",style="Heading.TLabel").grid(row=0,column=0,sticky="w")
         self.cal_current=tk.StringVar(value="100")
         self.cal_hysteresis=tk.StringVar(value="16")
-        ttk.Label(current,text="Test current (counts)").grid(row=1,column=0,sticky="w")
+        ttk.Label(current,text="Calibration current command").grid(row=1,column=0,sticky="w")
         ttk.Entry(current,textvariable=self.cal_current,width=9).grid(row=1,column=1,padx=4,sticky="w")
+        ttk.Button(current,text="Use motor current",command=self.use_motor_current_for_calibration).grid(row=0,column=2,columnspan=2,sticky="e")
         ttk.Label(current,text="Agreement tolerance").grid(row=1,column=2,sticky="w")
         ttk.Entry(current,textvariable=self.cal_hysteresis,width=7).grid(row=1,column=3,padx=4,sticky="w")
         self.cal_current_note=tk.StringVar(value="Counts are not amps. Current limit unknown until connected.")
@@ -374,22 +549,119 @@ class Studio:
         ttk.Button(sweepbar,text="Stop",command=self.stop_calibration,style="Stop.TButton").pack(side="left",padx=4)
         self.sweep_progress=ttk.Progressbar(sweepbar,maximum=400,length=150)
         self.sweep_progress.pack(side="left",fill="x",expand=True,padx=5)
+        self.sweep_canvas=tk.Canvas(calibrate,height=120,background="#151a21",highlightthickness=0)
+        self.sweep_canvas.pack(fill="x",pady=(2,3))
+        self.sweep_graph_note=tk.StringVar(value="Forward / reverse encoder sweep")
+        ttk.Label(calibrate,textvariable=self.sweep_graph_note,wraplength=740).pack(anchor="w")
+        self.sweep_canvas.bind("<Configure>",lambda _:self.draw_sweep_graph())
         self.cal_text=tk.StringVar(value="Uncouple and secure the motor. Use a current-limited supply and independent hardware stop.")
         ttk.Label(calibrate,textvariable=self.cal_text,justify="left",wraplength=780).pack(anchor="w",pady=3)
         program=ttk.Frame(calibrate);program.pack(fill="x",pady=(4,0))
         ttk.Label(program,text="3. Store calibration",style="Heading.TLabel").pack(side="left")
-        ttk.Button(program,text="Copy diagnostics",command=self.copy_diagnostics).pack(side="right")
+        ttk.Button(program,text="Open diagnostics",command=lambda:self.navigate_workspace("Diagnostics")).pack(side="right")
         programbar=ttk.Frame(calibrate);programbar.pack(fill="x",pady=3)
         self.cal_program_button=ttk.Button(programbar,text="Save & program calibration",command=self.start_lut,style="Primary.TButton",state="disabled")
         self.cal_program_button.pack(side="left")
         ttk.Button(programbar,text="Export table",command=self.export_calibration).pack(side="left",padx=4)
+        ttk.Button(programbar,text="Import factory backup",command=self.import_factory_calibration).pack(side="left",padx=4)
         ttk.Button(programbar,text="Abort write",command=self.abort_lut).pack(side="left")
+        recovery_bar=ttk.Frame(calibrate);recovery_bar.pack(fill="x",pady=4)
+        ttk.Button(recovery_bar,text="Prepare R02 recovery HEX",command=self.create_recovery_image).pack(side="left")
+        ttk.Label(recovery_bar,text="Offline: no powered sweep or runtime flash write",wraplength=340).pack(side="left",padx=6)
         self.lut_progress=ttk.Progressbar(programbar,maximum=32768,length=150)
         self.lut_progress.pack(side="left",fill="x",expand=True,padx=5)
+        # Direct navigation retains the original tab groups for familiar access.
+        self.workspace_routes={
+            "Dashboard":(tabs,monitor,None,None),
+            "Motor setup":(tabs,settings,None,None),
+            "PID tuning":(tabs,tuning_page,tune_tabs,pid_panel),
+            "Response trace":(tabs,tuning_page,tune_tabs,tuning),
+            "Calibration":self.calibration_page,
+            "Travel limits":(tabs,advanced,advanced_tabs,teach),
+            "Phase feedback":self.phase_page,
+            "Diagnostics":self.diagnostics_page,
+        }
+        self.workspace_buttons={}
+        for name in self.workspace_routes:
+            button=ttk.Button(self.sidebar,text=name,width=15,command=lambda n=name:self.navigate_workspace(n))
+            button.pack(fill="x",pady=2);self.workspace_buttons[name]=button
+        self.workspace_books=(tabs,advanced_tabs)
+        # Show direct destinations instead of duplicate nested navigation.
+        advanced_tabs.configure(style="Workspace.TNotebook")
+
+        self.refresh_workspace()
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(50, self.pump)
         self.next_poll = 0
         self.refresh_ports()
+
+    def navigate_workspace(self,name):
+        if self.native is not None:
+            self.native.pages.navigate(name);return
+        self.cancel_dashboard_press()
+        if self.recovery=="Diagnostic firmware" and name!="Diagnostics":return
+        book,page,subbook,subpage=self.workspace_routes[name]
+        book.select(page)
+        if subbook is not None:subbook.select(subpage)
+
+    def refresh_workspace(self):
+        if self.native is not None:self.native.controls();return
+        if not hasattr(self,"workspace_routes"):return
+        diag=self.recovery=="Diagnostic firmware"
+        if diag:
+            if not self.bench_tools.winfo_manager():
+                self.bench_tools.pack(anchor="w",before=self.diagnostic_details)
+            self.bench_capture_button.configure(state="normal" if self.connected and not self.link_uncertain else "disabled")
+        else:self.bench_tools.pack_forget()
+        main,advanced,sub,detail=self.diagnostics_page
+        if diag:
+            main.select(advanced);sub.select(detail)
+        for book,allowed in ((main,advanced),(sub,detail)):
+            for tab in book.tabs():
+                book.tab(tab,state="disabled" if diag and tab!=str(allowed) else "normal")
+        for name,button in self.workspace_buttons.items():
+            button.configure(state="disabled" if diag and name!="Diagnostics" else "normal")
+        if self.link_uncertain:self.workspace_status.set("LINK LOST\nMotor state unknown")
+        elif diag:self.workspace_status.set("BRINGUP\nOutput inhibited")
+        elif self.recovery:self.workspace_status.set("Recovery only")
+        elif self.snapshot:
+            status,run=self.snapshot
+            self.workspace_status.set("FAULT / CHECK OUTPUT" if status["faults"] or run["pending_fault"] else "Motor energized" if run["flags"]&1 else "Output disabled")
+        else:self.workspace_status.set("Waiting for data" if self.connected else "Not connected")
+        self.refresh_cal_start()
+        self.refresh_motor_current()
+        self.refresh_mode_controls()
+
+    def config_field(self,parent,name,index,row,label):
+        key=(name,index)
+        choices={("Protection",6):("Monitor","Warn","Protect"),("Motion",4):("Trapezoid","S-curve"),("Travel",2):("Disabled","Enabled")}
+        if key not in config_units.FIELDS and key not in choices:return self.field(parent,row,label,"")
+        raw=tk.StringVar(value="");shown=tk.StringVar(value="");busy=[False]
+        title=config_units.FIELDS[key][0] if key in config_units.FIELDS else {"Protection":"Protection policy","Motion":"Motion profile","Travel":"Travel limits"}[name]
+        ttk.Label(parent,text=title).grid(row=row,column=0,sticky="w",padx=4,pady=3)
+        if key in choices:
+            widget=ttk.Combobox(parent,textvariable=shown,values=choices[key],state="readonly",width=18)
+        else:widget=ttk.Entry(parent,textvariable=shown,width=18)
+        widget.grid(row=row,column=1,sticky="w",padx=5)
+        self.config_display[key]=shown
+        def reflect(*_):
+            if busy[0]:return
+            busy[0]=True
+            try:
+                value=raw.get()
+                shown.set(config_units.display(key,value) if key in config_units.FIELDS else choices[key][int(value)] if value else "")
+            except (ValueError,IndexError):shown.set("")
+            finally:busy[0]=False
+        def edit(*_):
+            if busy[0]:return
+            busy[0]=True
+            try:
+                value=shown.get()
+                raw.set(str(config_units.native(key,value) if key in config_units.FIELDS else choices[key].index(value)) if value else "")
+            except ValueError:raw.set("")
+            finally:busy[0]=False
+        raw.trace_add("write",reflect);shown.trace_add("write",edit)
+        return raw
 
     @staticmethod
     def field(parent, row, label, initial):
@@ -404,6 +676,9 @@ class Studio:
             var.set(str(val))
 
     def submit(self, action, done=None, quiet=False, urgent=False, internal=False):
+        if getattr(self,"native",None) is not None:
+            if not quiet:self.message.set("This operation has not yet been migrated to native R02. No command sent.")
+            return False
         if urgent:
             self.cancel_trial.set()
             self.cancel_calibration.set()
@@ -421,15 +696,29 @@ class Studio:
             if not quiet:
                 self.message.set("Serial transaction in progress. Hardware stop remains independent.")
             return False
-        self.future = self.worker.submit(lambda: action(self.client))
+        def run_action():
+            client=self.client
+            if client is None:return action(client)
+            old=getattr(client,"traffic_source","system")
+            client.traffic_source="workflow" if internal and quiet else "poll" if quiet else "studio"
+            try:return action(client)
+            finally:client.traffic_source=old
+        self.future = self.worker.submit(run_action)
         self.done, self.quiet = done, quiet
         return True
 
     def disable(self):
+        if self.native is not None:self.native.disable();return
+        if self.factory_window is not None:
+            self.factory_window.factory_disable();return
+        self.cancel_dashboard_press()
         self.cancel_calibration.set()
         self.cal_active=False;self.cal_need_step=False;self.lut_active=False
         self.reset_readiness("Disable requested — check controller status.")
-        self.submit(lambda c: c.write(p.DISABLE), urgent=True)
+        def stop(c):
+            c.write(p.DISABLE)
+            return c.status(),c.run_status()
+        self.submit(stop,self.update_monitor,urgent=True)
 
     def set_enable_hold(self,hold):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active:
@@ -442,7 +731,7 @@ class Studio:
             return c.status(),c.run_status()
         def done(monitor):
             self.update_monitor(monitor);self.reset_readiness("EN hold changed — refresh checks.")
-            self.message.set("EN held inactive. Save settings, program calibration or confirm reference." if hold else "EN hold released. Physical EN still controls permission; no motion started.")
+            self.message.set("EN held inactive. Save settings, program calibration or confirm reference." if hold else "Setup inhibit released. Selected EN mode controls permission; no motion started.")
         self.submit(change,done)
 
     def reset_captures(self, _):
@@ -464,7 +753,78 @@ class Studio:
         except Exception as exc:
             self.message.set("Port enumeration failed: "+str(exc)+". Enter the port manually.")
 
+    def native_uart_settings(self):
+        if self.native is not None or self.connected or self.client is not None:
+            self.message.set("Disconnect before changing UART connection settings.");return
+        win=tk.Toplevel(self.root);win.title("UART connection");win.transient(self.root)
+        frame=ttk.Frame(win,padding=12);frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="Match the controller's UartBaud and UartAddr menu values. Factory default UART is off.",wraplength=360).pack(anchor="w",pady=4)
+        ttk.Label(frame,text="Baud").pack(anchor="w")
+        ttk.Combobox(frame,textvariable=self.native_baud,values=("9600","19200","25000","38400","57600","115200"),state="readonly").pack(fill="x")
+        ttk.Label(frame,text="Address").pack(anchor="w",pady=(8,0))
+        ttk.Combobox(frame,textvariable=self.native_address,values=tuple("{:02X}".format(i) for i in range(0xe0,0xea)),state="readonly").pack(fill="x")
+        ttk.Button(frame,text="OK",command=win.destroy).pack(anchor="e",pady=(8,0))
+    def connect_native(self):
+        if self.native is not None:
+            self.native.reconnect();return
+        if self.connected or self.future is not None or self.client is not None or self.factory_window is not None or self.closing:
+            self.message.set("Disconnect the other session first.");return
+        device=self.port.get().strip()
+        if not device:self.message.set("Select a serial port first.");return
+        opener=self.native_opener
+        if opener is open_r02:
+            baud=int(self.native_baud.get());address=int(self.native_address.get(),16)
+            opener=lambda port:open_r02(port,baud,address)
+        self.native=NativeDashboard(self,device,opener)
+        self.native.start()
+
+    def open_factory_core(self):
+        """Explicit protocol choice: never probe legacy by sending framed motion bytes."""
+        if self.native is not None:self.message.set("Disconnect R02 first.");return
+        if self.factory_window is not None:
+            self.factory_window.lift();return
+        if self.connected or self.future is not None or self.client is not None:
+            self.message.set("Disconnect the custom controller before opening Factory core.");return
+        device=self.port.get().strip()
+        if not device:
+            self.message.set("Select a serial port first.");return
+        # Identification is read-only; no confirmation or motion command.
+        self.connection_text.set("CONNECTING")
+        self.message.set("Identifying factory-core firmware on "+device+" (115200, E0)…")
+        self.root.update_idletasks()
+        port=None
+        try:
+            import serial
+            from tools.factory_core.factory_studio import FactoryClient,gui
+            port=serial.Serial(port=None,baudrate=115200,timeout=0.5,write_timeout=0.5)
+            port.dtr=False;port.rts=False;port.port=device;port.open()
+            client=FactoryClient(port)
+            client.identify()
+            # The panel owns the serial handle until closed. Custom Studio
+            # remains disconnected and cannot send commands to that port.
+            def released():
+                self.factory_window=None
+                self.connection_text.set("DISCONNECTED")
+                self.message.set("Factory-core session closed; motor state not inferred.")
+            self.factory_window=gui(client,parent=self.root,on_close=released)
+            self.connection_text.set("FACTORY CORE — "+client.interface)
+            self.message.set("Connected to "+client.interface+". No motion requested.")
+        except Exception as exc:
+            if port is not None:
+                try:port.close()
+                except Exception:pass
+            self.connection_text.set("DISCONNECTED")
+            detail=("Could not identify factory-core on "+device+" at 115200 baud, address E0.\n\n"
+                    "Use firmware/r02-development/R02-application.hex. "
+                    "Check controller UART settings, TX/RX/GND and the selected COM port.\n\n"
+                    "Serial error: "+str(exc))
+            self.message.set("Factory-core connection failed: "+str(exc))
+            messagebox.showerror("Connection failed",detail,parent=self.root)
+
     def connect(self):
+        if self.native is not None:self.message.set("Disconnect R02 first.");return
+        if self.factory_window is not None:
+            self.message.set("Close the Factory core panel before connecting custom firmware.");return
         if self.closing:return
         if self.connected and not self.link_uncertain:return
         if self.connected and self.link_uncertain:
@@ -484,13 +844,18 @@ class Studio:
             if old is not None:
                 try:old.close()
                 except Exception:pass
+            self.traffic.event("Opening "+device)
             client = self.opener(device)
+            client.traffic=self.traffic
+            client.traffic_source="connection"
             try:
                 discovery=probe(client)
+                groups=profiles.read_groups(client) if discovery[0] is None else None
             except Exception:
                 client.close(); raise
             self.client = client
-            return discovery
+            self.traffic.event("Connection discovery complete: "+str(discovery[:2]))
+            return discovery,groups
         self.connection_text.set("CONNECTING")
         self.future = self.worker.submit(opening)
         self.done, self.quiet = (self.on_reconnected if recovering else self.on_connected), False
@@ -498,15 +863,18 @@ class Studio:
     def on_reconnected(self,discovery):
         self.connected=True;self.link_uncertain=False
         self.snapshot=None;self.cal_active=False;self.cal_need_step=False;self.lut_active=False;self.trial_monitor=False
+        self.clear_settings_review()
         self.cancel_calibration.set();self.cancel_trial.set()
         self.cal_sweep=None;self.cal_sweep_drive=None;self.lut_transfer=None
         self.cal_program_button.configure(state='disabled')
+        self.draw_sweep_graph()
         self.reset_readiness('Reconnected — checking controller readiness.')
         self.show_discovery(discovery)
         self.message.set('Reconnected. Previous error and report retained. No operation resumed. Copy full report for live fault information.')
 
     def on_connected(self, discovery):
         self.connected = True; self.link_uncertain=False; self.snapshot = None; self.clear_history()
+        self.clear_settings_review()
         self.last_diagnostic_error="None recorded";self.last_diagnostic_report=""
         self.last_live_report=""
         self.last_good_monitor="No valid monitor snapshot yet."
@@ -519,27 +887,36 @@ class Studio:
         self.trace_text.set("No recorded trace for this connection.")
         self.calibration_text.set("Calibration not inspected")
         self.cal_text.set("Inspect calibration before starting a new sweep. Uncouple the motor and verify output independently.")
-        for var in (self.position,self.rate,self.torque,self.trial_end,self.relative_distance): var.set("")
+        for var,value in ((self.position,"0"),(self.rate,"5"),(self.torque,"0"),(self.trial_end,""),(self.relative_distance,"10")):var.set(value)
         self.cal_current.set("100");self.reset_readiness()
         self.phase_history.clear();self.phase_last=None;self.phase_sample=None;self.draw_phases()
         self.travel_per_rev.set("")
         self.cal_active=False;self.cal_need_step=False;self.cal_sweep=None;self.cal_sweep_drive=None
         self.lut_active=False;self.lut_transfer=None;self.lut_progress["value"]=0
         self.sweep_progress["value"]=0;self.cal_program_button.configure(state="disabled")
+        self.draw_sweep_graph()
         self.trial_text.set('No comparison trials for this connection.')
         self.reset_search()
         self.update_units()
         self.detail_text.set("No diagnostic snapshot")
+        self.diagnostic_notice.set("Review the testing guide before bench testing.")
         self.show_discovery(discovery)
 
-    def show_discovery(self, discovery):
+    def show_discovery(self, result):
+        discovery,groups=result
         self.recovery, version, monitor = discovery
+        self.device_version=version
+        if monitor is not None:
+            family,submode=mode_selection(monitor[0]['mode'])
+            self.mode_family.set(family);self.uart_mode.set(submode)
+        self.refresh_mode_controls()
+        self.refresh_workspace()
         if self.recovery=="Diagnostic firmware":
-            self.connection_text.set("DIAGNOSTICS ONLY")
+            self.connection_text.set("BRINGUP / DIAGNOSTICS ONLY")
             self.snapshot=None;self.update_units()
             self.status_text.set("Diagnostic image — motor output inhibited")
             self.action_hint.set("Diagnostics only. Motor output cannot be enabled with this image.")
-            self.message.set("Read-only diagnostics. Rotate the shaft by hand to check raw feedback.")
+            self.message.set("BRINGUP detected. Use Copy full report or Save report; rotate the shaft by hand for encoder checks.")
             tabs,advanced,book,page=self.diagnostics_page
             tabs.select(advanced);book.select(page)
         elif self.recovery:
@@ -551,9 +928,15 @@ class Studio:
         else:
             self.connection_text.set("CONNECTED {}.{}.{}".format(*version[:3]))
             self.update_monitor(monitor)
-            self.message.set("Connected. No motor commands sent.")
+            if groups:
+                for name,values in groups.items():self.observe_settings(name,values,True)
+            self.message.set("Connected. Settings loaded automatically; no writes sent.")
 
     def disconnect(self):
+        if self.native is not None:self.native.disconnect();return
+        if self.factory_window is not None:
+            self.factory_window.factory_disconnect();return
+        self.cancel_dashboard_press()
         if self.lut_active:
             self.abort_lut();return
         if self.cal_active:
@@ -574,21 +957,160 @@ class Studio:
 
     def on_disconnected(self, _):
         self.connected = False; self.snapshot = None; self.trial_monitor=False
+        self.traffic.event("Disconnected; retained log available")
+        self.traffic_status=None
+        self.clear_settings_review()
         self.link_uncertain=False;self.recovery=None;self.connection_text.set("DISCONNECTED")
+        self.device_version=None;self.cal_sweep=None;self.cal_sweep_drive=None
+        self.cal_program_button.configure(state="disabled");self.draw_sweep_graph()
+        self.refresh_mode_controls();self.refresh_workspace()
         self.status_text.set("Disconnected — motor state unknown")
         self.action_hint.set("Connect to inspect the controller.")
         self.reset_readiness("Disconnected — readiness unknown.")
         self.phase_history.clear();self.phase_last=None;self.phase_sample=None;self.draw_phases()
         self.travel_per_rev.set("")
         self.calibration_text.set("No calibration snapshot")
-        self.update_units();self.detail_text.set("Disconnected");self.draw_graph()
+        self.update_units();self.detail_text.set("Disconnected");self.diagnostic_notice.set("No live diagnostics. Review the testing guide.");self.draw_graph()
+
+    def clear_settings_review(self):
+        self.settings_review.clear()
+        for name in self.settings_notes:self.refresh_settings_note(name)
+        self.refresh_pid_preview()
+
+    def refresh_settings_note(self,name):
+        if name not in self.settings_notes:return
+        index=next(i for i,g in enumerate(GROUPS) if g[0]==name)
+        draft=[v.get() for v in self.config_vars[index]]
+        self.settings_notes[name].set(self.settings_review.summary(name,draft))
+        for i,(var,(_,prev,live,edited)) in enumerate(zip(self.settings_inline.get(name,()),self.settings_review.changes(name,GROUPS[index][3],draft))):
+            key=(name,i)
+            def fmt(value):
+                if key in config_units.FIELDS:return config_units.display(key,value)
+                choices={("Protection",6):("Monitor","Warn","Protect"),("Motion",4):("Trapezoid","S-curve"),("Travel",2):("Disabled","Enabled"),("Drive",5):("1.8°","0.9°"),("Drive",6):("Normal","Reversed"),("Drive",8):("L","H","Hold")}
+                if key==("Drive",5):return "1.8°" if value==25 else "0.9°"
+                return choices[key][value] if key in choices else str(value)
+            var.set("Read: —" if live is None else "Read: "+(fmt(live) if prev is None or prev==live else fmt(prev)+" → "+fmt(live))+("  *" if edited!=live else ""))
+        if name=="Drive":self.refresh_motor_current()
+        self.refresh_config_overview()
+
+    def refresh_config_overview(self):
+        if not hasattr(self,"config_overview") or len(self.config_vars)<len(GROUPS):return
+        changed=[]
+        missing=[]
+        for (name,_,_,_),vs in zip(GROUPS,self.config_vars):
+            live=self.settings_review.current.get(name)
+            if live is None:missing.append(name);continue
+            if tuple(v.get() for v in vs)!=tuple(map(str,live)):changed.append(name)
+        self.config_overview.set(("Unread: "+", ".join(missing)+". " if missing else "")+("Unapplied: "+", ".join(changed)+"." if changed else "No pending changes in read groups.")+" Applied RAM is not necessarily saved.")
+
+    def observe_settings(self,name,values,fill=False):
+        self.settings_review.observe(name,values)
+        if fill:
+            index=next(i for i,g in enumerate(GROUPS) if g[0]==name)
+            self.fill(self.config_vars[index],values)
+        self.refresh_settings_note(name)
+        if name=="PID":self.refresh_pid_preview()
+        if name=="Drive":self.refresh_motor_current()
+
+    def refresh_motor_current(self):
+        if not hasattr(self,"motor_current_picker"):return
+        live=self.settings_review.current.get("Drive")
+        allowed=self.connected and not self.link_uncertain and not self.recovery and not getattr(self,"cal_active",False) and not getattr(self,"lut_active",False)
+        self.motor_current_picker.configure(state="normal" if allowed and live and not (self.snapshot and self.snapshot[1]["flags"]&1) else "disabled")
+        if not live:
+            self.motor_current_picker.configure(values=())
+            self.motor_current_status.set("Waiting for controller settings.")
+            return
+        legacy=not self.device_version or self.device_version[:3]<(0,1,13)
+        maximum=min(2047,live[7]-1) if legacy else 3000
+        options=sorted(set([live[2]]+list(range(200,maximum+1,200))))
+        self.motor_current_picker.configure(values=tuple(str(v) for v in options))
+        self.motor_current_status.set("Last read: {} nominal mA | permitted 1–{} | trip {} raw{}".format(live[2],maximum,live[7]," | unapplied edit" if self.motor_current.get()!=str(live[2]) else ""))
+
+    def read_motor_current(self):
+        def done(values):
+            self.observe_settings("Drive",values)
+            self.motor_current.set(str(values[2]))
+            self.refresh_motor_current()
+            self.message.set("Motor current read from controller. Other editor drafts unchanged.")
+        self.submit(lambda c:c.read(p.GET_DRIVE),done)
+
+    def apply_motor_current(self,save=False):
+        try:
+            value=int(self.motor_current.get())
+            live=self.settings_review.current.get("Drive")
+            if live is None:raise ValueError("Read the motor current first.")
+            legacy=not self.device_version or self.device_version[:3]<(0,1,13)
+            commissioning.motor_current_settings(live,value,legacy)
+        except (ValueError,TypeError) as exc:
+            self.message.set(str(exc));return
+        if not messagebox.askyesno("Set motor current","Set nominal current command to {} mA? Output must already be off. Actual winding amperage is not calibrated. Existing trip, PWM and gain limits will not change.{}".format(value," Save all currently applied RAM settings to flash afterward; reference will be invalidated." if save else "")):return
+        def work(c):
+            monitor,before,actual=commissioning.set_motor_current(c,value,legacy)
+            generation=None;error=None
+            if save:
+                try:
+                    generation=commissioning.save(c)
+                    if tuple(c.read(p.GET_DRIVE))!=actual:raise ValueError("Drive readback changed after save.")
+                except (ValueError,DeviceRejected) as exc:error=str(exc)
+                monitor=c.status(),c.run_status()
+            return monitor,before,actual,generation,error
+        def done(result):
+            monitor,before,actual,generation,error=result
+            self.observe_settings("Drive",before);self.observe_settings("Drive",actual)
+            self.motor_current.set(str(actual[2]))
+            self.refresh_motor_current()
+            self.reset_readiness("Current changed — check readiness.")
+            if error:
+                self.last_diagnostic_error=error
+                self.message.set("Motor current verified in RAM; flash save failed: "+error)
+            elif save:self.message.set("Motor current verified and saved (generation {}). Confirm reference before enabling (older builds require reboot).".format(generation))
+            else:self.message.set("Motor current verified in RAM. Not saved to flash.")
+            self.update_monitor(monitor)
+        self.submit(work,done)
+
+    def read_settings_group(self,name):
+        get=next(g for n,g,_,_ in GROUPS if n==name)
+        self.submit(lambda c:c.read(get),lambda v:self.observe_settings(name,v,True))
 
     def fill_profile(self, groups):
         for (name, _, _, _), variables in zip(GROUPS,self.config_vars):
             self.fill(variables,groups[name])
 
     def read_profile(self):
-        self.submit(profiles.capture,self.fill_profile)
+        def readback(groups):
+            for name,values in groups.items():self.observe_settings(name,values,True)
+            self.message.set("All settings read into editors. No writes made.")
+        self.submit(profiles.read_groups,readback)
+
+    def apply_configuration(self,save=False):
+        try:
+            desired=profiles.validate({name:tuple(int(v.get()) for v in vs) for (name,_,_,_),vs in zip(GROUPS,self.config_vars)})
+            if len(self.settings_review.current)!=len(GROUPS):raise ValueError("Read all settings first.")
+            changed={name:values for name,values in desired.items() if values!=self.settings_review.current[name]}
+            live_mode=self.snapshot[0]["mode"] if self.snapshot else None
+            mode=None # Mode belongs solely to Motor control; never apply a hidden draft.
+            if not changed and not save:raise ValueError("No unapplied settings.")
+        except (ValueError,TypeError) as exc:self.message.set("Check configuration: "+str(exc));return
+        if desired["Drive"][-1]==2 and "Drive" in changed:
+            if not self.device_version or self.device_version[:3]<(0,1,5):self.message.set("EN Hold requires matching firmware.");return
+        note="Apply "+(", ".join(changed) or "no changed settings")+(" and selected operating mode" if mode is not None else "")+"? Motor output must be off; no motion starts."
+        if desired["Drive"][-1]==2:note+=" Hold ignores external EN; independent power cutoff required."
+        if save:note+=" Save all applied RAM settings to flash afterward; position reference will be invalidated."
+        if not messagebox.askyesno("Confirm configuration",note):return
+        baseline=dict(self.settings_review.current)
+        def work(c):return commissioning.apply_configuration(c,changed,baseline,mode,save,live_mode)
+        def done(result):
+            applied,generation,error,monitor=result
+            for name,values in applied.items():self.observe_settings(name,values)
+            if monitor is not None:self.update_monitor(monitor)
+            self.reset_readiness("Configuration changed — check readiness.")
+            if error:
+                self.last_diagnostic_error=error
+                self.message.set("Verified groups: "+(", ".join(applied) or "none")+". "+error)
+            elif save:self.message.set("Configuration verified and saved (generation {}). Confirm reference before enabling (older builds require reboot).".format(generation))
+            else:self.message.set("Configuration applied and verified in RAM. Not saved.")
+        self.submit(work,done)
 
     def export_profile(self):
         if not self.connected:
@@ -611,6 +1133,9 @@ class Studio:
         self.message.set("Profile loaded into editors only. Review drive, EN polarity and travel limits for this machine before applying each group.")
 
     def command(self, opcode, *values):
+        if getattr(self,'native',None) is not None:
+            if opcode==p.ACK:self.native.ack();return True
+            self.message.set('Use the native R02 controls for this command. No independent MOTOR packet sent.');return False
         # Validate locally before queueing; malformed edits must not invalidate
         # a healthy monitor snapshot or send a partial configuration.
         try:
@@ -625,6 +1150,19 @@ class Studio:
         except (ValueError, TypeError, OverflowError, struct.error) as exc:
             self.message.set("Check command values: "+str(exc))
             return False
+        if opcode==p.SET_DRIVE and values[-1]==2:
+            if not self.device_version or self.device_version[:3]<(0,1,5):
+                self.message.set("Hold requires matching MOTOR firmware 0.1.5 or newer.");return False
+            if not messagebox.askyesno("Confirm EN Hold", "Hold ignores the external EN pin, including the Arduino enable/disable signal. Output still requires explicit Arm. Use an independent power cutoff. Apply this setting?"):
+                return False
+        for name,get,put,_ in GROUPS:
+            if opcode==put:
+                def done(result):
+                    monitor,before,actual=result
+                    self.observe_settings(name,before);self.observe_settings(name,actual)
+                    self.update_monitor(monitor)
+                    self.message.set(name+" applied to RAM and verified. Not saved to flash.")
+                return self.submit(lambda c:commissioning.configure_verified(c,opcode,get,*values),done)
         if opcode in commissioning.SETUP_COMMANDS:
             return self.submit(lambda c:commissioning.configure(c,opcode,*values),self.update_monitor)
         return self.submit(lambda c: c.write(opcode,*values))
@@ -637,6 +1175,7 @@ class Studio:
         self.command(opcode,*parsed)
 
     def motion_command(self, opcode, value, lease=None):
+        if self.native is not None:self.native.absolute_move();return
         unit=self.motion_unit.get();lead=self.travel_per_rev.get();raw=value.get()
         try:
             if opcode==p.MOVE_ABS:
@@ -657,13 +1196,185 @@ class Studio:
                 return
         self.command(opcode,*args)
 
+    def choose_mode(self,_=None):
+        if self.native is not None:self.native.controls();return
+        family,submode=mode_selection(MODE_LABELS.index(self.mode_choice.get()))
+        self.mode_family.set(family);self.uart_mode.set(submode)
+        self.refresh_mode_controls()
+
+    def refresh_mode_controls(self):
+        if self.native is not None:self.native.controls();return
+        selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+        self.mode_choice.set(MODE_LABELS[selected])
+        active=self.snapshot[0]["mode"] if self.snapshot else None
+        self.active_mode.set("Controller mode: "+(MODE_LABELS[active] if active is not None and 0<=active<len(MODE_LABELS) else "unknown"))
+        description=MODE_DESCRIPTIONS[self.mode_family.get()]
+        if active is not None and active!=selected:description+=" Apply the selection before enabling or commanding motion."
+        self.mode_detail.set(description)
+        available=self.snapshot is not None and self.connected and not self.recovery and not self.link_uncertain and not getattr(self,"cal_active",False) and not getattr(self,"lut_active",False)
+        energized=bool(self.snapshot and self.snapshot[1]["flags"]&1)
+        edit=available and not energized
+        self.mode_picker.configure(state="readonly" if edit else "disabled")
+        self.apply_mode_button.configure(state="normal" if edit and active!=selected else "disabled")
+        self.save_mode_button.configure(state="normal" if edit and self.device_version and self.device_version[:3]>=(0,1,4) else "disabled")
+        enabled=available and active==selected
+        uncal_open=bool(selected==5 and self.device_version and self.device_version[:3]>=(0,1,30) and self.snapshot and not self.snapshot[1]["flags"]&8)
+        healthy=bool(enabled and not self.snapshot[0]["faults"] and not self.snapshot[1]["pending_fault"] and self.snapshot[1]["flags"]&4 and (self.snapshot[1]["flags"]&8 or uncal_open))
+        self.arm_button.configure(state="normal" if healthy and not energized else "disabled")
+        self.zero_button.configure(state="normal" if edit and self.snapshot[1]["flags"]&8 else "disabled")
+        for mode,panel in self.motion_panels.items():
+            if selected==mode:panel.grid()
+            else:panel.grid_remove()
+            for button in self.motion_buttons[mode]:
+                button.configure(state="normal" if healthy and energized else "disabled")
+        if not available:hint="Connect to motor firmware. Controls are unavailable during calibration or link recovery."
+        elif active!=selected:hint="Apply the selected mode with output off."
+        elif self.snapshot[0]["faults"] or self.snapshot[1]["pending_fault"]:hint="Fault active — "+fault_names(self.snapshot[0]["faults"]|self.snapshot[1]["pending_fault"])+". Check Diagnostics / Calibration."
+        elif uncal_open:hint="OPEN: commanded field only, no calibrated position. Monitor policy and no travel limits required; shaft can align when enabled."
+        elif not self.snapshot[1]["flags"]&8:hint="Calibration required before enabling."
+        elif not energized and selected!=0 and not self.snapshot[1]["flags"]&32:hint="With motor off, set current position to zero to establish a reference (only if mechanically safe)."
+        elif not energized:hint="Output disabled. Review settings, then Enable motor."
+        else:hint="Output active — use the direction controls below." if selected in (1,2,3) else "Output active — monitor the selected mode."
+        self.control_hint.set(hint)
+        self.refresh_dashboard_controls()
+
+    def refresh_dashboard_controls(self):
+        available=self.connected and self.snapshot is not None and not self.link_uncertain and not self.recovery and not getattr(self,"cal_active",False) and not getattr(self,"lut_active",False)
+        s,r=self.snapshot if self.snapshot else ({},{"flags":0,"pending_fault":0})
+        active=bool(r["flags"]&1)
+        selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+        external=selected not in (1,2,3)
+        uncal_open=bool(selected==5 and self.device_version and self.device_version[:3]>=(0,1,30))
+        ready=available and not s.get("faults") and not r["pending_fault"] and r["flags"]&4 and (r["flags"]&8 or uncal_open) and (not external or s.get("mode")==selected)
+        serial_motion=ready and active and s.get("mode") in (1,2,3) and s.get("mode")==selected and r["flags"]&47==47
+        # The increment/hold selector applies only to UART Position.
+        if selected==1:
+            if not self.increment_row.winfo_manager():self.increment_row.pack(fill="x",pady=(0,5),before=self.motion_panels[1].master)
+        else:self.increment_row.pack_forget()
+        self.dashboard_enable.configure(text="Enable motor" if external else "Enable PC control",state="normal" if ready and not active else "disabled")
+        for button in (self.dashboard_reverse,self.dashboard_forward):button.configure(state="normal" if serial_motion else "disabled")
+        self.dashboard_stop.configure(state="normal" if self.connected else "disabled")
+        if not available:hint="Connect to motor firmware. Output state may be unknown."
+        elif s.get("faults") or r["pending_fault"]:
+            hint="Fault {} / pending {} — ".format(s["faults"],r["pending_fault"])
+            hint+=("calibration required." if s["faults"]==8 and not r["flags"]&8 else "open Diagnostics.")
+        elif external and selected!=s.get("mode"):hint="Apply the selected mode before enabling."
+        elif not ready:hint="Calibration or current feedback unavailable."
+        elif active:
+            detail={1:"Hold: release to stop; numeric increment: one move per click.",2:"Direction buttons start continuous rotation; STOP disables output.",3:"Direction buttons start a timed jog; STOP disables output."}
+            hint="Output ON — "+(detail[s["mode"]] if serial_motion else "use the selected mode controls.")
+        elif selected!=s.get("mode"):hint="Enable PC control for dashboard motion, or use Motor setup for external control."
+        else:hint="Output OFF — enable the selected mode." if external else "Output OFF — Enable PC control for dashboard motion."
+        self.dashboard_hint.set(hint)
+
+    def enable_pc_control(self):
+        if self.native is not None:self.native.enable();return
+        needs_zero=bool(self.snapshot and (self.snapshot[0]["position_lost"] or not self.snapshot[1]["flags"]&32))
+        extra="\n\nConfirm the motor is stationary and uncoupled and its present shaft position may be set to local zero. This is not allowed with travel limits." if needs_zero else ""
+        selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+        if selected not in (1,2,3):
+            self.arm();return
+        mode=selected
+        if not messagebox.askyesno("Enable PC control","Select {} and enable dashboard motion (no rotation command yet). Confirm clearance, appropriate current and independent hardware stop. External EN may be ignored in Hold.".format(MODE_LABELS[mode])+extra):return
+        def done(monitor):
+            family,submode=mode_selection(monitor[0]["mode"]);self.mode_family.set(family);self.uart_mode.set(submode)
+            self.update_monitor(monitor);self.message.set("PC control enabled. Use Dashboard direction buttons.")
+        self.submit(lambda c:commissioning.enable_pc_control(c,needs_zero,mode=mode),done)
+
+    def dashboard_jog(self,direction):
+        if self.native is not None:self.native.move_steps(direction);return
+        if not self.snapshot:return
+        mode=self.snapshot[0]["mode"]
+        if mode in (2,3):self.quick_motion(mode,direction);return
+        if mode!=1:return
+        if self.step_increment.get()=="Hold":return # keyboard invoke cannot latch continuous motion
+        steps=int(self.step_increment.get())
+        self.submit(lambda c:commissioning.step_increment(c,steps,direction),lambda result:self.message.set(result))
+
+    def start_dashboard_press(self,event,direction):
+        if self.native is not None:return self.native.hold_press(direction) if str(event.widget.cget("state"))!="disabled" else None
+        if not self.snapshot or self.snapshot[0]["mode"]!=1 or self.step_increment.get()!="Hold":return None # normal ttk click
+        if str(event.widget.cget("state"))=="disabled" or self.jog_press is not None:return "break"
+        if not self.device_version or self.device_version[:3]<(0,1,17):
+            self.message.set("Hold requires MOTOR firmware 0.1.17 or newer.");return "break"
+        event.widget.focus_set()
+        self.jog_press=(Event(),direction)
+        self.renew_dashboard_jog()
+        return "break"
+
+    def renew_dashboard_jog(self):
+        self.jog_timer=None
+        if self.jog_press is None:return
+        token,direction=self.jog_press
+        if self.link_uncertain or not self.connected or not self.snapshot or self.snapshot[0]["faults"] or not self.snapshot[1]["flags"]&1:
+            self.cancel_dashboard_press();return
+        try:rate=commissioning.rpm_counts(self.rate.get())*direction
+        except ValueError as exc:self.message.set(str(exc));self.cancel_dashboard_press();return
+        # Do not queue renewal behind any transaction. The firmware lease expires if the link stalls.
+        if self.future is None and self.pending is None:self.submit(lambda c:commissioning.hold_jog(c,rate,token.is_set),quiet=True)
+        self.jog_timer=self.root.after(150,self.renew_dashboard_jog)
+
+    def end_dashboard_press(self,event=None):
+        if self.native is not None:return self.native.hold_release()
+        if self.jog_press is not None:
+            self.cancel_dashboard_press();return "break"
+        if self.snapshot and self.snapshot[0]["mode"]==1 and self.step_increment.get()=="Hold":return "break"
+        return None
+
+    def cancel_dashboard_press(self,event=None):
+        if self.native is not None:self.native.hold_release();return
+        if self.jog_timer is not None:self.root.after_cancel(self.jog_timer);self.jog_timer=None
+        if self.jog_press is None:return
+        token,_=self.jog_press;token.set();self.jog_press=None
+        if self.connected and not self.link_uncertain:
+            if self.pending is None or not self.pending[2]:
+                self.submit(lambda c:c.write(p.SET_RATE,0,0),urgent=True)
+
+    def quick_motion(self,mode,direction):
+        # Explicit directional actions; never switch modes or arm implicitly.
+        try:
+            if mode==1:
+                magnitude=units.command_counts(self.relative_distance.get(),self.motion_unit.get(),self.travel_per_rev.get(),1,2**31-1)
+                value=magnitude*direction;lease=0
+            else:
+                value=commissioning.rpm_counts(self.rate.get())*direction
+                lease=int(self.lease.get()) if mode==3 else 0
+                if mode==3 and not 1<=lease<=65535:raise ValueError("Jog duration must be 1–65535 ms.")
+        except (ValueError,TypeError) as exc:self.message.set(str(exc));return
+        self.submit(lambda c:commissioning.directional_motion(c,mode,value,lease),lambda result:self.message.set(result))
+
+    def stop_motion(self,mode):
+        if not self.connected or self.link_uncertain:return
+        opcode=p.SET_TORQUE if mode==4 else p.SET_RATE
+        # A stop can take precedence over an in-progress poll. It is still
+        # a serial command, not a replacement for the independent stop.
+        self.submit(lambda c:c.write(opcode,0,0),urgent=True)
+
+    def apply_operating_mode(self,save=False):
+        if self.native is not None:self.native.apply_mode();return
+        selected=mode_id(self.mode_family.get(),self.uart_mode.get())
+        if save and (not self.device_version or self.device_version[:3]<(0,1,4)):
+            self.message.set("Persistent mode selection requires matching 0.1.4 or newer firmware.");return
+        if save and not messagebox.askyesno("Save operating mode","Save the selected mode and current applied configuration? Output remains inhibited; the reference will be invalidated."):
+            return
+        def work(c):
+            status,run=commissioning.configure(c,p.SELECT_MODE,selected)
+            if status["mode"]!=selected:raise ValueError("Mode readback did not match the request.")
+            generation=commissioning.save(c) if save else None
+            return (c.status(),c.run_status()),generation
+        def done(result):
+            monitor,generation=result
+            self.update_monitor(monitor)
+            self.message.set("Mode applied; motor remains disabled." if generation is None else "Mode and settings saved (generation {}). Motor remains disabled.".format(generation))
+        self.submit(work,done)
+
     def arm(self):
-        if messagebox.askyesno("Arm motor", "Confirm safe clearance, current settings and independent stop. Enable motor output?"):
-            def start(c):
-                commissioning.release(c)
-                c.write(p.ARM)
-                return c.status(),c.run_status()
-            self.submit(start,self.update_monitor)
+        if self.native is not None:self.native.enable();return
+        if not self.snapshot or mode_id(self.mode_family.get(),self.uart_mode.get())!=self.snapshot[0]["mode"]:
+            self.message.set("Apply the selected mode and verify readback before enabling.");return
+        extra="\n\nOPEN without calibration: the shaft can move to align with the commanded field. No measured position, following or travel protection is available. Use an uncoupled motor, Monitor policy and independent stop." if self.snapshot[0]["mode"]==5 and not self.snapshot[1]["flags"]&8 else ""
+        if messagebox.askyesno("Arm motor", "Confirm safe clearance, current settings and independent stop. In EN Hold mode the external EN pin cannot stop the motor. Enable motor output?"+extra):
+            self.submit(commissioning.arm_motor,self.update_monitor)
 
     def apply_save(self,opcode,variables):
         try:
@@ -672,15 +1383,25 @@ class Studio:
             values=profiles.validate_group(name,values)
         except (ValueError,TypeError,StopIteration) as exc:
             self.message.set("Check settings: "+str(exc));return
+        if opcode==p.SET_DRIVE and values[-1]==2:
+            if not self.device_version or self.device_version[:3]<(0,1,5):
+                self.message.set("Hold requires matching MOTOR firmware 0.1.5 or newer.");return
+            if not messagebox.askyesno("Confirm EN Hold","External EN cannot disable the motor in Hold. Explicit Arm and an independent power cutoff are required. Continue?"):return
         if not messagebox.askyesno("Apply and save "+name,"Apply the displayed settings, verify them and save to controller flash? Motor output must already be off. No motion will start."):return
         def work(c):
-            commissioning.configure(c,opcode,*values)
             get=next(g for _,g,put,_ in GROUPS if put==opcode)
-            if tuple(c.read(get))!=tuple(values):raise ValueError("Settings readback mismatch; flash not written.")
-            return commissioning.save(c)
-        def done(generation):
-            self.reset_readiness("Settings saved — reboot and reconnect before calibration.")
-            self.message.set("Settings applied, read back and saved (generation {}).".format(generation))
+            monitor,before,actual=commissioning.configure_verified(c,opcode,get,*values)
+            try:generation=commissioning.save(c)
+            except (ValueError,DeviceRejected) as exc:return before,actual,None,str(exc)
+            return before,actual,generation,None
+        def done(result):
+            before,actual,generation,error=result
+            self.observe_settings(name,before);self.observe_settings(name,actual)
+            self.reset_readiness("Check calibration readiness.")
+            if error:
+                self.last_diagnostic_error=error
+                self.message.set("RAM verified; flash save failed: "+error)
+            else:self.message.set("Settings applied, read back and saved (generation {}). Confirm reference before enabling (older builds require reboot).".format(generation))
         self.submit(work,done)
 
     def save(self):
@@ -694,11 +1415,13 @@ class Studio:
             reasons,generation=result
             if reasons:
                 self.message.set("Settings not saved: "+" ".join(reasons));return
-            self.reset_readiness("Settings saved. Reboot and reconnect before calibration.")
-            self.message.set("Settings saved (generation {}). Power cycle and reconnect before calibration. Studio manages EN automatically.".format(generation))
+            self.reset_readiness("Settings saved. Calibration can start without reboot. Confirm reference before enabling.")
+            self.message.set("Settings saved (generation {}). Calibration does not require reboot. Confirm reference before enabling (older builds require reboot).".format(generation))
         self.submit(write,done)
 
     def pump(self):
+        if self.native is not None:
+            self.native.pump();self.root.after(50,self.pump);return
         if self.future is not None and self.future.done():
             failed = False
             future, done, quiet = self.future, self.done, self.quiet
@@ -710,12 +1433,13 @@ class Studio:
             except Exception as exc:
                 failed = True
                 self.last_diagnostic_error=str(exc)
+                self.traffic.event("Studio transaction failed: "+str(exc),True)
                 if isinstance(exc,LinkError) and self.connected:
-                    self.link_uncertain=True;self.connection_text.set("LINK LOST / UNKNOWN")
+                    self.link_uncertain=True;self.cancel_dashboard_press();self.connection_text.set("LINK LOST / UNKNOWN")
                     self.reset_readiness("Link lost — readiness unknown.")
                     self.phase_sample=None;self.draw_phases()
                 elif not self.connected:
-                    self.connection_text.set("DISCONNECTED — retry Connect / reconnect")
+                    self.connection_text.set("DISCONNECTED — retry Connect controller")
                 if self.trial_monitor:
                     self.trial_monitor=False
                     self.trial_text.set("Trial monitoring stopped: "+str(exc)+". Verify motor state; retrieve or clear the pending trial.")
@@ -733,6 +1457,8 @@ class Studio:
                 self.message.set(str(exc)); self.snapshot = None
                 self.status_text.set("Controller state unknown — verify output independently.")
                 self.action_hint.set("Controller state unknown. Verify output independently and copy full report.")
+                self.telemetry_text.set("Raw encoder —  |  ADC —  |  Physical EN —")
+                self.refresh_mode_controls();self.refresh_workspace()
                 self.update_units();self.draw_graph()
             if self.pending is not None:
                 action, callback, urgent, internal = self.pending; self.pending = None
@@ -763,8 +1489,12 @@ class Studio:
                 self.next_poll=time.monotonic()+1.0
                 self.read_diagnostics(quiet=True)
             elif self.recovery:
-                self.submit(probe,self.show_discovery,True,internal=True)
+                def discover(c):
+                    result=probe(c)
+                    return result,profiles.read_groups(c) if result[0] is None else None
+                self.submit(discover,self.show_discovery,True,internal=True)
             elif self.cal_active:
+                self.next_poll=time.monotonic()+.10
                 if self.cal_need_step:
                     self.cal_need_step=False
                     self.submit(lambda c:c.write(p.CAL_STEP),quiet=True,internal=True)
@@ -785,26 +1515,36 @@ class Studio:
     def update_monitor(self, data):
         self.snapshot = data
         s, r = data
+        signature=(s["state"],s["mode"],s["faults"],s["observed"],s["warnings"],r["pending_fault"],r["flags"])
+        if signature!=self.traffic_status:
+            self.traffic_status=signature
+            self.traffic.event("Controller state={} mode={} faults={} observed={} warnings={} pending={} flags=0x{:02X}".format(*signature),bool(s["faults"] or r["pending_fault"]))
+        self.refresh_mode_controls();self.refresh_workspace()
         states = ("Off", "Ready", "Active", "Fault")
         state = states[s["state"]] if s["state"] < len(states) else "Unknown"
         mode = MODE_LABELS[s["mode"]] if 0<=s["mode"]<len(MODE_LABELS) else "Unknown"
         self.status_text.set("{} · {} · PWM {} · EN {} · Reference {}\nActual {:,}   Target {:,}   Speed {:,} counts/s   Load {:.1f}%\nFaults: {}   Pending: {}   Missed ticks: {}".format(state,mode,"on" if r["flags"]&1 else "off","on" if r["flags"]&2 else "off","valid" if r["flags"]&32 else "unconfirmed",s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]/10,fault_names(s["faults"]),fault_names(r["pending_fault"]),r["missed_ticks"]))
+        if not r["flags"]&8:
+            lines=self.status_text.get().splitlines();lines[1]="Calibrated position / speed unavailable   Load {:.1f}%".format(s["load_permille"]/10)
+            self.status_text.set("\n".join(lines))
         self.status_text.set(self.status_text.get()+"\nWarnings: {}   Observed: {}   ADC: {}   Phase: {}".format(fault_names(s["warnings"]),fault_names(s["observed"]),"fresh" if r["flags"]&4 else "not fresh","valid" if r["flags"]&8 else "invalid"))
         self.last_good_monitor=time.strftime("%H:%M:%S")+"\n"+self.status_text.get()+"\nRuntime tick: {} | ADC completions: {}".format(r["tick"],r["adc_count"])
         if r["flags"]&p.RUN_SOFTWARE_HOLD:self.status_text.set(self.status_text.get()+"\nSetup inhibit: ACTIVE (physical EN cannot override it)")
         self.action_hint.set(visuals.next_action(s,r))
         if s["faults"]&~72 or r["pending_fault"]:
             self.setup_state.set("Hardware fault — output inhibited");self.setup_detail.set("Check current feedback and use Prepare & save configuration when healthy.")
+        elif s["mode"]==5 and r["flags"]&1 and not r["flags"]&8:
+            self.setup_state.set("OPEN — motor energized");self.setup_detail.set("Commanded field only. Calibrated position and travel protection unavailable. Use independent stop.")
         elif not r["flags"]&8:
-            self.setup_state.set("Calibration required");self.setup_detail.set("Raw sensor and corrected commutation angle are separate; open Calibrate motor.")
+            self.setup_state.set("Calibration required" if not s["faults"] else "Feedback fault — {}".format(fault_names(s["faults"])));self.setup_detail.set("Output inhibited. Inspect raw sensor and calibration table; restore the original same-board table or calibrate.")
         elif r["flags"]&1:
             self.setup_state.set("Motor energized");self.setup_detail.set("Use Disable output to stop; hardware stop remains independent.")
         elif r["flags"]&p.RUN_SOFTWARE_HOLD:
-            self.setup_state.set("Safe setup — output inhibited");self.setup_detail.set("Edit and save settings. Explicit Arm releases inhibit only if physical EN permits.")
+            self.setup_state.set("Safe setup — output inhibited");self.setup_detail.set("Edit and save settings. Explicit Arm releases inhibit subject to the selected EN mode.")
         else:
             self.setup_state.set("Output disabled");self.setup_detail.set("Review reference and travel limits before arming.")
         self.update_units()
-        self.history.append((time.monotonic()-self.start,s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]))
+        if r["flags"]&8:self.history.append((time.monotonic()-self.start,s["actual"],s["target"],s["speed_counts_s"],s["load_permille"]))
         if not self.graph_paused.get() and self.graph.winfo_ismapped():
             self.draw_graph()
 
@@ -824,10 +1564,15 @@ class Studio:
         self.encoder_dial.create_oval(36,36,42,42,fill="#aebccd",outline="")
 
     def update_units(self):
+        if self.native is not None:self.native.units();return
         if not self.snapshot:
             for var in self.metric_vars: var.set("—")
             self.unit_text.set("No current position data. Graph and CSV use counts.");return
-        s,_=self.snapshot
+        s,run=self.snapshot
+        if not run["flags"]&8:
+            for var in self.metric_vars[:4]:var.set("—")
+            self.metric_vars[4].set("{:.1f}%".format(s["load_permille"]/10))
+            self.unit_text.set("Calibrated position and speed unavailable. Raw encoder dial remains available.");return
         try:
             values=metric_values(s,self.display_unit.get(),self.travel_per_rev.get())
             for var,value in zip(self.metric_vars,values):var.set(value)
@@ -859,15 +1604,66 @@ class Studio:
         self.submit(move,lambda target:self.message.set("Relative move accepted. Target: {} counts.".format(target)))
 
     def zero_position(self):
-        if not self.snapshot or self.snapshot[0]["state"]!=0 or self.snapshot[1]["flags"]&3:
-            self.message.set("Disable motor output and external EN before setting zero.");return
-        if messagebox.askyesno("Set reference","Set the present shaft position to zero? Previously configured absolute travel limits must still match the physical reference."):
-            self.command(p.CONFIRM_REFERENCE,0)
+        if self.native is not None:self.native.zero();return
+        if not self.snapshot or self.snapshot[0]["state"]!=0 or self.snapshot[1]["flags"]&1:
+            self.message.set("Disable motor output and resolve faults before setting zero.");return
+        if messagebox.askyesno("Set reference","Set the present shaft position to zero? Studio will inhibit EN while setting the reference. Previously configured absolute travel limits must still match the physical reference."):
+            self.submit(commissioning.zero_reference,self.update_monitor)
 
     def inspect_calibration(self):
         self.submit(lambda c:c.read(p.GET_CALIBRATION),self.show_calibration,internal=self.recovery in ("Diagnostic firmware","Bench diagnostics only") and not self.link_uncertain)
 
-    def copy_diagnostics(self):
+    def open_console(self):
+        if self.console_window is not None and self.console_window.winfo_exists():
+            self.console_window.lift();return
+        window=tk.Toplevel(self.root);window.title("SERVO42C serial console")
+        window.geometry("980x540");window.minsize(580,320);window.configure(background="#20252d")
+        self.console_window=window
+        ConsolePanel(window,self,popup=True).pack(fill="both",expand=True)
+
+    def send_console(self,text,allow_write=False,callback=None):
+        try:op,values=console.parse(text)
+        except ValueError as exc:
+            self.message.set(str(exc));self.traffic.event("Console input rejected: "+str(exc),True);return False
+        reading=op in console.READ_FORMATS
+        if not self.connected or self.link_uncertain or self.cal_active or self.lut_active or self.trial_monitor or self.reopen_pending or self.disconnect_pending:
+            self.message.set("Console unavailable during an owned operation or uncertain link. Stop or reconnect first.");return False
+        if self.recovery and (not reading or self.recovery not in ("Diagnostic firmware","Bench diagnostics only")):
+            self.message.set("Only diagnostic reads are available in recovery; use the dedicated recovery controls.");return False
+        if not reading:
+            if not allow_write:self.message.set("Enable Allow writes for an explicit write command.");return False
+            if not messagebox.askyesno("Confirm console write","Send {} {}? This is a native controller command. It may change settings or energize/move the motor. Confirm clearance and independent hardware stop. No write will be retried.".format(NAMES().get(op,op),values)):return False
+        def done(result):
+            value,monitor,group,error=result
+            if error:
+                self.last_diagnostic_error=error;self.message.set(error)
+                if callback:callback(error)
+                return
+            if group:
+                name,before,actual=group
+                self.observe_settings(name,before);self.observe_settings(name,actual,True)
+            if monitor is not None:
+                if op==p.SELECT_MODE:
+                    family,submode=mode_selection(monitor[0]["mode"]);self.mode_family.set(family);self.uart_mode.set(submode)
+                self.update_monitor(monitor)
+                self.reset_readiness("Console changed controller state — refresh checks.")
+            result="Console {}: {}".format(NAMES().get(op,op),value)
+            self.message.set(result)
+            if callback:callback(result)
+        return self.submit(lambda c:console.execute(c,op,values),done,urgent=op==p.DISABLE,internal=bool(self.recovery and reading))
+
+    def open_diagnostic_guide(self):
+        window=tk.Toplevel(self.root);window.title("Diagnostics — bench testing and issue reporting")
+        window.geometry("720x540");window.configure(background="#20252d")
+        frame=ttk.Frame(window,padding=10);frame.pack(fill="both",expand=True)
+        text=tk.Text(frame,wrap="word",background="#151a21",foreground="#e2e8ef",padx=10,pady=8)
+        scroll=ttk.Scrollbar(frame,command=text.yview);text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y");text.pack(side="left",fill="both",expand=True)
+        text.insert("1.0",diagnostic_report.TEST_GUIDE);text.configure(state="disabled")
+        ttk.Button(window,text="Close",command=window.destroy).pack(pady=6)
+
+    def copy_diagnostics(self,save=False):
+        if self.native is not None:self.native.report(save);return
         # Preserve the failure before any subsequent successful read replaces it.
         context="\n".join((
             "OpenSERVO42C Studio diagnostic report (commissioning v2)",
@@ -886,10 +1682,21 @@ class Studio:
             "Calibration inspection: "+self.calibration_text.get(),
             "Displayed hardware snapshot: "+self.detail_text.get()))
         def copy(report):
+            report+="\n\nRecent serial transactions (important; full log available separately):\n"+export_traffic(self.traffic,"Important",limit=100)
+            report+="\n\nRecent background snapshots:\n"+export_traffic(self.traffic,"Background polling",limit=20)
             self.last_diagnostic_report=report
-            self.root.clipboard_clear()
-            self.root.clipboard_append(report)
-            self.message.set("Diagnostics copied. Review for private information before attaching to a GitHub issue.")
+            if save:
+                path=filedialog.asksaveasfilename(defaultextension=".txt",initialfile="SERVO42C-diagnostics.txt",filetypes=[("Text report","*.txt")])
+                if not path:return
+                try:
+                    with open(path,"w",encoding="utf-8") as handle:handle.write(report+"\n")
+                except OSError as exc:
+                    self.message.set("Could not save diagnostics: "+str(exc));return
+                self.message.set("Diagnostic report saved. Review before attaching to a GitHub issue.")
+            else:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(report)
+                self.message.set("Diagnostics copied. Review for private information before attaching to a GitHub issue.")
         if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
             cached=self.last_live_report
             copy(context+"\n\nLive read unavailable; no commands sent.\n"+("CACHED earlier readings, not current:\n"+cached if cached else "No earlier live readings available."))
@@ -902,27 +1709,51 @@ class Studio:
                 self.link_uncertain=True;self.connection_text.set("LINK LOST / UNKNOWN")
                 self.last_diagnostic_error=link_error;self.reset_readiness("Link lost — readiness unknown.")
                 self.phase_sample=None;self.draw_phases()
+                self.snapshot=None;self.refresh_mode_controls();self.refresh_workspace()
+                self.status_text.set("Controller state unknown — verify output independently.")
+                self.telemetry_text.set("Raw encoder —  |  ADC —  |  Physical EN —")
+                self.update_units();self.draw_graph()
             elif checks is not None and not self.recovery:
                 self.cal_ready_limit=limit;self.cal_checks=checks;self.update_cal_current()
             self.last_live_report=report
             copy(context+"\n\nLive controller readings:\n"+report)
         if not self.submit(lambda c:diagnostic_report.collect_snapshot(c,current),completed,internal=True):
             copy(context+"\n\nController busy; no additional reads sent.")
+    def capture_bench_csv(self):
+        if not self.connected or self.link_uncertain or self.recovery!="Diagnostic firmware":
+            self.message.set("Connect to BRINGUP firmware for a read-only bench capture.");return
+        path=filedialog.asksaveasfilename(defaultextension=".csv",initialfile="SERVO42C-bench.csv",filetypes=[("CSV","*.csv")])
+        if not path:return
+        def completed(result):
+            rows,error=result
+            try:
+                with open(path,"w",newline="",encoding="utf-8") as handle:
+                    writer=csv.writer(handle);writer.writerow(diagnostic_report.BENCH_CSV_FIELDS);writer.writerows(rows)
+            except OSError as exc:
+                self.message.set("Could not save bench capture: "+str(exc));return
+            if error:
+                self.link_uncertain=True;self.last_diagnostic_error=error
+                self.connection_text.set("LINK LOST / UNKNOWN");self.refresh_workspace()
+                self.message.set("Partial bench capture saved ({} samples). Link lost: {}".format(len(rows),error))
+            else:self.message.set("Bench capture saved ({} host snapshots).".format(len(rows)))
+        if self.submit(diagnostic_report.capture_bench,completed,internal=True):
+            self.message.set("Capturing BRINGUP snapshots for 5 seconds. No motor commands sent.")
+
     def read_diagnostics(self, quiet=False):
         recovery=self.recovery
         def read(c):
             bench=c.read(p.GET_BENCH)
-            if recovery and recovery not in ("Diagnostic firmware","Bench diagnostics only"):return bench,None,None,None,None
+            if recovery and recovery not in ("Diagnostic firmware","Bench diagnostics only"):return bench,None,None,None,None,None,None
             def optional(op):
                 try:return c.read(op)
                 except DeviceRejected as exc:
                     if exc.status==3:return None
                     raise
-            return bench,optional(p.GET_TIMING),optional(p.GET_STORAGE),optional(p.LUT_STATUS),optional(p.GET_CALIBRATION)
+            return bench,optional(p.GET_TIMING),optional(p.GET_STORAGE),optional(p.LUT_STATUS),optional(p.GET_CALIBRATION),optional(p.GET_ADC_STATS) if recovery=="Diagnostic firmware" else None,optional(p.GET_INHIBIT_REGS) if recovery=="Diagnostic firmware" else None
         def show(data):
-            bench,timing,storage,lut,cal=data
+            bench,timing,storage,lut,cal,stats,inhibit=data
             b=dict(zip(p.BENCH_FIELDS,bench));hz=b["core_hz"]
-            board={0:"OK",1:"Clock failed",2:"Startup button held",3:"ADC conversion failed",4:"Current offset out of range"}.get(b["board_status"],"Unknown")
+            board={0:"OK",1:"Clock failed",2:"Startup button held",3:"ADC conversion failed",4:"Current offset out of range",5:"Timing counter unavailable"}.get(b["board_status"],"Unknown")
             enc={0:"OK",1:"SPI timeout",2:"Parity error",3:"Weak magnetic field"}.get(b["encoder_status"],"Unknown")
             raw_ok=bool(b["flags"]&2);cal_ok=bool(b["flags"]&1)
             adc_ok=bool(b["flags"]&8)
@@ -942,22 +1773,36 @@ class Studio:
                     peak,overruns=timing[2*i:2*i+2]
                     lines.append("{}: {} cycles peak{} | {} observed overruns".format(name,peak," ({:.1f} us)".format(peak*1000000/hz) if hz else "",overruns))
             if storage is not None:
-                lines.append("Settings: {} | Generation: {} | EN polarity: {}".format("loaded" if storage[0] else "defaults",storage[2],"high" if storage[1] else "low"))
+                lines.append("Settings: {} | Generation: {} | EN mode: {}".format("loaded" if storage[0] else "defaults",storage[2],{0:"L (low)",1:"H (high)",2:"Hold (external EN ignored)"}.get(storage[1],"unknown")))
             if lut is not None:
                 lines.append("Calibration journal: {} | Upload active: {} | Written halfwords: {}".format({0:"legacy",1:"dirty",2:"verified"}.get(lut[2],"unknown"),bool(lut[1]),lut[0]))
             if recovery=="Diagnostic firmware":
-                lines.append("Output inhibited. STEP counter is a 16-bit wrapping input counter.")
+                lines.append("Diagnostic image; STEP counter is a 16-bit wrapping input counter.")
+                if stats is not None and stats[0]:
+                    lines.append("ADC samples since boot: {} | Low scale: {} | Rails A/B: {}/{}".format(*stats[:4]))
+                    lines.append("ADC min–max: scale {}–{} | A {}–{} | B {}–{}".format(*stats[4:]))
+                if inhibit is not None:
+                    inactive=not ((inhibit[0]|inhibit[1])&0x1000) and all((v&65535)==1200 for v in inhibit[2:6])
+                    lines.append("PWM readback: "+("both gates clear, inactive compares" if inactive else "UNEXPECTED — stop testing"))
+                    if not inactive:self.workspace_status.set("UNEXPECTED PWM\nSTOP TESTING")
+                else:lines.append("PWM register verification unavailable.")
             elif timing is None or storage is None or lut is None:
                 lines.append("Some diagnostics are unavailable in this controller state or build.")
             self.detail_text.set("\n".join(lines))
+            if recovery=="Diagnostic firmware":
+                findings=diagnostic_report.bench_findings(b,stats,inhibit)
+                self.diagnostic_notice.set("Unexpected readings: "+ "; ".join(findings)+". Stop testing if unsafe; save a report and review the GitHub issue guide." if findings else "No monitored mismatch detected in this snapshot. This does not qualify energized operation.")
+            else:self.diagnostic_notice.set("For unexpected behavior, save a report and review the GitHub issue guide.")
         self.submit(read,show,quiet=quiet,internal=bool(recovery) and not self.link_uncertain)
 
     def open_calibration(self):
+        if self.native is not None:self.native.pages.navigate('Calibration');return
         tabs,advanced,book,page=self.calibration_page
         tabs.select(advanced);book.select(page)
         if self.connected:self.check_calibration()
 
     def open_phases(self):
+        if self.native is not None:self.native.pages.navigate('Phase feedback');return
         tabs,tuning,book,page=self.phase_page
         tabs.select(tuning);book.select(page)
         if self.connected:self.read_phases()
@@ -979,7 +1824,10 @@ class Studio:
                     slider.set(value);slider.configure(command=cmd)
             w=max(200,c.winfo_width());h=max(100,c.winfo_height())
             left=48;right=w-14;top=22;bottom=h-25;mid=(top+bottom)/2
-            peak=max(values[4],max(abs(v) for row in rows for v in row[1:]),1)
+            live=self.settings_review.current.get('PID') if self.pid_compare.get() else None
+            prev=self.settings_review.previous.get('PID') if self.pid_compare.get() else None
+            overlays=[(visuals.pid_curve(v),color,dash) for v,color,dash in ((live,'#e2e8ef',(5,3)),(prev,'#94a3b8',(2,4))) if v is not None and tuple(v)!=values]
+            peak=max([values[4],max(abs(v) for row in rows for v in row[1:]),1]+[max(abs(row[-1]) for row in series) for series,_,_ in overlays])
             c.create_line(left,mid,right,mid,fill="#536477")
             c.create_text(left-4,top,anchor="e",text=str(round(peak)),fill="#bac6d4")
             c.create_text(left-4,bottom,anchor="e",text=str(-round(peak)),fill="#bac6d4")
@@ -987,9 +1835,12 @@ class Studio:
                 points=[coord for row in rows for coord in (left+(right-left)*row[0]/200,mid-(bottom-top)*row[n]/(2*peak))]
                 c.create_line(*points,fill=color,width=2)
                 c.create_text(left+(n-1)*65,8,anchor="w",text=name,fill=color)
+            for series,color,dash in overlays:
+                points=[coord for row in series for coord in (left+(right-left)*row[0]/200,mid-(bottom-top)*row[-1]/(2*peak))]
+                c.create_line(*points,fill=color,width=2,dash=dash)
             c.create_text(left,bottom+10,anchor="w",text="0 ms",fill="#bac6d4")
             c.create_text(right,bottom+10,anchor="e",text="200 ms",fill="#bac6d4")
-            self.pid_preview_note.set("Calculated P/I/D contributions and limited output for a fixed example error trace. Not a predicted motor response. Kp {:.3f} | Ki {:.3f} | Kd {:.3f} (Q12 converted).".format(*(v/4096 for v in values[:3])))
+            self.pid_preview_note.set("Calculated P/I/D contributions and limited output for a fixed example error trace. Not a motor response prediction. White dashed: last readback; gray dotted: previous readback (when different). Kp {:.3f} | Ki {:.3f} | Kd {:.3f}.".format(*(v/4096 for v in values[:3])))
         finally:self.pid_drawing=False
 
     def read_phases(self,quiet=False):
@@ -1039,12 +1890,24 @@ class Studio:
         else:self.phase_note.set("No phase feedback yet.")
         c.create_text(cx,bottom+12,text="Current vector",fill="#bac6d4")
 
+    def refresh_cal_start(self):
+        if not hasattr(self,"cal_start_button"):return
+        allowed=self.connected and not self.link_uncertain and not self.recovery and not self.cal_active and not self.lut_active
+        self.cal_start_button.configure(state="normal" if allowed else "disabled")
+
     def reset_readiness(self,message="Checking controller readiness…"):
         self.cal_checks=None;self.cal_ready_limit=None
         self.cal_ready_summary.set(message);self.cal_ready_text.set(message)
-        self.cal_start_button.configure(state="disabled")
+        self.refresh_cal_start()
         self.cal_tree.delete(*self.cal_tree.get_children())
         self.cal_current_note.set("Counts are not amps. Current limit unknown until connected.")
+
+    def use_motor_current_for_calibration(self):
+        def done(drive):
+            self.observe_settings("Drive",drive)
+            self.cal_current.set(str(drive[2]))
+            self.message.set("Calibration current set to configured command {}. No motion or write sent; confirm motor rating before Start.".format(drive[2]))
+        self.submit(lambda c:c.read(p.GET_DRIVE),done)
 
     def update_cal_current(self):
         if not hasattr(self,"cal_start_button"):return
@@ -1052,7 +1915,7 @@ class Studio:
         except ValueError:current=0
         limit=self.cal_ready_limit
         if limit is None:
-            self.cal_start_button.configure(state="disabled");return
+            self.refresh_cal_start();return
         self.cal_current_note.set("{} / {} configured counts ({:.0f}% of limit, not amperes). Tolerance is raw encoder counts.".format(current,limit,100*current/max(1,limit)))
         if self.cal_checks is not None:
             checks=[(name,0<current<=limit if name=="Current request" else ok,why) for name,ok,why in self.cal_checks]
@@ -1065,7 +1928,7 @@ class Studio:
         actionable=commissioning.sweep_checks(checks,self.snapshot[1]) if self.snapshot else checks
         remaining=[name for name,ok,_ in actionable if not ok]
         self.cal_ready_summary.set("Ready for unloaded sweep" if not remaining else "Next: "+", ".join(remaining))
-        self.cal_start_button.configure(state="normal" if all(ok for _,ok,_ in actionable) and self.connected and not self.link_uncertain and not self.recovery and not self.cal_active and not self.lut_active else "disabled")
+        self.refresh_cal_start()
         self.cal_tree.delete(*self.cal_tree.get_children())
         for name,ok,why in sorted(checks,key=lambda v:v[1]):
             managed=not ok and name=="External enable" and bool(self.snapshot and self.snapshot[1]["flags"]&p.RUN_SOFTWARE_HOLD)
@@ -1093,47 +1956,83 @@ class Studio:
             self.message.set("Connect and wait for the current operation.");return
         try:
             current=int(self.cal_current.get()); sweep=Sweep(int(self.cal_hysteresis.get()))
-            if not 1<=current<=2047: raise ValueError("Enter a positive calibration current within the configured limit.")
+            if not 1<=current<=(3000 if self.device_version and self.device_version[:3]>=(0,1,13) else 2047): raise ValueError("Enter a positive calibration current within the configured limit.")
+            # The worker rechecks the live limit; never block Start on a cached limit.
         except ValueError as exc:
             self.message.set(str(exc));return
-        if not self.cal_checks or not all(ok for _,ok,_ in commissioning.sweep_checks(self.cal_checks,self.snapshot[1] if self.snapshot else {"flags":0})):
-            self.check_calibration();return
-        if not messagebox.askyesno("Calibration motion","Motor will move one full turn forward and back. Confirm motor is physically uncoupled, limits disabled, current is appropriate, and an independent hardware stop is available."):
+        if not messagebox.askyesno("Calibration motion","Studio first verifies settings can be saved with output off. Only then will it attempt a full turn forward and back at current command {} (not calibrated mA). Confirm the motor is uncoupled, limits disabled, current appropriate, and an independent hardware stop is available. EN Hold ignores external EN. Prior powered ADC saturation remains unresolved; use original same-board backup recovery where available.".format(current)):
             return
         self.cal_sweep=sweep;self.cal_sweep_drive=None
+        self.draw_sweep_graph()
         self.cancel_calibration.clear()
         self.cal_active=True;self.cal_need_step=False
         self.cal_start_button.configure(state="disabled");self.cal_program_button.configure(state="disabled");self.sweep_progress["value"]=0
-        self.cal_text.set("Rechecking readiness before movement.")
+        self.cal_text.set("Checking readiness and verifying settings storage with output off.")
         def begin(c):
-            if not self.cancel_calibration.is_set():commissioning.release(c)
-            checks,limit=visuals.calibration_checks(c,current)
-            if all(ok for _,ok,_ in checks) and not self.cancel_calibration.is_set():
-                drive=tuple(c.read(p.GET_DRIVE))
-                if not self.cancel_calibration.is_set():
-                    c.write(p.CAL_START,current)
-                    return checks,limit,True,drive
-            return checks,limit,False,None
+            # A rejected save is a commissioning failure, not a failed
+            # powered sweep. Leave the actual flash failure visible.
+            return commissioning.begin_sweep(c,current,self.cancel_calibration.is_set,verify_storage=True)
         def started(result):
             checks,limit,active,drive=result
             # A concurrent urgent stop always wins over a delayed acknowledgement.
             if not self.cal_active:return
             self.cal_active=active;self.cal_sweep_drive=drive
+            self.next_poll=0
+            self.refresh_mode_controls()
             self.cal_ready_limit=limit;self.render_cal_checks(checks)
-            self.cal_text.set("Checking full-rate feedback with output off, then starting sweep. Keep clear of the shaft." if active else "Sweep not started. Resolve the blocked readiness checks.")
+            self.cal_text.set("Checking full-rate feedback with output off, then starting sweep. Keep clear of the shaft." if active else "Sweep not started: "+", ".join(name for name,ok,_ in checks if not ok)+". Output remains off.")
         if not self.submit(begin,started,internal=True):
             self.cal_active=False
             self.reset_readiness()
 
     def calibration_sample(self,status):
         if not self.cal_active: return
+        if status[2]==p.CAL_ABORTED:
+            self.cal_active=False;self.cal_need_step=False
+            self.reset_readiness("Calibration aborted by controller.")
+            self.cal_text.set("Calibration aborted at knot {}. Reading actual fault and first-failure registers.".format(status[0]))
+            def inspect(c):
+                return c.status(),c.run_status(),c.read(p.GET_FAILURE)
+            def show(data):
+                s,r,f=data
+                self.update_monitor((s,r))
+                error="Calibration aborted: fault {}, pending {}, first failure reason {}, tick {}. No automatic retry.".format(s["faults"],r["pending_fault"],f[0],f[1])
+                self.cal_text.set(error);self.message.set(error);self.last_diagnostic_error=error
+            self.submit(inspect,show,internal=True)
+            return
         self.cal_need_step=self.cal_sweep.accept(status)
         self.sweep_progress["value"]=status[0]
+        self.draw_sweep_graph()
         if self.cal_sweep.lut is not None:
             self.cal_active=False;self.cal_program_button.configure(state="normal")
-            self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Click Save & program calibration. Studio stores settings automatically. Board flash has not been changed.".format(self.cal_sweep.peak))
+            self.cal_text.set("Sweep complete; output disabled. Disagreement: {} raw counts. Settings storage verified. Click Save & program calibration to write the new table.".format(self.cal_sweep.peak))
         else:
             self.cal_text.set("Calibration knot {} / 400. Output may be energized; use independent hardware stop if necessary.".format(status[0]))
+
+    def draw_sweep_graph(self):
+        c=getattr(self,"sweep_canvas",None)
+        if c is None or not c.winfo_exists():return
+        c.delete("all")
+        samples=getattr(self.cal_sweep,"samples",[]) if self.cal_sweep else []
+        forward,reverse=visuals.sweep_curves(samples)
+        if not forward:
+            self.sweep_graph_note.set("No measured sweep samples for this connection.")
+            return
+        w=max(220,c.winfo_width());h=max(100,c.winfo_height())
+        left,right,top,bottom=50,w-18,18,h-28
+        lo=min([0]+[y for _,y in forward+reverse]);hi=max([360]+[y for _,y in forward+reverse])
+        def xy(x,y):return left+(right-left)*x/360,bottom-(bottom-top)*(y-lo)/(hi-lo)
+        for v in (0,90,180,270,360):
+            x,_=xy(v,lo);c.create_line(x,top,x,bottom,fill="#303844")
+            c.create_text(x,bottom+12,text=str(v)+"°",fill="#bac6d4")
+            _,y=xy(0,v);c.create_line(left,y,right,y,fill="#303844")
+            c.create_text(left-4,y,anchor="e",text=str(v)+"°",fill="#bac6d4")
+        c.create_line(*xy(0,0),*xy(360,360),fill="#94a3b8",dash=(5,4))
+        for series,color in ((forward,"#60a5fa"),(reverse,"#f2b36f")):
+            if len(series)>1:c.create_line(*(q for pt in series for q in xy(*pt)),fill=color,width=2)
+            elif series:
+                x,y=xy(*series[0]);c.create_oval(x-3,y-3,x+3,y+3,fill=color,outline="")
+        self.sweep_graph_note.set("Blue forward · orange reverse · dashed ideal | {} / 401 samples. {}".format(len(samples),"Sweep result validated by host table checks." if getattr(self.cal_sweep,"lut",None) is not None else "Sweep incomplete; do not interpret as a valid LUT."))
 
     def stop_calibration(self):
         self.cancel_calibration.set()
@@ -1152,11 +2051,67 @@ class Studio:
             except OSError as exc:self.message.set(str(exc));return
             self.message.set("Calibration LUT exported. Not programmed to the controller.")
 
+    def create_recovery_image(self):
+        if self.native is not None or self.connected or self.future is not None:
+            self.message.set("Disconnect and power off before preparing a private R02 recovery file.");return
+        if not messagebox.askyesno("Private R02 recovery","Select two independent full reads from the same known-good calibrated stock/R02 board and unchanged motor/magnet. The tool preserves every reserved byte, including saved mode, EN, current and startup motion. The motor may energize or move on boot. No controller writes or programming are performed. Keep both backups private. Continue?",parent=self.root):return
+        first=filedialog.askopenfilename(title="First complete same-board backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
+        if not first:return
+        second=filedialog.askopenfilename(title="Second independently read complete backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
+        if not second:return
+        output=filedialog.asksaveasfilename(title="Save private R02 recovery image",defaultextension=".hex",initialfile="PRIVATE-R02-recovery.hex",filetypes=[("Intel HEX","*.hex")])
+        if not output:return
+        try:result=prepare_native_image(first,second,output)
+        except (OSError,ValueError) as exc:messagebox.showerror("Recovery image not created",str(exc));return
+        self.message.set("Private R02 image verified; all reserved bytes preserved. No hardware writes.")
+        messagebox.showinfo("Private recovery file ready","For the exact same board only. Keep the original backups. No hardware operation has been validated. Use your established external programmer and independent power cutoff; prefer the application-only update when possible.")
+    def create_archived_motor_recovery_image(self):
+        if self.native is not None or self.connected or self.future is not None:
+            self.message.set("Disconnect and power off the controller before preparing a recovery image.");return
+        path=filedialog.askopenfilename(title="Select complete ORIGINAL same-board factory backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
+        if not path:return
+        try:table=load_factory_calibration(path)
+        except (OSError,ValueError) as exc:messagebox.showerror("Backup rejected",str(exc));return
+        if not messagebox.askyesno("Board-specific recovery","This must be an original, calibrated backup of this exact controller, motor and unchanged encoder magnet. The generated private HEX contains its complete identity and calibration data plus the matching bundled MOTOR application and conservative saved settings (EN Hold, UART Jog). It must NOT be used on another board. No serial commands are sent. Continue?"):return
+        current=simpledialog.askinteger("Current command","Choose the nominal current command appropriate for this motor (not measured mA). Output remains inhibited at boot.",initialvalue=1200,minvalue=1,maxvalue=3000,parent=self.root)
+        if current is None:return
+        output=filedialog.asksaveasfilename(title="Save private same-board recovery image",defaultextension=".hex",initialfile="PRIVATE-same-board-recovery.hex",filetypes=[("Intel HEX","*.hex")])
+        if not output:return
+        try:
+            result=prepare_image_file(path,output,current)
+        except (OSError,ValueError) as exc:messagebox.showerror("Recovery image not created",str(exc));return
+        self.message.set("Private recovery HEX created and checked. No controller writes. LUT CRC {}.".format(result["lut_crc"]))
+        messagebox.showinfo("Recovery file ready","Use only the original board with this backup and your established ISP flashing workflow. Keep original backups. Do not publish the private HEX. First verify calibration, storage and idle feedback with the power stage disabled; powered operation is not validated.")
+
+    def import_factory_calibration(self):
+        if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active or self.pending is not None or self.future is not None and not self.quiet:
+            self.message.set("Connect and finish the current operation first.");return
+        path=filedialog.askopenfilename(title="Select original same-board factory backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
+        if not path:return
+        try:table=load_factory_calibration(path)
+        except (OSError,ValueError) as exc:
+            messagebox.showerror("Backup rejected",str(exc));return
+        if not messagebox.askyesno("Confirm same motor and encoder","Import only the calibration from an original, known-good factory backup of this exact board and motor, with the same encoder magnet alignment. Do not use another controller's dump. Geometry: {}. No motion or flash writes will occur until you explicitly select Save & program calibration. Continue?".format(table.geometry)):
+            return
+        def check(c):
+            status,run=c.status(),c.run_status()
+            if status["state"]==2 or run["flags"]&17:raise ValueError("Disable motor output and finish teaching before importing.")
+            drive=tuple(c.read(p.GET_DRIVE))
+            if drive[5]!=table.geometry:raise ValueError("Backup geometry {} does not match current drive geometry {}. Correct motor setup before importing.".format(table.geometry,drive[5]))
+            return drive
+        def loaded(drive):
+            self.cal_sweep=table;self.cal_sweep_drive=drive
+            self.draw_sweep_graph()
+            self.sweep_progress["value"]=400
+            self.cal_program_button.configure(state="normal")
+            self.cal_text.set("Factory calibration loaded locally (CRC32 {}). Click Save & program calibration. No motor movement or flash write has occurred.".format(table.crc))
+        self.submit(check,loaded)
+
     def start_lut(self):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active or self.pending is not None or self.future is not None and not self.quiet:
             self.message.set("Connect and wait for the current operation.");return
         if self.cal_sweep is None or self.cal_sweep.lut is None:
-            self.message.set("Complete a valid sweep on this controller first.");return
+            self.message.set("Complete a valid sweep or import a verified same-motor factory backup first.");return
         if not messagebox.askyesno("Replace calibration LUT","This replaces the board-specific lookup table. Keep a full original flash backup and recovery programmer. Studio will inhibit EN, save the active motor configuration, and then program the calibration. Keep the motor uncoupled and do not remove power. Restore the original backup before returning to factory or older firmware. Continue?"):
             return
         expected_drive=self.cal_sweep_drive
@@ -1181,7 +2136,7 @@ class Studio:
         count,done=result;self.lut_progress["value"]=count
         if done:
             self.lut_active=False
-            self.cal_text.set("Settings and calibration programmed and verified. Power cycle once, reconnect and confirm the table. Mechanical reference is invalid until confirmed.")
+            self.cal_text.set("Settings and calibration programmed and verified. Inspect the table and confirm mechanical reference before enabling. Older builds require a power cycle.")
         else:
             self.cal_text.set("Programming LUT: {} / 32768 bytes acknowledged. Keep power on and EN inactive.".format(count))
 
@@ -1342,20 +2297,25 @@ class Studio:
             except OSError as exc: self.message.set(str(exc))
 
     def toggle_graph(self):
+        if self.native is not None:self.native.freeze();return
         self.frozen_history=list(self.history) if self.graph_paused.get() else []
         self.draw_graph()
 
     def clear_history(self):
+        if self.native is not None:self.native.clear();return
         self.history.clear();self.frozen_history=[];self.graph_paused.set(False)
         self.draw_graph()
 
     def draw_graph(self):
+        if self.native is not None:self.native.graph();return
         canvas=self.graph;canvas.delete("all")
         view=self.graph_view.get();seconds=int(self.graph_range.get().split()[0])
         history=self.frozen_history if self.graph_paused.get() else self.history
         rows,series=preferences.graph_series(history,seconds,view)
         unit={"Position":"counts","Error":"counts","Speed":"counts/s","Load":"%"}[view]
-        self.graph_caption.set(view+" · "+unit+" · "+self.graph_range.get()+" · "+(", ".join(name for _,name,_ in series))+ (" · frozen" if self.graph_paused.get() else "")+(" · stale" if not self.connected or self.link_uncertain else ""))
+        duration=rows[-1][0]-rows[0][0] if len(rows)>1 else 0
+        cadence=" · {:.1f} host samples/s".format((len(rows)-1)/duration) if duration>0 else ""
+        self.graph_caption.set(view+" · "+unit+" · "+self.graph_range.get()+" · "+(", ".join(name for _,name,_ in series))+cadence+(" · frozen" if self.graph_paused.get() else "")+(" · stale" if not self.connected or self.link_uncertain or self.snapshot is None else ""))
         if len(rows)<2:
             canvas.create_text(12,12,text="Waiting for telemetry samples",fill="#b4c0ce",anchor="nw");return
         left,top=84,18;w=max(canvas.winfo_width()-left-18,1);h=max(canvas.winfo_height()-top-32,1)
@@ -1373,6 +2333,7 @@ class Studio:
             canvas.create_line(*points,fill=color,width=2)
 
     def export_csv(self):
+        if self.native is not None:self.native.export();return
         path = filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
         if path:
             try:
@@ -1381,6 +2342,11 @@ class Studio:
             except OSError as exc: self.message.set(str(exc))
 
     def close(self):
+        if self.native is not None:self.native.disconnect(exit_app=True);return
+        if self.factory_window is not None:
+            if not messagebox.askyesno("Exit","Closing Factory core does not stop motor motion. Continue?"):return
+            if not self.factory_window.factory_close():return
+        self.cancel_dashboard_press()
         if self.connected and not messagebox.askyesno("Exit", "Exiting does not stop ordinary motor motion. Continue?"):
             return
         if self.cal_active:self.stop_calibration()

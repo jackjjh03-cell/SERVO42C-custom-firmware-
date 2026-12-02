@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Export only the factory-layout application; never read or publish a board backup."""
+import argparse
+import hashlib
+import json
+import pathlib
+import sys
+
+LIMIT=0x7a00
+
+def encode(data):
+    if len(data)!=LIMIT: raise ValueError("Factory application must occupy exactly 0x7A00 bytes")
+    def record(address,kind,chunk):
+        b=bytes((len(chunk),))+address.to_bytes(2,"big")+bytes((kind,))+chunk
+        return ":"+(b+bytes((-sum(b)&255,))).hex().upper()
+    return "\n".join([record(i,0,data[i:i+16]) for i in range(0,LIMIT,16)]+[record(0,1,b"")])+"\n"
+
+def decode(text):
+    out=bytearray()
+    eof=False
+    for line in text.splitlines():
+        if eof or not line.startswith(":"):raise ValueError("Unexpected record")
+        r=bytes.fromhex(line[1:])
+        if len(r)<5 or len(r)!=r[0]+5 or sum(r)&255:raise ValueError("Bad HEX checksum or length")
+        a=int.from_bytes(r[1:3],"big")
+        if r[3]==0:
+            if a!=len(out) or a+r[0]>LIMIT:raise ValueError("Noncontiguous or reserved address")
+            out.extend(r[4:-1])
+        elif r[3]==1 and a==0 and r[0]==0:eof=True
+        else:raise ValueError("Unexpected HEX record type")
+    if not eof or len(out)!=LIMIT:raise ValueError("Incomplete application")
+    return bytes(out)
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("source",type=pathlib.Path,help="Pinned R02 source directory")
+    p.add_argument("elf",type=pathlib.Path)
+    p.add_argument("output",type=pathlib.Path)
+    p.add_argument("--upstream",required=True)
+    p.add_argument("--commit",required=True)
+    p.add_argument("--compiler-configuration",default="control-native-lto")
+    p.add_argument("--profiled-candidate",action="store_true",help="CI-qualified native trajectory candidate without travel limits")
+    a=p.parse_args()
+    sys.path.insert(0,str(a.source/"tools"))
+    from inspect_elf import read_application
+    image,extent=read_application(a.elf)
+    report=json.loads((a.elf.parent/"build_report.json").read_text())
+    digest=hashlib.sha256(image).hexdigest()
+    if digest!=report["application_sha256"] or extent!=report["loaded_extent_bytes"]:raise ValueError("ELF and build report mismatch")
+    hex_text=encode(image)
+    if decode(hex_text)!=image:raise ValueError("HEX roundtrip mismatch")
+    a.output.mkdir(parents=True,exist_ok=True)
+    path=a.output/"FACTORY-CORE-R02-application.hex"
+    path.write_text(hex_text,encoding="ascii")
+    manifest={"source_repository":"jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation","upstream_commit":a.upstream,
+              "integration_commit":a.commit,"application_sha256":digest,
+              "hex_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"application_extent":extent,
+              "application_limit":LIMIT,"reserved_start":LIMIT,"status":"Factory-derived R02 candidate; physical motor operation unverified"}
+    if a.profiled_candidate:
+        manifest.update(trajectory_profiles=True, travel_limits=False, compiler_configuration=a.compiler_configuration, control_model_parity=True)
+    (a.output/"FACTORY-CORE-BUILD.json").write_text(json.dumps(manifest,indent=2)+"\n")
+    print(json.dumps(manifest,indent=2))
+
+if __name__=="__main__":main()

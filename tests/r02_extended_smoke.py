@@ -1,0 +1,74 @@
+"""UI smoke with native extension mock; no hardware."""
+import tkinter as tk
+from tkinter import messagebox
+import time, pathlib,sys,tempfile
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
+from studio.app import Studio
+from test_studio_r02_extensions import Client
+class Port:
+    def __init__(self,events):self.events=events
+    def close(self):self.events.append("close")
+class Fake(Client):
+    def __init__(self):
+        super().__init__();self.events=[];self.port=Port(self.events);self.fail_stop=False
+    def stop_disable(self):
+        self.events.append("disable")
+        if self.fail_stop:raise IOError("test shutdown failure")
+        self.inhibited=True;self.gates=0;self.motion=0;self.lease=0
+    def release_inhibit(self,cancel):self.inhibited=False;self.gates=3
+    def select_mode(self,m):self.mode=m
+    def start_increment(self,*a):return 16
+
+def main():
+    root=tk.Tk();errors=[];root.report_callback_exception=lambda *a:errors.append(a)
+    c=Fake();messagebox.askyesno=lambda *a,**k:True
+    with tempfile.TemporaryDirectory() as folder:
+        a=Studio(root,preferences_path=pathlib.Path(folder)/'prefs.json',native_opener=lambda _:c);a.port.set('COM12');a.connect_native()
+        def wait(pred):
+            deadline=time.monotonic()+8
+            while not pred():
+                root.update();time.sleep(.01)
+                if errors:raise AssertionError(errors)
+                if time.monotonic()>deadline:raise AssertionError(a.message.get())
+        wait(lambda:a.native and a.native.live and a.native.future is None)
+        assert not c.writes
+        a.native.pages.open_console();root.update()
+        assert a.native.pages.console_window.winfo_exists() and not c.writes
+        a.native.pages.console_window.destroy()
+        a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
+        a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode()
+        assert not a.increment_row.winfo_manager()
+        assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()
+        assert [a.native.pages.setup_tabs.tab(t,'text') for t in a.native.pages.setup_tabs.tabs()]==['System','OPEN','FOC','UART']
+        a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
+        a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
+        assert c.writes[-1]==(0xf6,[129])
+        a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
+        a.native.pages.navigate('Calibration');root.update();a.native.start_calibration();wait(lambda:a.native.cal_busy)
+        assert c.state==1
+        c.state=4;wait(lambda:not a.native.cal_busy and a.native.live and a.native.future is None)
+        a.native.read_knots();wait(lambda:len(a.native.pages.knots)==200)
+        # Disconnect during active motion: shutdown must be verified before
+        # serial close; a failed shutdown must not silently drop the link.
+        a.native.pages.navigate('Dashboard');a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode()
+        a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
+        a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
+        c.fail_stop=True
+        messagebox.askyesno=lambda title,*args,**kwargs:title!="Shutdown not confirmed"
+        a.disconnect()
+        wait(lambda:a.native and not a.native.close_pending and a.native.future is None)
+        assert c.events[-1]=='disable' and 'close' not in c.events and c.gates==3
+        c.fail_stop=False;a.disconnect();wait(lambda:a.native is None)
+        assert c.events[-2:]==['disable','close'] and c.inhibited and not c.gates and not c.motion
+        # Simulate loss of controller power / cable: a failed shutdown may
+        # close only after explicit acknowledgement of independent cutoff.
+        c.events.clear();c.inhibited=False;c.gates=3;c.fail_stop=True
+        a.connect_native()
+        wait(lambda:a.native and a.native.live and a.native.future is None)
+        messagebox.askyesno=lambda *args,**kwargs:True
+        a.disconnect();wait(lambda:a.native is None)
+        assert c.events==['disable','close']
+        assert c.gates==3 # Never treat an unverified shutdown as a valid state
+        a.worker.shutdown(wait=True)
+    root.destroy();print('PASS: extended native Studio connection, jog, disable, calibration progress, knot readback and confirmed shutdown before disconnect.')
+if __name__=='__main__':main()

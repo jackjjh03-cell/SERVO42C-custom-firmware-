@@ -16,7 +16,8 @@ def pid_curve(values):
         nxt=max(-limit*q,min(limit*q,integral+ki*error))
         if abs(pd+nxt)<=limit*q or (pd+nxt>limit*q and error<0) or (pd+nxt<-limit*q and error>0):
             integral=nxt
-        if i>=130 and abs(error)<=deadband:
+        # Sample 130 still moves by 10 counts; it is not stationary.
+        if i>130 and abs(error)<=deadband:
             integral=0;pterm=iterm=dterm=out=0
         else:
             pterm=kp*error/q;iterm=integral/q;dterm=-kd*delta/q
@@ -34,14 +35,14 @@ BLOCKERS=(
     ("Sweep idle","Stop the current calibration sweep."),
     ("Output disabled","Disable motor output first."),
     ("Teaching inactive","Finish or cancel travel teaching."),
-    ("External enable","Studio releases setup inhibit when you start; physical EN must permit motion."),
+    ("External enable","Studio releases setup inhibit at Start. Select L/H for the physical signal or Hold to ignore it. Hold requires independent power stop."),
     ("Current feedback","ADC feedback is stale or invalid; investigate before moving."),
     ("Raw encoder","No valid raw encoder sample."),
     ("Control tick","Wait for a fresh position control tick."),
     ("Drive configured","Drive configuration is unavailable."),
     ("Settings loaded at boot","Older firmware requires saved settings before a sweep. Update MOTOR firmware to calibrate directly."),
     ("Travel limits off","Disable travel limits for the unloaded sweep."),
-    ("Latched faults","A fault other than encoder/reference prevents calibration."),
+    ("Latched faults","Inspect diagnostics. After healthy idle recovery, explicitly acknowledge a timing fault; other active faults must be resolved."),
     ("Pending faults","A pending fault prevents calibration."),
     ("Inhibit request","Disable output and resolve the inhibit before continuing."),
 )
@@ -100,9 +101,11 @@ def storage_blockers(status,run,program=False):
 
 def next_action(status,run):
     if not run["flags"]&4:
-        return "Current feedback unavailable. Copy full report before attempting motion."
+        return "Current feedback unavailable: check motor supply and Diagnostics before attempting motion."
     if status["faults"]&~72 or run["pending_fault"]:
         return "Controller fault. Disable output and copy full report."
+    if status.get("mode")==5 and run["flags"]&1 and not run["flags"]&8 and not status["faults"]:
+        return "OPEN output active; no calibrated position or travel protection. Keep the motor uncoupled."
     if not run["flags"]&8 or status["faults"]&8:
         return "Calibrated feedback unavailable. Open Calibrate motor to inspect readiness."
     if status["faults"]:
@@ -114,3 +117,20 @@ def next_action(status,run):
     if status["position_lost"] or (status.get("mode")!=0 and not run["flags"]&32):
         return "Position reference unconfirmed. Disable output and external EN, then set a known reference."
     return "Motor output off. Select the required mode and review limits before arming."
+
+def sweep_curves(samples):
+    """Unwrap measured raw samples and plot relative forward/reverse travel.
+    Normalize direction solely for display; no change to stored encoder data.
+    """
+    from .calibration import signed_delta
+    if not samples:return [],[]
+    if len(samples)>401:raise ValueError("Too many sweep samples")
+    direction=next((1 if signed_delta(a,b)>0 else -1 for a,b in zip(samples,samples[1:]) if signed_delta(a,b)),1)
+    total=0;forward=[];reverse=[]
+    for i,raw in enumerate(samples):
+        if i:total+=signed_delta(samples[i-1],raw)*direction
+        target=(i if i<=200 else 400-i)*360/200
+        point=(target,total*360/16384)
+        if i<=200:forward.append(point)
+        if i>=200:reverse.append(point)
+    return forward,reverse

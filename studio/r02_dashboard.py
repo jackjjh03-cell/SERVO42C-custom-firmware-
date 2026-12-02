@@ -1,0 +1,529 @@
+"""Stage 1: native R02 telemetry in the existing full Studio dashboard.
+
+No independent MOTOR requests, automatic output writes, or invented monitor
+fields. Worker owns the serial handle; Tk owns presentation. Keep the pinned
+application unmodified until the native communication path is tested.
+"""
+import csv
+import time
+import math
+from collections import deque
+from tkinter import filedialog, messagebox, ttk
+import tkinter as tk
+from tools.factory_core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
+from . import units
+from .r02_pages import NativePages
+from decimal import Decimal
+from threading import Event
+from . import r02_native as native
+
+STUDIO_BUILD = "Rework 2026.12.02-b"
+BASELINE = "5bbc5fc39a96fe07eeede938b9c59022ec342dda"
+# Missing optional telemetry is not evidence that the controller is offline.
+OPTIONAL_FIELDS = (1,2,4,5,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,32,33,38,40,41,42,43,44)
+LIVE_FIELDS = (0,3,4,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
+FLAG_FIELDS = (7,24,26,31,35)
+MODE_LABELS = ("OPEN","FOC","UART")
+MOTION_LABELS = ("Position","Velocity","Jog","Torque (raw)")
+
+
+def open_r02(device,baud=115200,address=0xe0):
+    import serial
+    if baud not in (9600,19200,25000,38400,57600,115200) or address not in range(0xe0,0xea):
+        raise ValueError("Unsupported factory UART settings")
+    port=serial.Serial(port=None,baudrate=baud,timeout=.5,write_timeout=.5)
+    try:
+        port.dtr=False;port.rts=False;port.port=device;port.open()
+        return FactoryClient(port,address=address,echo=None)
+    except Exception:
+        port.close()
+        raise
+
+
+def read_snapshot(client,full=False):
+    if not hasattr(client,"abi"):client.identify()
+    warnings=[]
+    try:ext=native.read_extension(client)
+    except (IOError,ValueError) as exc:
+        ext=None;warnings.append("Extended capabilities: "+str(exc))
+    if ext is not None:client.rework=True
+    guarded=bool(ext is not None or getattr(client,"abi",None) in (0x00010002,0x00010003,0x00010004,0x00010005))
+    # During the original blocking foreground calibration, never present the
+    # temporary gains/mode or ordinary enable state as a synchronized report.
+    if ext and ext['cal_state'] in (1,2,3):
+        return {"cal_busy":True,"extension":ext,"received":time.monotonic()}
+    fields=range(len(FIELDS)) if full else LIVE_FIELDS
+    data={i:client.query(i) for i in fields if i not in OPTIONAL_FIELDS}
+    def optional_status(name,selector):
+        try:
+            value=client.exchange(0x8d,[selector],4)
+            if value in (0,1):return value
+            warnings.append(name+" unavailable: "+hex(value))
+        except (IOError,ValueError) as exc:warnings.append(name+": "+str(exc))
+        return None
+    inhibit=optional_status("PC inhibit",0xfc) if guarded else None
+    owner=optional_status("PC ownership",0xfb) if guarded else None
+    storage=optional_status("Storage fault",0xf2) if guarded else None
+    if guarded:
+        try:calibration=client.calibration_fault()
+        except (IOError,ValueError) as exc:calibration=None;warnings.append("Calibration fault: "+str(exc))
+    else:calibration=None
+    # Unknown control state remains read-only, not a lost serial connection.
+    verified=guarded and all(v in (0,1) for v in (inhibit,owner,storage,calibration))
+    if not verified:warnings.append("Native control status incomplete; motion and writes unavailable")
+    invalid={FIELDS[i]:data[i] for i in FLAG_FIELDS if data[i] not in (0,1)}
+    if data[0] not in (0,1,2):invalid["Control mode"]=data[0]
+    if invalid:raise IOError("Invalid R02 readback: "+", ".join("{}={}".format(k,v) for k,v in invalid.items()))
+    for i in fields:
+        if i not in OPTIONAL_FIELDS:continue
+        try:data[i]=client.query(i)
+        except (IOError,ValueError) as exc:
+            data[i]=None;warnings.append(FIELDS[i]+": "+str(exc))
+    try:sample=client.encoder_sample(data[0])
+    except (IOError,ValueError) as exc:
+        sample=None;warnings.append("Encoder position: "+str(exc))
+    if client.query(0)!=data[0] or client.query(24)!=data[24]:
+        raise IOError("Native mode/output changed during snapshot; read again")
+    # A sweep can be queued between the first extension read and the normal
+    # report. Discard ordinary telemetry instead of presenting temporary
+    # calibration settings as a normal snapshot.
+    if ext:
+        final_state=client.exchange(0x8d,[0xf1],4)
+        if final_state in (1,2,3):
+            current=native.read_extension(client)
+            if current and current['cal_state'] in (1,2,3):
+                return {"cal_busy":True,"extension":current,"received":time.monotonic()}
+            raise IOError("Native calibration state changed during snapshot; read again")
+        if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
+    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"extension":ext,"warnings":warnings,"verified":verified}
+
+
+def position_text(count,unit,lead):
+    factor=units.scale(unit,lead)
+    return "{:,.0f} ct".format(count) if unit=="Counts" else "{:,.3f} {}".format(count*factor,{"Degrees":"°","Revolutions":"rev","Millimeters":"mm","Inches":"in"}[unit])
+
+
+class NativeDashboard:
+    def __init__(self,app,device,opener):
+        self.app=app;self.device=device;self.opener=opener
+        self.client=None;self.future=None;self.kind=None
+        self.live=None;self.cached=None;self.full={};self.last_error=""
+        self.disable_pending=False;self.close_pending=False;self.reopen=False;self.exit_app=False
+        self.next_poll=0;self.failures=0
+        self.previous=None;self.position=None;self.speed=None
+        self.history=deque(maxlen=1200);self.frozen=[]
+        self.start_time=time.monotonic()
+        self.cancel=Event();self.origin=None;self.target=None;self.first=True
+        self.velocity=None;self.cal_busy=False;self.hold_active=False
+        self.motion_choice=tk.StringVar(value="Position")
+        self.motion_selector=ttk.Frame(app.dashboard_motion)
+        ttk.Label(self.motion_selector,text="UART movement").pack(side="left")
+        self.motion_picker=ttk.Combobox(self.motion_selector,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=15)
+        self.motion_picker.pack(side="left",padx=4);self.motion_picker.bind("<<ComboboxSelected>>",lambda _:(self.hold_release(),self.controls()))
+        self.pages=NativePages(self)
+    def schedule(self,kind,work):
+        assert self.future is None
+        self.kind=kind;self.future=self.app.worker.submit(work)
+    def start(self):
+        a=self.app
+        a.snapshot=None;a.clear_history();a.graph_paused.set(False)
+        self.pages.navigate("Dashboard");self.controls()
+        a.native_report_button.pack(side="left",padx=4);a.native_save_button.pack(side="left",padx=4)
+        a.connection_text.set("CONNECTING R02")
+        self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.cancel.clear()
+        self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None # Never transfer previous-session readings.
+        a.message.set("Native R02 identification and readback — no motion or setting writes.")
+        def work():
+            self.client=self.opener(self.device)
+            return self.read_initial()
+        self.schedule("open",work)
+    def read_initial(self):
+        error=None
+        for attempt in range(3):
+            if self.cancel.is_set():raise IOError("Connection read cancelled")
+            try:return read_snapshot(self.client,True)
+            except (IOError,ValueError) as exc:
+                error=exc
+                if attempt<2:time.sleep(.15)
+        raise error
+    def ready(self):
+        if self.live is None or not self.live.get("verified") or self.cal_busy or self.future is not None or self.disable_pending or self.close_pending:return False
+        d=self.live["data"]
+        return not (self.live["storage"] or self.live["calibration"] or d[26] or d[39] or (d[0] and d[34])) and d[7]==1 and d[19]==65535
+    def selected_motion(self):
+        mode=MODE_LABELS.index(self.app.mode_choice.get()) if self.app.mode_choice.get() in MODE_LABELS else 1
+        return mode if mode<2 else 2+MOTION_LABELS.index(self.motion_choice.get())
+    def controls(self):
+        a=self.app;d=self.live["data"] if self.live else {}
+        online=self.live is not None and self.future is None and not self.disable_pending and not self.close_pending
+        disabled=online and self.live.get("verified") and not self.cal_busy and self.live["inhibit"]==1 and not d[24] and not d[25]
+        ready=self.ready()
+        selected=self.selected_motion()
+        calibrated=bool(d.get(35)==d.get(36)==d.get(37)==1 and d.get(34)==0)
+        extended=bool(self.live and self.live.get("extension"))
+        move=ready and calibrated and selected>=2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"]
+        a.mode_picker.configure(values=MODE_LABELS,state="readonly" if disabled else "disabled")
+        if not extended and self.motion_choice.get()!="Position":self.motion_choice.set("Position");selected=self.selected_motion()
+        if selected>=2:
+            if not self.motion_selector.winfo_manager():self.motion_selector.pack(fill="x",pady=3,before=a.dashboard_stop.master)
+            self.motion_picker.configure(values=MOTION_LABELS if extended else MOTION_LABELS[:1],state="readonly" if online and not self.hold_active and not d.get(25) else "disabled")
+        else:self.motion_selector.pack_forget()
+        a.apply_mode_button.configure(text="Apply & save",state="normal" if disabled and min(selected,2)!=d[0] else "disabled")
+        a.save_mode_button.configure(state="disabled")
+        a.save_mode_button.pack_forget()
+        a.dashboard_enable.configure(text="Enable motor",state="normal" if ready and disabled and min(selected,2)==d[0] and (not selected or calibrated) else "disabled")
+        for b in (a.dashboard_forward,a.dashboard_reverse):b.configure(state="normal" if move and (selected<3 or extended) else "disabled")
+        a.zero_button.configure(state="normal" if disabled and calibrated and self.position is not None else "disabled")
+        for mode,panel in a.motion_panels.items():
+            if selected==2 and mode==1:panel.grid()
+            else:panel.grid_remove()
+        for mode,buttons in a.motion_buttons.items():
+            for b in buttons:b.configure(state="normal" if move and mode==1 else "disabled")
+        if selected==2:
+            if not a.increment_row.winfo_manager():a.increment_row.pack(fill="x",pady=(0,5),before=a.motion_panels[1].master)
+            a.increment_picker.configure(values=(("Hold",) if extended else ())+ ("1","5","10","25","50","100","200"),state="readonly" if selected==2 and online and not d.get(25) else "disabled")
+            if a.step_increment.get()=="Hold" and not extended:a.step_increment.set("10")
+        else:a.increment_row.pack_forget()
+        a.arm_button.configure(state="disabled");a.motor_current_picker.configure(state="disabled")
+        a.dashboard_stop.configure(state="normal" if self.client is not None and not self.close_pending else "disabled")
+        hints=("External STEP/DIR; native EN mode applies.","External STEP/DIR; native EN mode applies.","Finite moves with native profiles. Set zero for absolute moves.","Continuous velocity; controller stops on lease expiry or Disable.","Timed jog; controller stops on lease expiry.","Experimental bounded raw torque request; not calibrated N·m. Direction buttons apply the demand.")
+        a.dashboard_hint.set("Disable before mode/settings changes. "+hints[selected])
+        self.pages.native_motion_controls(selected,extended,move)
+        self.pages.controls(online,disabled,ready)
+    def action(self,kind,fn,confirm=None,full=False):
+        a=self.app
+        if self.client is None or self.live is None or (not self.live.get("verified") and kind not in ("Diagnostic read","Read settings")) or self.cal_busy or self.future is not None or self.close_pending or self.disable_pending:
+            a.message.set("Controller busy or link unknown. Disable remains available.");return False
+        if confirm and not messagebox.askyesno("Confirm "+kind,confirm,parent=a.root):return False
+        self.cancel.clear()
+        def work():
+            value=fn(self.client)
+            result=read_snapshot(self.client,full)
+            result["action_value"]=value
+            return result
+        self.schedule(kind,work);self.controls();a.message.set(kind+" requested…");return True
+    def apply_mode(self):
+        mode=MODE_LABELS.index(self.app.mode_choice.get())
+        profiles={k:dict(v) for k,v in self.pages.mode_profiles.items()}
+        location=self.pages.mode_file
+        target=MODE_LABELS[mode]
+        detail=" Restore its saved PC profile." if target in profiles else " No saved target profile; existing shared values will remain."
+        self.action("Mode",lambda c:self.pages.switch_mode(c,mode,profiles,location,self.cancel),"Switch to "+target+" while output is inhibited?"+detail+" The current mode is captured if not already saved.",True)
+    def enable(self):
+        if not self.ready():return
+        mode=MODE_LABELS.index(self.app.mode_choice.get())
+        def work(c):
+            if c.identify()!=mode:raise ValueError("Apply the selected mode first")
+            return c.release_inhibit(self.cancel)
+        self.action("Enable",work,"Confirm safe clearance, appropriate current and an independent power cutoff. Enable motor? External EN may be ignored in Hold.")
+    def ack(self):
+        self.action("Acknowledge fault",lambda c:c.acknowledge_stall())
+    def zero(self):
+        if self.live is None or not self.live["inhibit"] or self.live["data"][24] or self.position is None:return
+        if not messagebox.askyesno("Set local zero","Set Studio's session-relative position zero? This does not change the factory calibration or flash.",parent=self.app.root):return
+        self.origin=self.position;self.target=None;self.units()
+    def move(self,degrees,target=None):
+        try:
+            value=Decimal(str(degrees))
+            if not value.is_finite() or not 0<abs(value)<=360:raise ValueError("Finite increments must be nonzero and no more than one revolution")
+            speed,profile=self.pages.motion_values()
+        except (ValueError,ArithmeticError) as exc:self.app.message.set(str(exc));return
+        def work(c):
+            # Native finite dispatch verifies ownership, calibration, protection, idle and output before writing.
+            count=c.start_increment(value,speed,profile,self.cancel)
+            return (str(value),count,target)
+        self.action("Move",work)
+    def move_steps(self,direction):
+        selected=self.selected_motion()
+        if selected<2:return
+        if selected>=3:
+            self.start_leased(selected,direction);return
+        if self.app.step_increment.get()=="Hold":return
+        try:
+            steps=int(self.app.step_increment.get());geom=self.live["data"][11]
+            if geom not in (25,50) or steps<1:raise ValueError("Invalid geometry or step count")
+            degrees=Decimal(direction*steps*360)/Decimal(geom*8)
+        except (ValueError,TypeError,KeyError) as exc:self.app.message.set(str(exc));return
+        self.move(degrees)
+    def hold_press(self,direction):
+        a=self.app
+        if a.mode_choice.get()!=MODE_LABELS[2] or self.motion_choice.get()!="Position" or a.step_increment.get()!='Hold':return None
+        if self.hold_active or not self.ready():return 'break'
+        self.hold_active=True
+        if not self.start_leased(3,direction,hold=True):self.hold_active=False
+        return 'break'
+    def hold_release(self):
+        if self.hold_active:
+            self.hold_active=False;self.disable();return 'break'
+        if self.app.mode_choice.get()==MODE_LABELS[2] and self.motion_choice.get()=="Position" and self.app.step_increment.get()=='Hold':return 'break'
+        return None
+    def start_leased(self,selected,direction,hold=False):
+        try:
+            torque=selected==5;speed=int(self.app.torque.get() if torque else self.pages.speed.get())
+            ticks=2000 if selected==3 else int(self.app.lease.get())
+            if not 1<=ticks<=2000 or not 1<=speed<=(1000 if torque else 127):raise ValueError("Check native speed/demand and lease ticks")
+        except ValueError as exc:self.app.message.set(str(exc));return False
+        def work(c):
+            native.leased_motion(c,speed,ticks,direction,torque,self.cancel)
+            return (speed,direction) if selected==3 else None
+        return self.action("Velocity" if selected==3 else "Jog" if selected==4 else "Raw torque",work,None if hold else "Confirm unloaded motor and independent cutoff. Native motion will energize and move the shaft. Proceed?")
+    def start_calibration(self):
+        self.action("Calibration",lambda c:native.start_calibration(c,self.cancel),"Run the native full-revolution calibration sweep and rewrite this board's LUT? Uncouple the shaft; the native sweep deliberately energizes it even with ordinary motion inhibited. Keep an independent power cutoff. No other settings will be written.")
+    def read_knots(self):
+        self.action("Read knots",lambda c:native.read_knots(c,self.cancel))
+    def absolute_move(self):
+        a=self.app
+        if self.origin is None or self.position is None:
+            a.message.set("Disable and set a local zero first.");return
+        try:
+            target=units.command_counts(a.position.get(),a.motion_unit.get(),a.travel_per_rev.get())
+            delta=target-(self.position-self.origin)
+        except ValueError as exc:a.message.set(str(exc));return
+        if not delta:a.message.set("Already at the requested local coordinate.");return
+        # Fresh encoder read on the serial worker, rather than moving by a stale GUI sample.
+        origin=self.origin
+        try:speed,profile=self.pages.motion_values()
+        except ValueError as exc:a.message.set(str(exc));return
+        def work(c):
+            sample=c.encoder_sample(c.identify())
+            if sample is None:raise IOError('No valid fresh encoder position')
+            angle=Decimal(target-(signed_delta48(sample[1],0)-origin))*360/65536
+            if not angle:return ("0",0,target)
+            if abs(angle)>360:raise ValueError('Absolute move exceeds one revolution; split the command')
+            return (str(angle),c.start_increment(angle,speed,profile,self.cancel),target)
+        self.action("Move",work)
+    def units(self):
+        a=self.app
+        for var in a.metric_vars:var.set("—")
+        if self.live is None:return
+        if self.position is not None:
+            try:a.metric_vars[0].set(position_text(self.position-(self.origin or 0),a.display_unit.get(),a.travel_per_rev.get()))
+            except ValueError as exc:a.unit_text.set(str(exc))
+        if self.target is not None:
+            try:a.metric_vars[1].set(position_text(self.target,a.display_unit.get(),a.travel_per_rev.get()))
+            except ValueError:pass
+        if self.speed is not None:a.metric_vars[3].set("{:.1f} RPM".format(self.speed*60/65536))
+        if self.position is not None and self.live["data"][27] is not None:a.metric_vars[2].set(position_text(signed32(self.live["data"][27]),"Counts",""))
+    def render(self,result):
+        a=self.app
+        if result.get('cal_busy'):
+            self.cal_busy=True;self.pages.knots=[];self.pages.draw_knots();self.live=None;self.previous=None;self.position=self.speed=None;self.origin=self.target=None
+            self.failures=0;self.next_poll=time.monotonic()+.4
+            ext=result['extension'];a.connection_text.set('R02 CALIBRATING');a.setup_state.set('Native calibration in progress')
+            a.setup_detail.set('Sweep {}/400; gate bits {}. Disable cancels before commit; independent stop remains essential.'.format(ext['cal_progress'],ext['gates']))
+            self.pages.cal_info.set(a.setup_detail.get());self.pages.cal_progress.set(ext['cal_progress']);self.controls();self.units();self.graph();return
+        was_cal=self.cal_busy;self.cal_busy=False
+        data=result["data"];self.full.update(data);self.live=result;self.cached=result
+        if was_cal or self.kind=="Mode":self.origin=self.target=None
+        if self.kind=="Velocity" and not self.cancel.is_set():self.velocity=result.get("action_value")
+        if self.velocity and (data[25]!=1 or result['inhibit'] or not data[24]):self.velocity=None
+        self.failures=0;self.next_poll=time.monotonic()+.5
+        a.connection_text.set("CONNECTED" if result.get("verified") else "CONNECTED · READ ONLY")
+        if result.get("warnings"):
+            self.last_error="; ".join(result["warnings"])
+            a.message.set("Connected; optional readback unavailable: "+result["warnings"][0])
+        selected=MODE_LABELS.index(a.mode_choice.get()) if a.mode_choice.get() in MODE_LABELS else -1
+        if self.first or self.kind=="Mode" and min(selected,2)!=data[0] or data[24] and min(selected,2)!=data[0]:
+            a.mode_choice.set(MODE_LABELS[data[0]]);self.first=False
+        a.active_mode.set("Controller mode: "+MODE_LABELS[data[0]])
+        faults=[]
+        if data[26]:faults.append("Stall")
+        if data[34]:faults.append("Encoder status "+str(data[34]))
+        if result["calibration"]:faults.append("Calibration failed")
+        if result["storage"]:faults.append("Flash/storage fault")
+        if data[39]:faults.append("Startup state "+str(data[39]))
+        a.setup_state.set(" / ".join(faults) if faults else "Output "+("enabled" if data[24] else "disabled (readback)"))
+        a.setup_detail.set("PC inhibit: {} | Protection: {} | Current command: {}".format("unknown" if result["inhibit"] is None else "active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
+        a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC feedback raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43])))
+        a.workspace_status.set("FAULT / CHECK OUTPUT" if faults else "Motor energized" if data[24] else "Output disabled")
+        a.status_text.set(a.setup_state.get()+"\n"+a.setup_detail.get()+"\n"+a.telemetry_text.get())
+        sample=result["sample"];self.position=None;self.speed=None
+        if sample is not None:
+            stamp,raw=sample
+            self.position=signed_delta48(raw,0)
+            if self.previous is not None and self.previous[2]==data[0]:
+                dt=stamp-self.previous[0]
+                if 0<dt<4:self.speed=signed_delta48(raw,self.previous[1])/dt
+            self.previous=(stamp,raw,data[0])
+            self.history.append((stamp-self.start_time,self.position,signed32(data[27]) if data[27] is not None else None,self.speed))
+        else:self.previous=None
+        a.encoder_dial.delete("all")
+        a.encoder_dial.create_oval(7,7,71,71,outline="#718198",width=2)
+        if sample is not None:
+            angle=(self.position%65536)*2*math.pi/65536
+            a.encoder_dial.create_line(39,39,39+25*math.sin(angle),39-25*math.cos(angle),fill="#66bdf7",width=3)
+        a.unit_text.set("Native encoder position. Speed estimated from host sample timing; unavailable values are blank.")
+        if self.kind=="Move":
+            angle,count,self.target=result["action_value"]
+            a.message.set("Native move accepted: "+str(count)+" pulses; physical position still monitored.")
+        self.pages.render(result,self.kind);self.units();self.controls();self.graph()
+    def unknown(self,exc):
+        a=self.app;self.last_error=str(exc);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
+        self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
+        a.connection_text.set("SERIAL LINK UNKNOWN");a.setup_state.set("Controller state unknown")
+        self.hold_active=False
+        a.setup_detail.set("Use independent stop if necessary. "+str(exc))
+        a.telemetry_text.set("No valid current snapshot.")
+        a.workspace_status.set("LINK UNKNOWN")
+        a.message.set("Native read failed: "+str(exc)+". No write automatically retried.")
+        a.encoder_dial.delete("all");self.units();self.controls();self.graph()
+    def disable(self):
+        if self.client is None or self.close_pending:
+            self.app.message.set("No active R02 serial session. Use independent hardware stop.");return
+        self.cancel.set();self.velocity=None;self.hold_active=False;self.disable_pending=True
+        self.app.message.set("Disable queued after current serial transaction. Use independent stop for immediate cutoff.")
+    def reconnect(self):
+        if self.future is not None and self.kind=="open":return
+        if self.live is not None:
+            self.app.message.set("Already connected to native R02.");return
+        if self.client is not None and self.future is None and not self.close_pending and not self.disable_pending and self.cached is None:
+            self.cancel.clear();self.failures=0
+            self.schedule("open",self.read_initial);return
+        # Reconnect uses the same confirmed shutdown path as disconnect;
+        # it cannot skip a pending Disable or silently close an owned session.
+        self.disconnect()
+        if self.close_pending:self.reopen=True
+    def disconnect(self,exit_app=False):
+        if self.close_pending:return
+        # Explicitly stop a PC-owned active session before closing its port.
+        # A read-only connection to standalone factory operation must never
+        # silently take ownership, stop external STEP/DIR, or write settings.
+        known=self.live or self.cached
+        owned=bool(known and known["owner"])
+        active=bool(self.live is None or self.cal_busy or self.future is not None or
+                    (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
+        disabling=self.future is not None and self.kind=="disable"
+        stop_first=self.disable_pending or disabling or (owned and active)
+        if self.client is not None:
+            if stop_first:
+                if not messagebox.askyesno("Disconnect R02","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
+            elif self.live is None or self.live["data"][24]:
+                if not messagebox.askyesno("Disconnect R02","Standalone motor operation may continue. Disconnect without taking control?",parent=self.app.root):return
+        self.cancel.set();self.velocity=None;self.hold_active=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
+        if stop_first and self.client is not None and not disabling:
+            self.disable_pending=True
+            self.app.message.set("Disabling output before disconnect. Independent stop remains available.")
+        self.controls()
+    def pump(self):
+        if self.future is not None:
+            if not self.future.done():return
+            f=self.future;kind=self.kind;self.future=None
+            try:
+                result=f.result()
+                if kind=="close":
+                    if self.reopen:
+                        self.close_pending=False;self.reopen=False;self.start();return
+                    self.finish();return
+                self.render(result)
+                if kind=="open" and not result.get("warnings"):self.app.message.set("Connected to "+STUDIO_BUILD+". No writes sent.")
+                if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
+                elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
+                elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
+                elif kind not in ("open","poll","Move"):self.app.message.set(kind+" completed; native readback refreshed.")
+            except Exception as exc:
+                self.unknown(exc)
+                if kind=="close":
+                    self.finish();return
+                if kind=="open":self.app.message.set("Initial read failed: "+str(exc)+". If no reply, verify onboard UartBaud is not Disabled and match UartAddr. Copy R02 report.")
+                if kind=="disable" and self.close_pending:
+                    # A broken cable or powered-off board cannot acknowledge.
+                    # Do not trap the operator in an unusable COM session.
+                    # The operator must explicitly confirm independent power
+                    # removal; this is NOT a verified motor shutdown.
+                    close_anyway=messagebox.askyesno(
+                        "Shutdown not confirmed",
+                        "The controller did not confirm output shutdown. Use independent hardware power removal. Have you independently removed motor power, and do you want to close this serial connection anyway?",
+                        default="no",parent=self.app.root)
+                    if not close_anyway:
+                        self.close_pending=False;self.exit_app=False;self.reopen=False
+                        self.app.message.set("Shutdown not confirmed; disconnect cancelled. Use independent stop and retry Disable.")
+                        self.controls();return
+                    self.app.message.set("Closing serial connection after operator-confirmed power removal; motor shutdown not verified.")
+                    self.disable_pending=False
+        # A queued explicit shutdown takes priority over port closure.
+        if self.client is not None and self.disable_pending:
+            self.disable_pending=False
+            def stop():
+                # During calibration the logical drive flag remains zero even
+                # while the sweep gates are open. Check physical gate bits too.
+                self.client.stop_disable()
+                result=read_snapshot(self.client)
+                ext=result.get('extension')
+                if ext and ext['gates']:raise IOError('PWM gate shutdown not confirmed')
+                if not result.get('cal_busy') and (not result["inhibit"] or result["data"][24]):
+                    raise IOError("Output disable not confirmed")
+                return result
+            self.schedule("disable",stop);return
+        if self.close_pending:
+            def close():
+                c=self.client;self.client=None
+                if c is not None:c.port.close()
+            self.schedule("close",close);return
+        if self.client is None:return
+        if time.monotonic()>=self.next_poll and self.failures<3:
+            velocity=self.velocity
+            def poll():
+                if velocity is not None:native.renew(self.client,*velocity,self.cancel)
+                return read_snapshot(self.client,full=self.cal_busy or self.first)
+            self.schedule("poll",poll)
+    def finish(self):
+        a=self.app;self.pages.close();a.native=None
+        a.mode_picker.configure(values=__import__("studio.presentation",fromlist=["MODE_LABELS"]).MODE_LABELS)
+        a.apply_mode_button.configure(text="Apply")
+        a.save_mode_button.pack(side="left",padx=4,after=a.apply_mode_button)
+        a.increment_picker.configure(values=("Hold","1","5","10","25","50","100","200"))
+        a.native_report_button.pack_forget();a.native_save_button.pack_forget()
+        a.on_disconnected(None);a.message.set("Disconnected from R02; motor state not inferred.")
+        if self.exit_app:a.close()
+    def graph(self):
+        a=self.app;cv=a.graph;cv.delete("all")
+        view=a.graph_view.get();col={"Position":1,"Error":2,"Speed":3}.get(view)
+        history=self.frozen if a.graph_paused.get() else list(self.history)
+        seconds=int(a.graph_range.get().split()[0])
+        rows=[] if col is None or not history else [r for r in history if r[col] is not None and r[0]>=history[-1][0]-seconds]
+        a.graph_caption.set("Native R02 "+view+(" · stale" if self.live is None else "")+(" · frozen" if a.graph_paused.get() else ""))
+        if len(rows)<2:
+            cv.create_text(12,12,text="Load percentage not available from native R02" if col is None else "Waiting for native telemetry",fill="#b4c0ce",anchor="nw");return
+        left,top=84,18;w=max(cv.winfo_width()-left-18,1);h=max(cv.winfo_height()-top-32,1)
+        lo=min(r[col] for r in rows);hi=max(r[col] for r in rows)
+        if lo==hi:lo-=1;hi+=1
+        for i in range(5):
+            y=top+h*i/4;cv.create_line(left,y,left+w,y,fill="#303844")
+            cv.create_text(left-6,y,text="{:.5g}".format(hi-(hi-lo)*i/4),fill="#b4c0ce",anchor="e")
+        start=rows[-1][0]-seconds
+        cv.create_line(*[v for r in rows for v in (left+w*(r[0]-start)/seconds,top+h*(hi-r[col])/(hi-lo))],fill="#66bdf7",width=2)
+    def freeze(self):
+        if self.app.graph_paused.get():self.frozen=list(self.history)
+        self.graph()
+    def clear(self):
+        self.history.clear();self.frozen=[];self.previous=None;self.graph()
+    def report(self,save=False):
+        a=self.app
+        lines=["Studio "+STUDIO_BUILD+" | hardware-rework", "Native R02 / pinned foundation "+BASELINE+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / "+str(getattr(getattr(self.client,"port",None),"baudrate","unknown"))+" baud / address "+format(getattr(self.client,"address",0xe0),"02X"),"Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
+        lines.extend(FIELDS[i]+": "+show(i,v) for i,v in sorted(self.full.items()))
+        if self.cached:
+            lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"])))
+        if self.client is not None and hasattr(self.client,"traffic_text"):
+            lines.extend(("", "Recent native writes and errors (bounded history):",self.client.traffic_text(),
+                          "", "Last 40 raw traffic records:", "\n".join(self.client.traffic_text(True).splitlines()[-40:])))
+        report="\n".join(lines)
+        if save:
+            path=filedialog.asksaveasfilename(defaultextension=".txt",initialfile="R02-report.txt",filetypes=[("Text","*.txt")])
+            if path:
+                try:
+                    with open(path,"w",encoding="utf-8") as f:f.write(report+"\n")
+                except OSError as exc:a.message.set(str(exc));return
+            else:return
+        else:a.root.clipboard_clear();a.root.clipboard_append(report)
+        a.message.set("Cached native R02 report "+("saved." if save else "copied."))
+    def export(self):
+        path=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
+        if path:
+            try:
+                with open(path,"w",newline="",encoding="utf-8") as f:
+                    writer=csv.writer(f);writer.writerow(("elapsed_s","encoder_counts","native_position_error_counts","estimated_speed_counts_s"));writer.writerows(self.history)
+            except OSError as exc:self.app.message.set(str(exc))
+
+
+def signed32(value):
+    return value-(1<<32) if value&(1<<31) else value
