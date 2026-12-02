@@ -16,7 +16,7 @@ class NativePages:
     def __init__(self,session):
         self.s=session;self.a=session.app
         self.frames={};self.fields={};self.editors=[];self.writes=[];self.baseline=None;self.system_baseline=None;self.recommendation=None
-        self.speed=self.a.rate;self.speed.set("1");self.curve=tk.StringVar(value="Trapezoid");self.ramp=tk.StringVar(value="6")
+        self.speed=self.a.rate;self.speed.set("1");self.curve=tk.StringVar(value=self.a.ui_preferences["curve"]);self.ramp=tk.StringVar(value=self.a.ui_preferences["ramp"])
         self.profile_info=tk.StringVar(value="Motion uses native pulses per auxiliary tick; RPM depends on microsteps and actual timing.")
         self.cal_info=tk.StringVar(value="Calibration not inspected")
         self.phase_info=tk.StringVar(value="No native phase feedback")
@@ -174,13 +174,18 @@ class NativePages:
         pick.pack(side="left",padx=4);pick.bind("<<ComboboxSelected>>",lambda _:(a.position.set(""),a.update_units()))
         ttk.Label(displaybar,text="Travel / rev (mm)").pack(side="left",padx=(6,2))
         ttk.Entry(displaybar,textvariable=a.travel_per_rev,width=9).pack(side="left")
+        ttk.Label(displaybar,text="Y scale").pack(side="left",padx=(10,2))
+        scaling=ttk.Combobox(displaybar,textvariable=a.graph_scale,values=("Auto","Include zero"),state="readonly",width=12)
+        scaling.pack(side="left",padx=3);scaling.bind("<<ComboboxSelected>>",lambda _:session.graph())
         self.trace_caption=tk.StringVar(value="Waiting for samples")
+        self.trace_stats=tk.StringVar(value="No samples in this window.")
         ttk.Label(trace,textvariable=self.trace_caption,wraplength=680).pack(anchor="w",pady=4)
         self.trace_canvas=tk.Canvas(trace,background="#151a21",highlightthickness=0,height=300)
         self.trace_canvas.pack(fill="both",expand=True)
         self.trace_canvas.bind("<Configure>",lambda _:session.graph())
         self.trace_canvas.bind("<Map>",lambda _:session.graph())
-        ttk.Label(trace,text="Host-sampled data, not control-loop oscilloscope traces. Missing samples are shown as gaps. Position units are shared with the dashboard. Demand and ADC feedback are raw, not calibrated torque or current.",wraplength=680).pack(anchor="w",pady=6)
+        ttk.Label(trace,textvariable=self.trace_stats,wraplength=680,justify="left").pack(fill="x",anchor="w",pady=4)
+        ttk.Label(trace,text="Hover over the trace to inspect recorded samples; Freeze holds the view. Statistics cover the selected time window. Native host-sampled feedback, not an oscilloscope. Raw demand and ADC values are not calibrated torque or current.",wraplength=680).pack(anchor="w",pady=6)
         ttk.Button(trace,text="Back to dashboard",command=lambda:self.navigate("Dashboard")).pack(anchor="w")
         tune=self.frames["PID tuning"]
         ttk.Label(tune,text="Native PID tuning (Q9)",style="Heading.TLabel").pack(anchor="w")

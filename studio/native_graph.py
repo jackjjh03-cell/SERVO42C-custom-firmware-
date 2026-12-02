@@ -2,7 +2,8 @@
 
 No interpolated feedback, fake load percentage or control-rate claims.
 """
-from statistics import median
+from statistics import median, mean
+from bisect import bisect_left
 from .units import scale
 from .preferences import NATIVE_GRAPH_VIEWS as VIEWS
 
@@ -53,7 +54,52 @@ def caption(rows,series,label):
         latest.append(name+" "+("—" if values[-1] is None else "{:.5g}".format(values[-1])))
     return label+cadence+(" · "+" | ".join(latest) if latest else " · no data")
 
-def draw(canvas,rows,series,label,seconds):
+def statistics(series):
+    result=[]
+    for name,_,values in series:
+        valid=[v for v in values if v is not None]
+        if valid:result.append((name,len(valid),min(valid),max(valid),mean(valid),max(valid)-min(valid)))
+    return result
+
+def statistics_text(series):
+    return "\n".join("{}: min {:.5g} | max {:.5g} | mean {:.5g} | p-p {:.5g} (n={})".format(name,lo,hi,avg,pp,n)
+        for name,n,lo,hi,avg,pp in statistics(series)) or "No samples in this window."
+
+def nearest_sample(rows,stamp):
+    if not rows or stamp<rows[0][0] or stamp>rows[-1][0]:return None
+    stamps=[r[0] for r in rows]
+    i=bisect_left(stamps,stamp)
+    if i==0:return 0
+    if i==len(rows):return i-1
+    return i-1 if stamp-stamps[i-1]<=stamps[i]-stamp else i
+
+def cursor(canvas,event):
+    view=getattr(canvas,"trace_view",None)
+    canvas.delete("cursor")
+    if view is None:return
+    rows,series,start,end,left,top,w,h,lo,hi=view
+    if not (left<=event.x<=left+w and top<=event.y<=top+h):return
+    i=nearest_sample(rows,start+(event.x-left)*(end-start)/w)
+    if i is None:return
+    stamp=rows[i][0]
+    x=left+w*(stamp-start)/(end-start)
+    canvas.create_line(x,top,x,top+h,fill="#aebccc",dash=(3,3),tags="cursor")
+    lines=["{:.3f} s from latest".format(stamp-end)]
+    for name,color,values in series:
+        v=values[i]
+        lines.append(name+": "+("—" if v is None else "{:.6g}".format(v)))
+        if v is not None:
+            y=top+h*(hi-v)/(hi-lo)
+            canvas.create_oval(x-3,y-3,x+3,y+3,fill=color,outline=color,tags="cursor")
+    anchor="nw" if x<left+w/2 else "ne"
+    item=canvas.create_text(x+(8 if anchor=="nw" else -8),top+8,text="\n".join(lines),anchor=anchor,fill="#f1f5f9",tags="cursor")
+    bounds=canvas.bbox(item)
+    if bounds:
+        rect=canvas.create_rectangle(bounds[0]-5,bounds[1]-4,bounds[2]+5,bounds[3]+4,fill="#28313d",outline="#718198",tags="cursor")
+        canvas.tag_lower(rect,item)
+
+def draw(canvas,rows,series,label,seconds,scale_mode="Auto"):
+    canvas.trace_view=None
     canvas.delete("all")
     if not rows or not series:
         canvas.create_text(12,12,text="No valid samples for "+label,fill="#b4c0ce",anchor="nw");return
@@ -65,11 +111,12 @@ def draw(canvas,rows,series,label,seconds):
     lo,hi=min(values),max(values)
     if label.startswith("Electrical phase"):lo,hi=0,1023
     else:
-        if label.startswith(("Speed","Following error","Drive demand")):lo=min(lo,0);hi=max(hi,0)
+        if scale_mode=="Include zero":lo=min(lo,0);hi=max(hi,0)
         pad=max((hi-lo)*.08,1e-6 if "Position (" in label else .01)
         if hi==lo:pad=max(abs(hi)*.02,1 if "raw" in label else .01)
         lo-=pad;hi+=pad
     end=rows[-1][0];start=end-seconds
+    canvas.trace_view=(rows,series,start,end,left,top,w,h,lo,hi)
     def xy(stamp,value):return left+w*(stamp-start)/seconds,top+h*(hi-value)/(hi-lo)
     for i in range(5):
         y=top+h*i/4;value=hi-(hi-lo)*i/4

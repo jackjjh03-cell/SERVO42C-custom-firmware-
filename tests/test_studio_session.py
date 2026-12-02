@@ -56,6 +56,10 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(pref.validate({"baud":"25000","address":"E9","graph_view":"Current feedback"})["baud"],"25000")
             self.assertEqual(pref.validate({"baud":"25000","address":"E9","graph_view":"Current feedback"})["address"],"E9")
             self.assertEqual(pref.validate({"baud":"wrong","address":"FF"})["baud"],"115200")
+            values={"display_unit":"Millimeters","travel_per_rev":"8","window_width":900,"window_height":600,"graph_scale":"Include zero","curve":"S-curve","ramp":"3","increment":"25","torque":900}
+            pref.save(location,values)
+            self.assertEqual(pref.load(location),dict(pref.DEFAULTS,**{k:v for k,v in values.items() if k!="torque"}))
+            self.assertEqual(pref.validate({"travel_per_rev":"nan","window_width":-1}),pref.DEFAULTS)
             location.write_text('{',encoding='utf-8');self.assertEqual(pref.load(location),pref.DEFAULTS)
             self.assertEqual(pref.validate({'graph_view':'bad','port':'\n'}),pref.DEFAULTS)
     def test_graph_time_and_units(self):

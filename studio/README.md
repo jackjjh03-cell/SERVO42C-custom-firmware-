@@ -36,7 +36,7 @@ OPEN and FOC are for external STEP/DIR control. In UART mode, select how you wan
 
 With output disabled, use **Set local zero** before entering an absolute target. Position units and travel per revolution are shared between the move input and the graphs. Finite moves are limited to one revolution per command. Select speed, motion profile and ramp on the Dashboard, alongside the Position controls. Speed is currently entered in pulses per native tick and timed jog duration in native ticks. Releasing a held direction button disables output.
 
-The Dashboard and Live graphs page share the same history and controls. Graphs show position, following error, estimated speed in RPM, raw drive demand, both raw ADC feedback channels and electrical phase. Position follows the chosen display units, and an accepted absolute move shows its requested target. OPEN still shows available raw feedback without inventing encoder position or load. Freeze, clear, select a time window or export the native samples to CSV.
+The Dashboard and Live graphs page share the same history and controls. Graphs show position, following error, estimated speed in RPM, raw drive demand, both raw ADC feedback channels and electrical phase. Position follows the chosen display units, and an accepted absolute move shows its requested target. OPEN still shows available raw feedback without inventing encoder position or load. Freeze, clear, select a time window or export the native samples to CSV. Hover over a graph to inspect recorded values. The expanded graph page shows min/max, mean and peak-to-peak statistics for the window and offers automatic or zero-inclusive Y scaling. Display units, travel per revolution, graph preferences, window size, movement increment and finite profile shape are remembered. Motion speed, duration and torque demand start at conservative defaults; no motion resumes automatically. Check travel per revolution if changing the mechanical setup.
 
 ## Motor setup
 
@@ -71,7 +71,7 @@ Studio runs short forward and reverse trials in UART mode and suggests gains bas
 
 The Diagnostics page shows native controller readings and serial traffic. You can copy or save a report, inspect individual read-only commands in the serial console and export available samples to CSV.
 
-If Studio cannot connect, check that the controller has finished starting up and calibrating, verify the UART wiring and signal levels, and confirm the baud rate and address. Copy the diagnostic report if the problem continues.
+If Studio cannot connect, check that the controller has finished starting up and calibrating, verify the UART wiring and signal levels, and confirm the baud rate and address. Connection errors provide specific checks for the port, wiring, baud, address and packet integrity. The workspace indicates moving, enabled, inhibited, waiting for EN, calibration or unknown control state. An activity indicator shows when a requested operation is running; calibration retains its native sweep progress. Copy the diagnostic report if the problem continues.
 
 The offline recovery tool can combine a verified application with two matching full backups from the same board, preserving the original reserved flash region. It does not flash the controller.
 

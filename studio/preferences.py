@@ -2,10 +2,13 @@
 import json
 import os
 from pathlib import Path
+from . import units
 
 RANGES = ('10 s', '30 s', '60 s', '120 s', '300 s')
 VIEWS = ('Position', 'Error', 'Speed', 'Load')
-DEFAULTS = {'port':'COM3', 'baud':'115200', 'address':'E0', 'graph_range':'60 s', 'graph_view':'Position'}
+DEFAULTS = {'port':'COM3', 'baud':'115200', 'address':'E0', 'graph_range':'60 s', 'graph_view':'Position','graph_scale':'Auto',
+            'display_unit':'Revolutions','travel_per_rev':'','window_width':1160,'window_height':800,
+            'curve':'Trapezoid','ramp':'6','increment':'10'}
 NATIVE_GRAPH_VIEWS = ('Position','Error','Speed','Drive demand','Current feedback','Electrical phase')
 
 
@@ -25,6 +28,18 @@ def validate(value):
             result['graph_range'] = value['graph_range']
         if value.get('graph_view') in set(VIEWS)|set(NATIVE_GRAPH_VIEWS):
             result['graph_view'] = value['graph_view']
+        if value.get('graph_scale') in ('Auto','Include zero'):result['graph_scale']=value['graph_scale']
+        if value.get('display_unit') in units.UNITS:result['display_unit']=value['display_unit']
+        lead=value.get('travel_per_rev')
+        if isinstance(lead,str) and len(lead)<=32:
+            try:units.scale('Millimeters',lead);result['travel_per_rev']=lead
+            except ValueError:pass
+        for key,lo,hi in (('window_width',700,4000),('window_height',480,3000)):
+            n=value.get(key)
+            if type(n) is int and lo<=n<=hi:result[key]=n
+        if value.get('curve') in ('Constant','Trapezoid','S-curve'):result['curve']=value['curve']
+        if value.get('ramp') in tuple(str(i) for i in range(13)):result['ramp']=value['ramp']
+        if value.get('increment') in ('Hold','1','5','10','25','50','100','200'):result['increment']=value['increment']
     return result
 
 

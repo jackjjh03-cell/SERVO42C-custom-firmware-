@@ -151,9 +151,17 @@ class NativeDashboard:
         self.motion_picker=ttk.Combobox(self.motion_selector,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=15)
         self.motion_picker.pack(side="left",padx=4);self.motion_picker.bind("<<ComboboxSelected>>",lambda _:(self.hold_release(),self.controls()))
         self.pages=NativePages(self)
+        for cv in (app.graph,self.pages.trace_canvas):
+            cv.bind("<Motion>",lambda e,c=cv:native_graph.cursor(c,e),add="+")
+            cv.bind("<Leave>",lambda _,c=cv:c.delete("cursor"),add="+")
     def schedule(self,kind,work):
         assert self.future is None
         self.kind=kind;self.future=self.app.worker.submit(work)
+        if kind!="poll":
+            self.app.operation_text.set(kind+"…")
+            self.app.operation_label.pack(side="right",padx=3)
+            self.app.operation_bar.pack(side="right",padx=3)
+            self.app.operation_bar.start(15)
     def start(self):
         a=self.app
         a.snapshot=None;a.clear_history();a.graph_paused.set(False)
@@ -386,7 +394,8 @@ class NativeDashboard:
         if result.get('cal_busy'):
             self.cal_busy=True;self.pages.knots=[];self.pages.draw_knots();self.live=None;self.previous=None;self.position=self.speed=None;self.origin=self.target=None
             self.failures=0;self.next_poll=time.monotonic()+.4
-            ext=result['extension'];a.connection_text.set('R02 CALIBRATING');a.setup_state.set('Native calibration in progress')
+            ext=result['extension'];a.connection_text.set('CALIBRATING');a.setup_state.set('Native calibration in progress')
+            a.workspace_status.set("Calibrating: {}/400".format(ext["cal_progress"]))
             a.setup_detail.set('Sweep {}/400; gate bits {}. Disable cancels before commit; independent stop remains essential.'.format(ext['cal_progress'],ext['gates']))
             self.pages.cal_info.set(a.setup_detail.get());self.pages.cal_progress.set(ext['cal_progress']);self.controls();self.units();self.graph();return
         was_cal=self.cal_busy;self.cal_busy=False
@@ -431,7 +440,14 @@ class NativeDashboard:
         a.setup_state.set(" / ".join(faults) if faults else "Output "+("enabled" if data[24] else "disabled (readback)"))
         a.setup_detail.set("PC inhibit: {} | Protection: {} | Current command: {}".format("unknown" if result["inhibit"] is None else "active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
         a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC feedback raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43])))
-        a.workspace_status.set("FAULT / CHECK OUTPUT" if faults else "Motor energized" if data[24] else "Output disabled")
+        if faults:state="FAULT / CHECK OUTPUT"
+        elif not result.get("verified"):state="Read only / control unknown"
+        elif data[25] and data[24]:state="Moving (UART)"
+        elif data[24]:state="Motor enabled"
+        elif result["inhibit"]:state="Output inhibited"
+        elif not result["owner"]:state="Monitoring standalone controller"
+        else:state="Waiting for native EN / readiness"
+        a.workspace_status.set(state)
         a.status_text.set(a.setup_state.get()+"\n"+a.setup_detail.get()+"\n"+a.telemetry_text.get())
         if self.kind=="Move":
             angle,count,self.target=result["action_value"]
@@ -475,7 +491,7 @@ class NativeDashboard:
         a.setup_detail.set("Use independent stop if necessary. "+str(exc))
         a.telemetry_text.set("No valid current snapshot.")
         a.workspace_status.set("LINK UNKNOWN")
-        a.message.set("Native read failed: "+str(exc)+". No write automatically retried.")
+        a.message.set(connection_hint(str(exc))+" Copy report in Diagnostics for details.")
         a.encoder_dial.delete("all");self.units();self.controls();self.graph()
     def disable(self):
         if self.client is None or self.close_pending:
@@ -521,6 +537,8 @@ class NativeDashboard:
         if self.future is not None:
             if not self.future.done():return
             f=self.future;kind=self.kind;self.future=None
+            if kind!="poll":
+                self.app.operation_bar.stop();self.app.operation_bar.pack_forget();self.app.operation_label.pack_forget()
             try:
                 result=f.result()
                 if kind=="close":
@@ -552,7 +570,7 @@ class NativeDashboard:
                     self.disable_pending=True
                 if kind=="close":
                     self.finish();return
-                if kind=="open":self.app.message.set("Initial read failed: "+str(exc)+". If no reply, verify onboard UartBaud is not Disabled and match UartAddr. Copy R02 report.")
+                if kind=="open":self.app.message.set(connection_hint(str(exc))+" Initial connection failed; copy report in Diagnostics.")
                 if kind=="disable" and self.close_pending:
                     # A broken cable or powered-off board cannot acknowledge.
                     # Do not trap the operator in an unusable COM session.
@@ -602,7 +620,11 @@ class NativeDashboard:
                 return read_snapshot(self.client,full=self.cal_busy or self.first,cancel=self.poll_cancel)
             self.schedule("poll",poll)
     def finish(self):
-        a=self.app;self.pages.close();a.native=None
+        a=self.app
+        try:a.save_ui_preferences()
+        except OSError as exc:a.message.set("Preferences not saved: "+str(exc))
+        a.graph.unbind("<Motion>");a.graph.unbind("<Leave>")
+        self.pages.close();a.native=None
         a.mode_picker.configure(values=__import__("studio.presentation",fromlist=["MODE_LABELS"]).MODE_LABELS)
         a.apply_mode_button.configure(text="Apply")
         a.save_mode_button.pack(side="left",padx=4,after=a.apply_mode_button)
@@ -623,9 +645,10 @@ class NativeDashboard:
         suffix=(" · frozen" if a.graph_paused.get() else "")+(" · stale" if self.live is None else "")
         caption=native_graph.caption(rows,series,label)+suffix
         a.graph_caption.set(caption);self.pages.trace_caption.set(caption)
+        self.pages.trace_stats.set(native_graph.statistics_text(series))
         for cv in (a.graph,self.pages.trace_canvas):
             if cv.winfo_ismapped():
-                native_graph.draw(cv,rows,series,label,int(a.graph_range.get().split()[0]))
+                native_graph.draw(cv,rows,series,label,int(a.graph_range.get().split()[0]),a.graph_scale.get())
     def freeze(self):
         if self.app.graph_paused.get():
             self.frozen=list(self.history);self.frozen_origin=self.origin
@@ -661,6 +684,18 @@ class NativeDashboard:
                     writer=csv.writer(f);writer.writerow(native_graph.CSV_FIELDS);writer.writerows(self.history)
             except OSError as exc:self.app.message.set(str(exc))
 
+
+def connection_hint(error):
+    detail=error.lower()
+    if "permission" in detail or "access is denied" in detail or "could not open port" in detail:
+        return "Cannot open serial port. Check the selected COM port and close other serial applications."
+    if "checksum" in detail or "echo mismatch" in detail:
+        return "Serial data corrupt or echoed incorrectly. Check baud, common ground, TX/RX and adapter signal levels."
+    if "reply address" in detail or "mode/address" in detail:
+        return "Unexpected controller address or reply. Match the OLED UART address and use one controller on the link."
+    if "no bytes" in detail or "timeout" in detail or "reply bytes" in detail:
+        return "Controller reply missing or incomplete. Check power, completed startup/calibration, UART baud/address and wiring."
+    return "Controller request failed: "+error+". No command automatically retried."
 
 def signed32(value):
     return value-(1<<32) if value&(1<<31) else value

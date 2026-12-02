@@ -141,12 +141,14 @@ def main():
         a.dashboard_scroll.yview_moveto(0)
         root.geometry("1100x780");root.update()
         a.native.pages.navigate("Response trace");root.update()
-        a.graph_view.set("Current feedback");a.native.graph()
+        a.graph_view.set("Current feedback");a.graph_scale.set("Include zero");a.native.graph()
+        assert "min" in a.native.pages.trace_stats.get()
+        assert a.native.pages.trace_canvas.trace_view is not None
         a.native.pages.navigate("Dashboard")
         a.native.motion_choice.set('Jog');a.choose_mode();root.update()
         assert not a.increment_row.winfo_manager() and not a.native.pages.curve_picker.winfo_manager()
         assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()
-        assert [a.native.pages.setup_tabs.tab(t,'text') for t in a.native.pages.setup_tabs.tabs()]==['System','OPEN','FOC','UART']
+        assert [a.native.pages.editor_tabs[t] for t in a.native.pages.setup_tabs.tabs()]==['System','OPEN','FOC','UART']
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
         assert c.writes[-1]==(0xf6,[129])

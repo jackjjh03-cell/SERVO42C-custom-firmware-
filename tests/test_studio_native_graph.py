@@ -29,3 +29,14 @@ class NativeGraphTests(unittest.TestCase):
         self.assertNotIn("Load",graph.VIEWS)
         with self.assertRaises(ValueError):graph.window([row(0)],10,"Load")
         with self.assertRaises(ValueError):graph.window([row(0,1)],10,"Position","Millimeters","")
+
+class GraphInspectionTests(unittest.TestCase):
+    def test_statistics_ignore_missing(self):
+        series=[("A","#fff",[1,None,3,5]),("B","#000",[None,None,None])]
+        self.assertEqual(graph.statistics(series),[("A",3,1,5,3,4)])
+    def test_nearest_sample(self):
+        rows=[(0,),(1,),(4,)]
+        self.assertIsNone(graph.nearest_sample(rows,-1))
+        self.assertEqual(graph.nearest_sample(rows,1.1),1)
+        self.assertEqual(graph.nearest_sample(rows,3.5),2)
+        self.assertIsNone(graph.nearest_sample(rows,5))

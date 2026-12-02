@@ -61,6 +61,7 @@ class Studio:
         self.last_diagnostic_error='None recorded'; self.last_diagnostic_report=''; self.last_live_report=''
         self.preferences_path=preferences_path or preferences.path()
         prefs=preferences.load(self.preferences_path)
+        self.ui_preferences=prefs
         self.future = None
         self.pending = None
         self.reopen_pending=False;self.disconnect_pending=False
@@ -73,7 +74,7 @@ class Studio:
         self.settings_review=SettingsReview();self.settings_notes={};self.settings_inline={}
         self.start = time.monotonic()
         root.title("OpenSERVO42C Studio")
-        root.geometry("{}x{}".format(min(1160, max(700, root.winfo_screenwidth()-40)), min(800, max(480, root.winfo_screenheight()-100))))
+        root.geometry("{}x{}".format(min(prefs["window_width"], max(700, root.winfo_screenwidth()-40)), min(prefs["window_height"], max(480, root.winfo_screenheight()-100))))
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure("TFrame", background="#20252d")
@@ -134,6 +135,9 @@ class Studio:
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
         footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
         ttk.Label(footer,textvariable=self.message,wraplength=560).pack(side="left",fill="x",expand=True)
+        self.operation_text=tk.StringVar(value="")
+        self.operation_label=ttk.Label(footer,textvariable=self.operation_text,wraplength=200)
+        self.operation_bar=ttk.Progressbar(footer,length=90,mode="indeterminate")
         self.sidebar=ttk.Frame(root,padding=(8,8,4,8))
         self.sidebar.pack(side="left",fill="y")
         ttk.Label(self.sidebar,text="WORKSPACE",foreground="#aeb9c8").pack(anchor="w",pady=(0,8))
@@ -166,14 +170,14 @@ class Studio:
         self.active_mode=tk.StringVar(value="Mode: disconnected")
         self.control_hint=tk.StringVar(value="")
         self.dashboard_hint=tk.StringVar(value="Connect to load settings.")
-        self.motion_unit=tk.StringVar(value="Revolutions")
+        self.motion_unit=tk.StringVar(value=prefs["display_unit"])
         self.relative_distance=tk.StringVar(value="10")
         self.position=tk.StringVar(value="0")
         self.rate=tk.StringVar(value="5")
         self.lease=tk.StringVar(value="250")
         self.torque=tk.StringVar(value="0")
         self.dashboard_rpm=self.rate;self.dashboard_duration=self.lease
-        self.step_increment=tk.StringVar(value="10")
+        self.step_increment=tk.StringVar(value=prefs["increment"])
         self.jog_press=None;self.jog_timer=None
         self.dashboard_motion=ttk.LabelFrame(monitor,text="Motor control",padding=8)
         self.dashboard_motion.pack(fill="x",pady=(0,6))
@@ -277,7 +281,7 @@ class Studio:
         self.native_report_button=ttk.Button(quick,text="Copy report",command=lambda:self.copy_diagnostics())
         self.native_save_button=ttk.Button(quick,text="Save report",command=lambda:self.copy_diagnostics(True))
         unit_bar=ttk.Frame(self.dashboard_motion);unit_bar.pack(fill="x",pady=4,before=inputs)
-        self.display_unit=self.motion_unit;self.travel_per_rev=tk.StringVar(value="")
+        self.display_unit=self.motion_unit;self.travel_per_rev=tk.StringVar(value=prefs["travel_per_rev"])
         self.unit_bar=unit_bar
         ttk.Label(unit_bar,text="Position units").pack(side="left")
         unit_menu=ttk.Combobox(unit_bar,textvariable=self.display_unit,values=units.UNITS,state="readonly",width=14)
@@ -290,6 +294,7 @@ class Studio:
         graph_bar=ttk.Frame(monitor);graph_bar.pack(fill="x",pady=4)
         self.graph_view=tk.StringVar(value=prefs["graph_view"] if prefs["graph_view"] in native_graph.VIEWS else "Drive demand")
         self.graph_range=tk.StringVar(value=prefs["graph_range"])
+        self.graph_scale=tk.StringVar(value=prefs["graph_scale"])
         self.graph_paused=tk.BooleanVar(value=False);self.frozen_history=[]
         for var,options in ((self.graph_view,native_graph.VIEWS),(self.graph_range,preferences.RANGES)):
             picker=ttk.Combobox(graph_bar,textvariable=var,values=options,state="readonly",width=16)
@@ -2402,6 +2407,16 @@ class Studio:
                     writer=csv.writer(f);writer.writerow(("elapsed_s","actual","target","speed_counts_s","load_permille"));writer.writerows(self.history)
             except OSError as exc: self.message.set(str(exc))
 
+    def save_ui_preferences(self):
+        prefs=dict(self.ui_preferences)
+        prefs.update(port=self.port.get(),baud=self.native_baud.get(),address=self.native_address.get(),
+            graph_range=self.graph_range.get(),graph_view=self.graph_view.get(),graph_scale=self.graph_scale.get(),
+            display_unit=self.display_unit.get(),travel_per_rev=self.travel_per_rev.get(),
+            window_width=self.root.winfo_width(),window_height=self.root.winfo_height(),increment=self.step_increment.get())
+        if self.native is not None:
+            prefs.update(curve=self.native.pages.curve.get(),ramp=self.native.pages.ramp.get())
+        self.ui_preferences=preferences.validate(prefs)
+        preferences.save(self.preferences_path,self.ui_preferences)
     def close(self):
         if self.native is not None:self.native.disconnect(exit_app=True);return
         if self.factory_window is not None:
@@ -2413,7 +2428,7 @@ class Studio:
         if self.cal_active:self.stop_calibration()
         if self.lut_active:self.abort_lut()
         try:
-            preferences.save(self.preferences_path,{"port":self.port.get(),"baud":self.native_baud.get(),"address":self.native_address.get(),"graph_range":self.graph_range.get(),"graph_view":self.graph_view.get()})
+            self.save_ui_preferences()
         except OSError as exc:
             messagebox.showwarning("Preferences",str(exc))
         self.cancel_trial.set()
