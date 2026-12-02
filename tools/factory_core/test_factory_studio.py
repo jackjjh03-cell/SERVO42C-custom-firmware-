@@ -160,6 +160,41 @@ class Test(unittest.TestCase):
                 return super().exchange(op,args,n)
         c=Known();c.stop_disable()
         self.assertEqual(c.requests,[(0x8e,[0]),(0x8d,[0xfc]),(0x8d,[24]),(0x3a,[])])
+    def test_native_enable_and_inhibit_gate_confirmation(self):
+        class Native(Fake):
+            def __init__(self):
+                super().__init__()
+                self.rework=True;self.inhibited=True;self.gates=0
+                self.enable_gates=3;self.stop_gates=0;self.stop_motion=0
+                self.storage=0;self.cal_state=0;self.signature=0x52303232
+            def exchange(self,op,args,n):
+                if op==0x8d:
+                    values={0xfe:0x4f533432,0xfd:0x10004,0xed:self.signature,
+                            0xfc:int(self.inhibited),0xf2:self.storage,
+                            0xf3:0,0xf1:self.cal_state,0xf6:self.gates}
+                    if args[0] in values:return values[args[0]]
+                if op==0x8e:
+                    self.writes.append((op,args))
+                    self.inhibited=args==[0]
+                    self.data[24]=int(not self.inhibited)
+                    self.data[25]=self.stop_motion if self.inhibited else 0
+                    self.gates=self.stop_gates if self.inhibited else self.enable_gates
+                    return 1
+                return super().exchange(op,args,n)
+        for field,value in (("gates",1),("storage",1),("cal_state",2),
+                            ("cal_state",5),("signature",0xffffffff)):
+            c=Native();setattr(c,field,value)
+            with self.assertRaises(ValueError):c.release_inhibit()
+            self.assertEqual(c.writes,[])
+        c=Native();c.enable_gates=1
+        with self.assertRaisesRegex(IOError,"enabled PWM gates"):c.release_inhibit()
+        self.assertEqual(c.writes,[(0x8e,[4])])
+        c=Native();self.assertTrue(c.release_inhibit());c.inhibit()
+        self.assertEqual(c.writes,[(0x8e,[4]),(0x8e,[0])])
+        for field,value in (("stop_gates",1),("stop_motion",2)):
+            c=Native();c.release_inhibit();setattr(c,field,value)
+            with self.assertRaisesRegex(IOError,"shutdown or motion stop"):c.inhibit()
+            self.assertEqual(c.writes,[(0x8e,[4]),(0x8e,[0])])
     def test_old_abi_cannot_select_or_enable(self):
         c=Fake()
         for fn in (lambda:c.select_mode(1),c.release_inhibit,c.inhibit):
