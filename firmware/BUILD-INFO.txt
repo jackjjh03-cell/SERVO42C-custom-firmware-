@@ -1,3 +1,3 @@
-Commit: 149449131caf149e0e62d84c49524c32e5ae8d8f
+Commit: 05b4c48367d7f8c0616d1df3f2450d862f06a4ae
 Development application images only. Not physically validated.
 Do not mass erase. Retain a complete board-specific backup.
