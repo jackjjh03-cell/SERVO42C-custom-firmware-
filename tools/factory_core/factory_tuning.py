@@ -3,12 +3,34 @@ control-rate system identifier. No flash writes, no automatic gain application.
 """
 import math
 import time
+try:
+    from .factory_motion import plan_increment
+except ImportError:
+    from factory_motion import plan_increment
 
 PROFILES=("Precision","Balanced","Speed","Quiet (effort proxy)")
 WEIGHTS=((5,4,1,1),(3,3,2,1),(2,1,5,1),(2,2,1,5))
 
 def signed32(n):
     return ((n+0x80000000)&0xffffffff)-0x80000000
+
+def delta48(value,origin):
+    return ((value-origin+(1<<47))&((1<<48)-1))-(1<<47)
+
+def encoder_position(c):
+    sample=c.encoder_sample(2)
+    if sample is None:raise RuntimeError("No valid native multi-turn encoder feedback")
+    return sample[1]
+
+def expected_increment(degrees,geometry,microsteps):
+    args,count=plan_increment(degrees,geometry,microsteps,1)
+    # Factory settings.c: WS_PULSE_SCALE = (8192 + microsteps/2)/microsteps.
+    # The position ISR scales accumulated pulses by this integer and motor
+    # geometry. Relative displacement is approximate within endpoint rounding;
+    # the emitted pulse count itself is exact.
+    scale=(8192+microsteps//2)//microsteps
+    magnitude=(count*scale+geometry//2)//geometry
+    return count,magnitude if args[0]&128 else -magnitude
 
 def candidates(gains):
     if len(gains)!=3 or any(type(v) is not int or not 0<=v<=65535 for v in gains) or not gains[0]:
@@ -48,9 +70,10 @@ def consistent(a,b,profile):
 def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
     if cancel.is_set():raise RuntimeError("Tuning cancelled")
     if c.query(25)!=0:raise RuntimeError("Native motion not idle")
-    origin=c.query(38)
-    c.start_increment(degrees,1,(1,6),cancel)
-    target=round(degrees*65536/360)
+    count,target=expected_increment(degrees,c.query(11),c.query(3))
+    origin=encoder_position(c)
+    if c.start_increment(degrees,1,(1,6),cancel)!=count:
+        raise RuntimeError("Trial pulse count differs from verified geometry")
     start=clock();last=start;rows=[];stable_since=None;idle_since=None
     while True:
         if cancel.is_set():raise RuntimeError("Tuning cancelled")
@@ -58,10 +81,9 @@ def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
         state=c.query(25)
         enabled=c.query(24);fault=c.query(26)
         error=signed32(c.query(27));demand=signed32(c.query(32))
-        relative=signed32(c.query(38)-origin)
-        valid=all(c.query(i)==v for i,v in ((34,0),(35,1),(36,1),(37,1)))
+        relative=delta48(encoder_position(c),origin)
         now=clock()
-        if not enabled or fault or not valid or state not in (0,2):
+        if not enabled or fault or state not in (0,2):
             raise RuntimeError("Native motor or calibration fault during trial")
         if now-last>.6 or abs(demand)>=4000 or abs(error)>=2048:
             raise RuntimeError("Trial rejected: slow feedback, excess error or output demand")
@@ -110,15 +132,15 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             if not c.release_inhibit(cancel):raise RuntimeError("Trial enable not confirmed")
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
-            origin=c.query(38)
+            origin=encoder_position(c)
             if reference is None:reference=origin
-            if abs(signed32(origin-reference))>364:
+            if abs(delta48(origin,reference))>364:
                 raise RuntimeError("Starting position drifted; no additional test movement")
             forward=measure_move(c,10,cancel)
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             reverse=measure_move(c,-10,cancel)
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
-            if abs(signed32(c.query(38)-origin))>364:
+            if abs(delta48(encoder_position(c),origin))>364:
                 raise RuntimeError("Trial did not return to its starting position")
             if tuple(c.query(i) for i in (21,22,23))!=gains:
                 raise RuntimeError("PID gains changed during trial")

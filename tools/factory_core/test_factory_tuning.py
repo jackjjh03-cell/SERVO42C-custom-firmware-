@@ -1,6 +1,6 @@
 import threading
 import unittest
-from factory_tuning import candidates,choose,run_trials,measure
+from factory_tuning import candidates,choose,run_trials,measure,expected_increment,delta48
 
 class Fake:
     def __init__(self):
@@ -15,6 +15,7 @@ class Fake:
         for i,v in enumerate(self.gains,21):data[i]=v
         return data
     def query(self,i):return self.report()[i]
+    def encoder_sample(self,mode):return (0.,self.data.get(38,0)&((1<<48)-1))
     def stage_trial_gains(self,gains):self.disabled();self.active=True;self.gains=gains
     def release_inhibit(self,cancel=None):self.enabled=True;return True
     def inhibit(self):self.enabled=False;self.active=False;self.gains=self.saved
@@ -85,14 +86,20 @@ class Tuning(unittest.TestCase):
             def sleep(self,seconds):self.t+=seconds
             def start_increment(self,angle,speed,profile,cancel):
                 self.started=True;self.angle=angle
+                count,self.target=expected_increment(angle,25,16)
+                return count
+            def encoder_sample(self,mode):
+                # Wrap the full 48-bit accumulator, not the local feedback.
+                base=(1<<48)-1000
+                value=0 if not self.started else -2000 if self.mode=="wrong" else round(self.target*min(self.t/.14,1))
+                return self.t,(base+value)&((1<<48)-1)
             def query(self,i):
                 if i==25:return 2 if self.started and self.t<.14 else 0
                 if i==24:return 1
                 if i==26:return int(self.mode=="fault" and self.started)
-                if i==38:
-                    if not self.started:return 65535
-                    if self.mode=="wrong":return 65535-2000
-                    return (65535+round(self.angle*65536/360*min(self.t/.14,1)))&0xffffffff
+                if i==38:raise AssertionError("Do not use the rebased local feedback coordinate")
+                if i==11:return 25
+                if i==3:return 16
                 if i==32:return 4000 if self.mode=="demand" else 100
                 if i==27:return 30
                 return 1 if i in (35,36,37) else 0
@@ -104,6 +111,16 @@ class Tuning(unittest.TestCase):
         for kind in ("fault","wrong","demand"):
             c=Sample(kind)
             with self.assertRaises(RuntimeError):measure(c,10,threading.Event(),c.clock,c.sleep)
+    def test_native_scaling_and_reference_wrap(self):
+        # Non-power-of-two microsteps: use the factory integer scale, not
+        # ideal counts/revolution. Both motor geometries and signs.
+        for geom in (25,50):
+            for micro in (1,3,16,127,255,256):
+                p,target=expected_increment(10,geom,micro)
+                self.assertEqual(target,(p*((8192+micro//2)//micro)+geom//2)//geom)
+                self.assertEqual(expected_increment(-10,geom,micro),(p,-target))
+        self.assertEqual(delta48(10,(1<<48)-10),20)
+        self.assertEqual(delta48((1<<48)-10,10),-20)
     def test_invalid_baseline(self):
         c=Fake();c.data[35]=0
         with self.assertRaises(ValueError):run_trials(c,"Balanced",threading.Event(),response)
