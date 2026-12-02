@@ -51,7 +51,7 @@ def main():
             sine_tables[id(syms)]=(offset,table)
     rng=random.Random(0x42c2026)
     peaks={}
-    def compare(name,ram,mmio,encoder,k):
+    def compare(name,ram,mmio,encoder,k,carry=False):
         results=[]
         for syms,ins,flash,legacy in images:
             callbacks={}
@@ -72,6 +72,12 @@ def main():
         assert a[:3]==b[:3],(name,k,[(hex(i),x,y) for i,(x,y) in enumerate(zip(a[0],b[0])) if x!=y][:12],a[2],b[2])
         old,new,delta=peaks.get(name,(0,0,0))
         peaks[name]=(max(old,a[3]),max(new,b[3]),max(delta,b[3]-a[3]))
+        if carry:
+            # Carry only the factory workspace into the next invocation.
+            # New features are off and the RAM sine table is reinstalled.
+            next_ram=bytearray(8192)
+            next_ram[:0xa54]=results[-1][0]
+            return next_ram,dict(results[-1][1])
         return results[-1][0]
     def fixture():
         # Zero the C global area so new optional travel guards are inactive; randomize
@@ -153,6 +159,54 @@ def main():
                         configured+=1
     assert configured==216
     print("PASS: 216 valid factory geometry/microstep/mode/interpolation configurations and signed pulse-counter wraps; stock/reference/candidate state identical.")
+    # Stateful paired motion/current IRQ qualification. In contrast to the
+    # isolated randomized cases, carry forward the entire legacy workspace
+    # and peripheral registers so PID integrals, interpolation, encoder
+    # rollover, signed pulse accumulation and PWM feedback evolve together.
+    # Encoder and ADC samples are scripted, not a physical motor model.
+    sequence_ticks=0
+    for geometry in (25,50):
+        for micro in (16,167):
+            for mode in (0,1,2):
+                ram=bytearray(8192)
+                mmio={}
+                encoder=16380
+                angle=(encoder*4+1234)&65535
+                for o,v,n in ((0xb,1,1),(0x13,2,1),(0x10,65534,2),
+                              (0x5e2,1,1),(0x607,1,1),(0x5e4,1200,2),
+                              (0x5e8,geometry,2),(0x5ea,1638,2),
+                              (0x5ec,1,2),(0x5ee,1638,2),(0x64a,65534,2),
+                              (0x654,(8192+micro//2)//micro,4),
+                              (0x658,8192//geometry,4),(0x65c,-(8192//geometry),4),
+                              (0x660,(0x200000+geometry*micro//2)//(geometry*micro),4),
+                              (0x690,angle,8),(0x698,angle,8),
+                              (0x6e4,2048,4),(0x6e8,2048,4),
+                              (0x72c,micro,2),(0x732,3276,2),(0x735,mode,1),
+                              (0x737,1,1),(0x738,1,1),(0x746,1080,2)):
+                    put(ram,o,v,n)
+                # Use the real software-divider fallback and legal PWM
+                # compare values. Model only the input samples and IRQ flags.
+                mmio[0x40021814]=2
+                for addr in (0x40000c30,0x40000d30):mmio[addr]=0x1000
+                for addr in (0x40000c3c,0x40000c40,0x40000d3c,0x40000d40):
+                    mmio[addr]=1200
+                counter=65534
+                for tick in range(32):
+                    step=2 if tick<12 else -2 if tick<24 else 0
+                    counter=(counter+step)&65535
+                    encoder=(encoder+step)&16383
+                    put(ram,0x10,counter,2)
+                    mmio[0x40003000]=counter
+                    key=("sequence",geometry,micro,mode,tick)
+                    ram,mmio=compare("motion_timer_irq",ram,mmio,encoder,key,carry=True)
+                    # Include a low-supply sample and exact recovery threshold.
+                    supply=744 if tick==12 else 745 if tick==13 else 2048
+                    put(ram,0x8e0,supply,4)
+                    mmio[0x40021014]=(mmio.get(0x40021014,0)&~0x70000)|0x50000
+                    ram,mmio=compare("current_adc_irq",ram,mmio,encoder,key,carry=True)
+                    sequence_ticks+=1
+    assert sequence_ticks==384
+    print("PASS: 384 consecutive paired motion/current interrupts across all native modes, two geometries, interpolation boundaries, signed wrap and supply threshold recovery; stock/reference/candidate state identical.")
     # Run active torque separately from the disabled-feature parity vectors.
     syms,ins,flash,legacy=images[-1]
     if "studio_torque_command" in syms:
