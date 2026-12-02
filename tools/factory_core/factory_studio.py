@@ -196,11 +196,20 @@ class FactoryClient:
     def profiles_supported(self):
         return getattr(self,"rework",False) or self.abi in (0x00010004,0x00010005)
     def encoder_sample(self,mode):
+        return self.encoder_sample_checked(mode)
+    def encoder_sample_checked(self,mode,check=None):
         # Factory 0x30 returns six data bytes only in calibrated closed loop.
-        if mode not in (1,2) or any(self.query(i)!=v for i,v in ((34,0),(35,1),(36,1),(37,1))):
-            return None
+        # Check cancellation between individual serial transactions instead
+        # of waiting for four validation queries plus a position read.
+        check=check or (lambda:None)
+        if mode not in (1,2):return None
+        for i,v in ((34,0),(35,1),(36,1),(37,1)):
+            check()
+            if self.query(i)!=v:return None
+        check()
         start=time.monotonic()
         count=self.exchange(0x30,[],6)
+        check()
         return (start+time.monotonic())/2,count
 
     def report(self):

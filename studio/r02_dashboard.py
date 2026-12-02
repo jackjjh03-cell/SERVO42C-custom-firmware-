@@ -125,7 +125,9 @@ def read_snapshot(client,full=False,cancel=None):
     check()
     if 2 in data and data[2] is not None and hasattr(client,"address") and data[2]!=client.address:
         raise IOError("Native address changed during snapshot")
-    try:sample=client.encoder_sample(data[0])
+    try:
+        if hasattr(client,"encoder_sample_checked"):sample=client.encoder_sample_checked(data[0],check)
+        else:sample=client.encoder_sample(data[0])
     except (IOError,ValueError) as exc:
         sample=None;warnings.append("Encoder position: "+str(exc))
     if query(0)!=data[0] or query(24)!=data[24]:

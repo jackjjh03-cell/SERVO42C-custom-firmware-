@@ -21,6 +21,28 @@ class Fake(FactoryClient):
         return 1
 
 class Test(unittest.TestCase):
+    def test_encoder_read_cancels_between_native_queries(self):
+        class Encoder(Fake):
+            def __init__(self):
+                super().__init__()
+                self.data[35]=self.data[36]=self.data[37]=1
+                self.reads=[]
+            def exchange(self,op,args,n):
+                self.reads.append((op,args))
+                if op==0x30:return 123456
+                return super().exchange(op,args,n)
+        for cut in range(6):
+            c=Encoder()
+            def check():
+                if len(c.reads)>=cut:raise InterruptedError("Cancelled")
+            with self.assertRaises(InterruptedError):c.encoder_sample_checked(2,check)
+            self.assertEqual(len(c.reads),cut)
+            self.assertEqual(c.writes,[])
+        c=Encoder()
+        self.assertEqual(c.encoder_sample(2)[1],123456)
+        self.assertEqual(len(c.reads),5)
+        self.assertIsNone(c.encoder_sample(0))
+        self.assertEqual(len(c.reads),5)
     def test_packet(self):
         self.assertEqual(packet(0xe0,0x8d,21),bytes.fromhex("e0 8d 15 82"))
         self.assertEqual(parse_reply(bytes.fromhex("e0 00 00 06 66 4c"),0xe0,4),1638)

@@ -20,6 +20,18 @@ class MotionPresetTests(unittest.TestCase):
             self.assertEqual(m.load(path),presets)
             path.write_text('{"schema":"bad","presets":{}}',encoding="utf-8")
             with self.assertRaises(ValueError):m.load(path)
+    def test_conflicting_or_corrupt_file_is_preserved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=pathlib.Path(folder)/"motion-presets.json"
+            original={"Bench":dict(m.DEFAULT)}
+            m.save(path,original,expected={})
+            changed=dict(original,Fast=dict(m.DEFAULT,rate=5))
+            m.save(path,changed,expected=original)
+            with self.assertRaises(ValueError):m.save(path,{},expected=original)
+            self.assertEqual(m.load(path),changed)
+            path.write_text("malformed",encoding="utf-8")
+            with self.assertRaises(ValueError):m.save(path,{})
+            self.assertEqual(path.read_text(encoding="utf-8"),"malformed")
     def test_geometry_and_direction(self):
         p={"distance":90,"rate":5,"curve":"S-curve","ramp":4}
         self.assertEqual(m.preview(p,25,16)["pulses"],800)
