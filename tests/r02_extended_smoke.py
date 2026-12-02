@@ -63,23 +63,39 @@ def main():
         pages=a.native.pages
         assert all(not v.get() for v in pages.mode_vars["FOC"].values())
         assert all(not v.get() for v in pages.mode_vars["OPEN"].values())
+        pages.navigate("Motor setup");pages.setup_tabs.select(3);root.update()
         pages.mode_vars["UART"]["Kp raw"].set("2000")
-        pages.mode_undo["UART"].invoke()
+        pages.undo_button.invoke()
         assert pages.mode_vars["UART"]["Kp raw"].get()=="2345"
-        pages.mode_vars["UART"]["Kp raw"].set("2000")
-        pages.mode_defaults["UART"].invoke()
+        pages.redo_button.invoke()
+        assert pages.mode_vars["UART"]["Kp raw"].get()=="2000"
+        pages.undo_button.invoke()
+        pages.mode_vars["UART"]["Kp raw"].set("2100")
+        assert str(pages.redo_button.cget("state"))=="disabled"
+        pages.defaults_button.invoke()
         assert pages.mode_vars["UART"]["Kp raw"].get()=="1638"
         assert pages.mode_vars["UART"]["PWM limit raw"].get()=="1080"
-        pages.mode_undo["UART"].invoke()
-        assert pages.mode_vars["UART"]["Kp raw"].get()=="2000"
-        pages.mode_defaults["FOC"].invoke()
+        pages.undo_button.invoke()
+        assert pages.mode_vars["UART"]["Kp raw"].get()=="2100"
+        pages.setup_tabs.select(2);root.update()
+        pages.defaults_button.invoke()
         assert pages.mode_vars["FOC"]["Kp raw"].get()=="1638"
-        pages.mode_undo["FOC"].invoke()
+        pages.undo_button.invoke()
         assert all(not v.get() for v in pages.mode_vars["FOC"].values())
+        pages.setup_tabs.select(3);root.update()
+        pages.redo_button.invoke()
+        assert pages.mode_vars["UART"]["Kp raw"].get()=="1638"
+        assert all(not v.get() for v in pages.mode_vars["FOC"].values())
+        pages.setup_tabs.select(0);root.update()
+        assert str(pages.defaults_button.cget("state"))=="disabled"
         before=dict(pages.system_baseline)
         pages.fields["Microsteps (1–256)"].set("32")
-        pages.system_undo.invoke()
+        pages.undo_button.invoke()
         assert pages.fields["Microsteps (1–256)"].get()==str(before["Microsteps (1–256)"])
+        pages.redo_button.invoke()
+        assert pages.fields["Microsteps (1–256)"].get()=="32"
+        pages.undo_button.invoke()
+        pages.navigate("Dashboard");root.update()
         assert not c.writes and not pages.mode_file.exists()
         a.mode_choice.set('UART');a.native.motion_choice.set('Position');a.choose_mode();root.update()
         assert a.increment_row.winfo_manager() and a.native.pages.curve_picker.winfo_manager()

@@ -28,7 +28,9 @@ class NativePages:
         except (OSError,ValueError) as exc:self.mode_profiles={};self.mode_error=str(exc)
         self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={};self.mode_save={}
         self.mode_seeded=set()
-        self.mode_checkpoint={};self.mode_undo={};self.mode_defaults={};self.mode_switch={}
+        self.mode_checkpoint={};self.mode_redo={};self.mode_switch={}
+        self.editor_updating=False
+        self.system_redo=None
         self.system_conflict=False
         self.system_edit_note=tk.StringVar(value="Read current system settings.")
         self.original_graph_caption=a.graph_caption.get()
@@ -62,7 +64,14 @@ class NativePages:
             self.frames[name]=frame
         setup=self.frames["Motor setup"]
         ttk.Label(setup,text="Controller settings",style="Heading.TLabel").pack(anchor="w")
+        toolbar=ttk.Frame(setup);toolbar.pack(fill="x",pady=(6,2))
+        self.undo_button=self.button(toolbar,"Undo",self.undo_selected)
+        self.redo_button=self.button(toolbar,"Redo",self.redo_selected)
+        self.defaults_button=self.button(toolbar,"Factory defaults",self.defaults_selected)
+        self.edit_scope=tk.StringVar(value="System settings")
+        ttk.Label(toolbar,textvariable=self.edit_scope).pack(side="right",padx=4)
         self.setup_tabs=ttk.Notebook(setup,style="TNotebook");self.setup_tabs.pack(fill="both",expand=True,pady=4)
+        self.setup_tabs.bind("<<NotebookTabChanged>>",lambda _:self.update_edit_toolbar())
         # The application hides top-level tabs using Workspace.TNotebook;
         # these ordinary tabs deliberately remain visible.
         system=ttk.Frame(self.setup_tabs,padding=6);self.setup_tabs.add(system,text="System")
@@ -86,14 +95,13 @@ class NativePages:
         buttons=ttk.Frame(system);buttons.pack(fill="x",pady=6)
         self.system_apply=self.button(buttons,"Apply system settings",self.apply,True)
         self.refresh_settings=self.button(buttons,"Read current settings",self.reload)
-        self.system_undo=self.button(buttons,"Undo",self.undo_system)
         ttk.Label(system,textvariable=self.system_edit_note,wraplength=620).pack(anchor="w")
-        for var in self.fields.values():var.trace_add("write",lambda *_:self.update_system_note())
+        for var in self.fields.values():var.trace_add("write",lambda *_:self.system_edited())
         for index,name in enumerate(modes.MODES):
             frame=ttk.Frame(self.setup_tabs,padding=8);self.setup_tabs.add(frame,text=name)
             state=tk.StringVar(value="No saved profile");self.mode_status[name]=state
             ttk.Label(frame,textvariable=state,wraplength=620).pack(anchor="w",pady=4)
-            ttk.Label(frame,text="Read active settings or load factory defaults, edit, then apply. Save profile stores values on this PC for the next mode switch. Undo restores the previous editor values without writing to the controller.",wraplength=620).pack(anchor="w",pady=4)
+            ttk.Label(frame,text="Read active values or load factory defaults. Edit and apply to the controller, or save for the next mode switch. Undo and Redo above affect only this tab's editor.",wraplength=620).pack(anchor="w",pady=4)
             fields=ttk.Frame(frame);fields.pack(anchor="w")
             self.mode_vars[name]={}
             for row,key in enumerate(modes.MODE_KEYS):
@@ -108,11 +116,10 @@ class NativePages:
             self.mode_apply[name]=self.button(row,"Apply to controller",lambda n=name:self.apply_mode_profile(n))
             extra=ttk.Frame(frame);extra.pack(fill="x",pady=2)
             self.mode_switch[name]=self.button(extra,"Activate mode",lambda n=name:self.activate_mode(n))
-            self.mode_undo[name]=self.button(extra,"Undo",lambda n=name:self.undo_mode(n))
-            self.mode_defaults[name]=self.button(extra,"Factory defaults",lambda n=name:self.defaults_mode(n))
             self.mode_checkpoint[name]=self.editor_values(name)
-            for var in self.mode_vars[name].values():var.trace_add("write",lambda *_,n=name:self.update_mode_status(n))
+            for var in self.mode_vars[name].values():var.trace_add("write",lambda *_,n=name:self.mode_edited(n))
             self.update_mode_status(name)
+        self.update_edit_toolbar()
         if self.mode_error:self.a.message.set("Local profile file not loaded: "+self.mode_error)
         trace=self.frames["Response trace"]
         ttk.Label(trace,text="Live graphs",style="Heading.TLabel").pack(anchor="w")
@@ -316,6 +323,8 @@ class NativePages:
             if self.system_dirty() and kind not in ("Read settings","Save system settings","open"):
                 if fresh!=self.system_baseline:self.system_conflict=True
             else:
+                if fresh!=self.system_baseline or kind in ("Read settings","Save system settings","open"):
+                    self.system_redo=None
                 self.system_baseline=fresh;self.system_conflict=False;self.restore_system(fresh)
         name=modes.MODES[data[0]]
         if name not in self.mode_seeded and self.baseline is not None and len(data)==len(FIELDS):
@@ -382,25 +391,67 @@ class NativePages:
         if draft is None and any(self.editor_values(name).values()):status+=" Check value ranges."
         self.mode_status[name].set(status)
         available=self.s.available()
-        self.mode_undo[name].configure(state="normal" if available and edited else "disabled")
-        self.mode_defaults[name].configure(state="normal" if available else "disabled")
+        self.update_edit_toolbar()
         self.mode_save[name].configure(state="normal" if available and draft is not None else "disabled")
         live=self.s.live
         can_apply=bool(available and not self.s.cal_busy and active and live.get("verified") and live["inhibit"]==1 and not live["data"][24] and not live["data"][25] and (not live.get("extension") or live["extension"]["gates"]==0) and self.baseline is not None and draft is not None)
         self.mode_apply[name].configure(state="normal" if can_apply else "disabled")
     def editor_values(self,name):
         return {key:var.get() for key,var in self.mode_vars[name].items()}
-    def set_editor(self,name,values,checkpoint=False):
-        for key,var in self.mode_vars[name].items():var.set(str(values.get(key,"")))
-        if checkpoint:self.mode_checkpoint[name]=self.editor_values(name)
+    def selected_editor(self):
+        if not self.setup_tabs.select():return "System"
+        return self.setup_tabs.tab(self.setup_tabs.select(),"text")
+    def update_edit_toolbar(self):
+        name=self.selected_editor()
+        available=self.s.available()
+        self.edit_scope.set("Editing "+name)
+        if name=="System":
+            undo=self.system_dirty() and not self.system_conflict
+            redo=self.system_redo is not None and not self.system_conflict
+        elif name in self.mode_checkpoint:
+            undo=self.editor_values(name)!=self.mode_checkpoint[name]
+            redo=name in self.mode_redo
+        else:undo=redo=False
+        self.undo_button.configure(state="normal" if available and undo else "disabled")
+        self.redo_button.configure(state="normal" if available and redo else "disabled")
+        self.defaults_button.configure(state="normal" if available and name in self.mode_checkpoint else "disabled")
+    def mode_edited(self,name):
+        if self.editor_updating:return
+        self.mode_redo.pop(name,None)
         self.update_mode_status(name)
+    def set_editor(self,name,values,checkpoint=False):
+        self.editor_updating=True
+        try:
+            for key,var in self.mode_vars[name].items():var.set(str(values.get(key,"")))
+        finally:self.editor_updating=False
+        if checkpoint:
+            self.mode_checkpoint[name]=self.editor_values(name)
+            self.mode_redo.pop(name,None)
+        self.update_mode_status(name)
+    def undo_selected(self):
+        name=self.selected_editor()
+        if name=="System":self.undo_system()
+        elif name in self.mode_checkpoint:self.undo_mode(name)
+    def redo_selected(self):
+        name=self.selected_editor()
+        if name=="System":self.redo_system()
+        elif name in self.mode_checkpoint:self.redo_mode(name)
+    def defaults_selected(self):
+        name=self.selected_editor()
+        if name in self.mode_checkpoint:self.defaults_mode(name)
     def undo_mode(self,name):
-        if not self.s.available():return
+        if not self.s.available() or self.editor_values(name)==self.mode_checkpoint[name]:return
+        self.mode_redo[name]=self.editor_values(name)
         self.set_editor(name,self.mode_checkpoint[name])
         self.a.message.set(name+" edits undone. No controller writes.")
+    def redo_mode(self,name):
+        if not self.s.available() or name not in self.mode_redo:return
+        self.set_editor(name,self.mode_redo.pop(name))
+        self.a.message.set(name+" edits restored. No controller writes.")
     def defaults_mode(self,name):
         if not self.s.available():return
         self.mode_checkpoint[name]=self.editor_values(name)
+        self.mode_redo.pop(name,None)
         self.set_editor(name,modes.factory_defaults())
         self.a.message.set("Factory defaults loaded for "+name+". Review, then apply or save. No controller writes.")
     def activate_mode(self,name):
@@ -419,6 +470,7 @@ class NativePages:
             local=dict(self.mode_profiles);local[name]=values
             modes.save(self.mode_file,local);self.mode_profiles=local
             self.mode_checkpoint[name]=self.editor_values(name)
+            self.mode_redo.pop(name,None)
             self.update_mode_status(name);self.a.message.set(name+" profile saved locally. No controller writes.")
         except (ValueError,OSError) as exc:self.a.message.set(str(exc))
     def apply_mode_profile(self,name):
@@ -443,19 +495,32 @@ class NativePages:
         elif self.system_dirty():note="Unsaved edits. Apply to write them to the controller."
         else:note="Editor matches the last controller readback."
         self.system_edit_note.set(note)
-        self.system_undo.configure(state="normal" if self.s.available() and self.system_dirty() and not self.system_conflict else "disabled")
+        self.update_edit_toolbar()
+    def system_edited(self):
+        if self.editor_updating:return
+        self.system_redo=None
+        self.update_system_note()
     def restore_system(self,values):
-        for key,var in self.fields.items():
-            v=values[key] if values is not None else None
-            var.set("" if v is None else str(v))
-            if key in self.system_displays:
-                shown,choices=self.system_displays[key]
-                shown.set(next((label for label,index in choices.items() if index==v),""))
+        self.editor_updating=True
+        try:
+            for key,var in self.fields.items():
+                v=values[key] if values is not None else None
+                var.set("" if v is None else str(v))
+                if key in self.system_displays:
+                    shown,choices=self.system_displays[key]
+                    shown.set(next((label for label,index in choices.items() if str(index)==str(v)),""))
+        finally:self.editor_updating=False
         self.update_system_note()
     def undo_system(self):
-        if self.s.available() and not self.system_conflict and self.system_baseline is not None:
+        if self.s.available() and not self.system_conflict and self.system_dirty():
+            self.system_redo={key:var.get() for key,var in self.fields.items()}
             self.restore_system(self.system_baseline)
             self.a.message.set("System edits undone. No controller writes.")
+    def redo_system(self):
+        if self.s.available() and not self.system_conflict and self.system_redo is not None:
+            values=self.system_redo;self.system_redo=None
+            self.restore_system(values)
+            self.a.message.set("System edits restored. No controller writes.")
     def draft(self):
         if self.system_conflict:raise ValueError("Read current settings before applying edits")
         return validate_system({key:int(var.get()) for key,var in self.fields.items()},self.system_baseline)
@@ -490,6 +555,7 @@ class NativePages:
             try:values=modes.capture(self.baseline)
             except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
             self.mode_checkpoint["UART"]=self.editor_values("UART")
+            self.mode_redo.pop("UART",None)
             values.update(zip(("Kp raw","Ki raw","Kd raw"),self.recommendation))
             self.set_editor("UART",values)
             self.navigate("Motor setup");self.setup_tabs.select(3)
