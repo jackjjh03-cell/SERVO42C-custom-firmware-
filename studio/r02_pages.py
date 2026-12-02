@@ -25,7 +25,7 @@ class NativePages:
         self.mode_error=""
         try:self.mode_profiles=modes.load(self.mode_file)
         except (OSError,ValueError) as exc:self.mode_profiles={};self.mode_error=str(exc)
-        self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={}
+        self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={};self.mode_save={}
         self.mode_seeded=False
         self.original_graph_caption=a.graph_caption.get()
         # Native labels in the existing dashboard, restoring the archived UI
@@ -88,7 +88,7 @@ class NativePages:
                 ttk.Entry(fields,textvariable=var,width=14).grid(row=row,column=1,sticky="w",padx=4,pady=3)
             row=ttk.Frame(frame);row.pack(fill="x",pady=6)
             self.mode_capture[name]=self.button(row,"Capture active values",lambda n=name:self.capture_mode(n))
-            self.button(row,"Save profile",lambda n=name:self.save_mode(n))
+            self.mode_save[name]=self.button(row,"Save profile",lambda n=name:self.save_mode(n))
             self.mode_apply[name]=self.button(row,"Apply to controller",lambda n=name:self.apply_mode_profile(n))
             self.update_mode_status(name)
         if self.mode_error:self.a.message.set("Local profile file not loaded: "+self.mode_error)
@@ -227,6 +227,7 @@ class NativePages:
         self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
         for name in modes.MODES:
             active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
+            self.mode_save[name].configure(state="normal" if self.s.future is None and not self.s.close_pending else "disabled")
             self.mode_capture[name].configure(state="normal" if online and active and self.baseline is not None else "disabled")
             self.mode_apply[name].configure(state="normal" if disabled and active and self.baseline is not None else "disabled")
         if hasattr(self,"tune"):

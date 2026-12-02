@@ -1,0 +1,18 @@
+# Functionality audit
+
+Audit scope: native Studio dashboard, UART client, mode profile editor, command dispatch, motion leases, native calibration, and the original factory control boundaries.
+
+## Corrections
+
+- Disable cancels the rest of a pending telemetry snapshot between requests. A previously identified guarded controller receives the actual inhibit command before redundant identity requests; output state is checked afterward.
+- A failed action invalidates the cached settings baseline. Recovery starts with a full read so a partially applied settings transaction cannot leave stale editable values.
+- The snapshot checks native operating mode, enable polarity, motion state and (when returned) device address.
+- The firmware enforces ownership on legacy persistent configuration, mode changes, endpoint changes, reset, calibration and origin commands. Owned settings writes require inhibit, idle motion and disabled drive. Studio's guarded mode and calibration commands are retained. Standalone unowned factory behavior is unchanged.
+- Local menu actions are blocked during owned finite and continuous motion.
+- Mode-profile application checks that the target mode is still active before each changed value. Local profile saving is disabled during an in-flight serial operation.
+
+Compiled and Python regressions accompany these corrections. The original current feedback, encoder lookup, position loop and calibration algorithm remain the reference.
+
+## Next checks
+
+After these regressions pass, measure actual serial response and lease renewal timing, verify a complete OPEN/FOC/UART mode/profile round trip, check the UI's actual direction and Hold behavior, and verify calibration/enable/disable on the bench. The current firmware has limited application flash; keep additions small and prefer PC-side improvements. The compiled model is not a measurement of electrical UART timing or motor behavior.

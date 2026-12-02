@@ -10,6 +10,7 @@ class Fake:
         self.calls=[]
     def disabled(self):self.calls.append("disabled")
     def report(self):return list(self.data)
+    def query(self,i):return self.data[i]
     def select_mode(self,mode):self.calls.append(("mode",mode));self.data[0]=mode
     def write_setting(self,key,val):
         from tools.factory_core.factory_studio import SETTINGS
@@ -48,4 +49,14 @@ class TestModes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaises(ValueError):m.switch(c,2,{},cancel,pathlib.Path(folder)/"modes.json")
             self.assertEqual(c.data[0],1)
-            self.assertEqual(c.calls,["disabled"])
+            self.assertEqual(c.calls,[])
+    def test_profile_stops_if_mode_changes_between_writes(self):
+        c=Fake();original=m.capture(configuration_values(c.data))
+        desired=dict(original);desired["Kp raw"]=2000;desired["Ki raw"]=10
+        write=c.write_tuning
+        def changed(key,val):
+            write(key,val);c.data[0]=2
+        c.write_tuning=changed
+        with self.assertRaisesRegex(ValueError,"mode changed"):
+            m.apply_mode(c,1,desired,original,Event())
+        self.assertEqual(c.data[22],1)

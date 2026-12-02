@@ -167,7 +167,7 @@ class FactoryClient:
             except IOError:self.rework=False
         return mode
     def guarded_supported(self):
-        return getattr(self,"rework",False) or self.abi in (0x00010002,0x00010003,0x00010004,0x00010005)
+        return getattr(self,"rework",False) or getattr(self,"abi",None) in (0x00010002,0x00010003,0x00010004,0x00010005)
     def finite_supported(self):
         return getattr(self,"rework",False) or self.abi in (0x00010003,0x00010004,0x00010005)
     def profiles_supported(self):
@@ -193,10 +193,13 @@ class FactoryClient:
         if value not in (0,1):raise IOError("Invalid inhibit readback")
         return bool(value)
     def inhibit(self):
-        self.identify()
+        # The connected controller's previously verified capability is
+        # sufficient to issue Disable. Do not delay cutoff for identity
+        # or optional revision readbacks. Verify the actual result after it.
+        if not self.guarded_supported():self.identify()
         if not self.guarded_supported():raise ValueError("Native output interlock not confirmed")
         if self.exchange(0x8e,[0],1)!=1:raise IOError("Output inhibit rejected")
-        if not self.pc_inhibited() or self.query(24)!=0 or self.exchange(0x3a,[],1)!=2:
+        if self.exchange(0x8d,[0xfc],4)!=1 or self.query(24)!=0 or self.exchange(0x3a,[],1)!=2:
             raise IOError("Output inhibit not confirmed; use independent stop")
     def select_mode(self,mode):
         if mode not in (0,1,2):raise ValueError("Invalid factory mode")
@@ -346,6 +349,8 @@ class FactoryClient:
         if (not guarded and mode!=2) or any(self.query(i)!=0 for i in (24,25,31)) or self.exchange(0x3a,[],1)!=2:
             raise ValueError("Refused: select CR_UART, stop motion and disable the drive at the controller.")
     def stop_disable(self):
+        if self.guarded_supported():
+            self.inhibit();return
         mode=self.identify()
         if self.guarded_supported():
             self.inhibit();return

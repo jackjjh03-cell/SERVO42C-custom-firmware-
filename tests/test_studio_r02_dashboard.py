@@ -1,5 +1,6 @@
 import unittest
-from studio.r02_dashboard import read_snapshot, signed32, package_build_info
+from studio.r02_dashboard import read_snapshot, signed32, package_build_info, SnapshotCancelled
+from threading import Event
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -28,6 +29,18 @@ class R02Tests(unittest.TestCase):
         self.assertTrue(all(kind in ("query","read") for kind,_ in c.requests))
         c.mode=0
         self.assertIsNone(read_snapshot(c)["sample"])
+    def test_poll_cancel_abandons_remaining_fields(self):
+        c=Fake();cancel=Event();query=c.query
+        def interrupt(i):
+            value=query(i);cancel.set();return value
+        c.query=interrupt
+        with self.assertRaises(SnapshotCancelled):read_snapshot(c,True,cancel)
+        self.assertEqual([r for r in c.requests if r[0]=="query"],[("query",0)])
+    def test_invalid_enable_and_motion_state(self):
+        for field,label in ((6,"Enable mode"),(25,"UART motion state")):
+            c=Fake();query=c.query
+            c.query=lambda i:255 if i==field else query(i)
+            with self.assertRaisesRegex(IOError,label):read_snapshot(c)
     def test_optional_failures_do_not_drop_connection(self):
         c=Fake()
         query=c.query

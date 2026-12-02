@@ -95,6 +95,20 @@ class Test(unittest.TestCase):
         before=list(c.writes)
         with self.assertRaises(ValueError):c.select_mode(2)
         self.assertEqual(c.writes,before)
+    def test_known_native_disable_is_first_request(self):
+        class Known(Fake):
+            abi=0x10004
+            def __init__(self):
+                super().__init__();self.requests=[];self.data[24]=1
+            def exchange(self,op,args,n):
+                self.requests.append((op,args))
+                if op==0x8e and args==[0]:
+                    self.data[24]=0;return 1
+                if op==0x8d and args==[0xfc]:return 1
+                if op==0x8d and args[0] in (0xfe,0xfd):raise IOError("identity unavailable")
+                return super().exchange(op,args,n)
+        c=Known();c.stop_disable()
+        self.assertEqual(c.requests,[(0x8e,[0]),(0x8d,[0xfc]),(0x8d,[24]),(0x3a,[])])
     def test_old_abi_cannot_select_or_enable(self):
         c=Fake()
         for fn in (lambda:c.select_mode(1),c.release_inhibit,c.inhibit):

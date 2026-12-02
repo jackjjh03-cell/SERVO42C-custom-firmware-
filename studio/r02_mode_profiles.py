@@ -48,8 +48,11 @@ def apply_mode(client,target,values,baseline,cancel):
     for key,value in values.items():
         if cancel.is_set():raise ValueError("Mode profile cancelled; output remains disabled")
         if current[key]==value:continue
+        if client.query(0)!=target:raise ValueError("Active controller mode changed during profile apply")
+        if cancel.is_set():raise ValueError("Mode profile cancelled; output remains disabled")
         if key in SETTINGS:client.write_setting(key,value)
         else:client.write_tuning(key,value)
+    if cancel.is_set():raise ValueError("Mode profile cancelled after write; reload settings")
     client.disabled()
     after=client.report()
     if after[0]!=target or capture(configuration_values(after))!=values:
@@ -61,6 +64,7 @@ def switch(client,target,profiles,cancel,location):
     Never enable output; abort on changed readback or canceled write batch.
     """
     if target not in range(3):raise ValueError("Invalid controller mode")
+    if cancel.is_set():raise ValueError("Mode change cancelled")
     client.disabled()
     before=client.report();source=before[0]
     if source not in range(3):raise ValueError("Unknown active mode")

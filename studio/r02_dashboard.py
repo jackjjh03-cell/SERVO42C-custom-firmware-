@@ -47,8 +47,21 @@ def open_r02(device,baud=115200,address=0xe0):
         raise
 
 
-def read_snapshot(client,full=False):
+class SnapshotCancelled(RuntimeError):
+    pass
+
+
+def read_snapshot(client,full=False,cancel=None):
+    def check():
+        if cancel is not None and cancel.is_set():
+            raise SnapshotCancelled("Telemetry cancelled for Disable")
+    def query(i):
+        check();return client.query(i)
+    def exchange(op,args,n):
+        check();return client.exchange(op,args,n)
+    check()
     if not hasattr(client,"abi"):client.identify()
+    check()
     warnings=[]
     try:ext=native.read_extension(client)
     except (IOError,ValueError) as exc:
@@ -60,10 +73,10 @@ def read_snapshot(client,full=False):
     if ext and ext['cal_state'] in (1,2,3):
         return {"cal_busy":True,"extension":ext,"received":time.monotonic()}
     fields=range(len(FIELDS)) if full else LIVE_FIELDS
-    data={i:client.query(i) for i in fields if i not in OPTIONAL_FIELDS}
+    data={i:query(i) for i in fields if i not in OPTIONAL_FIELDS}
     def optional_status(name,selector):
         try:
-            value=client.exchange(0x8d,[selector],4)
+            value=exchange(0x8d,[selector],4)
             if value in (0,1):return value
             warnings.append(name+" unavailable: "+hex(value))
         except (IOError,ValueError) as exc:warnings.append(name+": "+str(exc))
@@ -72,6 +85,7 @@ def read_snapshot(client,full=False):
     owner=optional_status("PC ownership",0xfb) if guarded else None
     storage=optional_status("Storage fault",0xf2) if guarded else None
     if guarded:
+        check()
         try:calibration=client.calibration_fault()
         except (IOError,ValueError) as exc:calibration=None;warnings.append("Calibration fault: "+str(exc))
     else:calibration=None
@@ -80,28 +94,34 @@ def read_snapshot(client,full=False):
     if not verified:warnings.append("Native control status incomplete; motion and writes unavailable")
     invalid={FIELDS[i]:data[i] for i in FLAG_FIELDS if data[i] not in (0,1)}
     if data[0] not in (0,1,2):invalid["Control mode"]=data[0]
+    if data[6] not in (0,1,2):invalid["Enable mode"]=data[6]
+    if data[25] not in (0,1,2):invalid["UART motion state"]=data[25]
     if invalid:raise IOError("Invalid R02 readback: "+", ".join("{}={}".format(k,v) for k,v in invalid.items()))
     for i in fields:
         if i not in OPTIONAL_FIELDS:continue
-        try:data[i]=client.query(i)
+        try:data[i]=query(i)
         except (IOError,ValueError) as exc:
             data[i]=None;warnings.append(FIELDS[i]+": "+str(exc))
+    check()
+    if 2 in data and data[2] is not None and hasattr(client,"address") and data[2]!=client.address:
+        raise IOError("Native address changed during snapshot")
     try:sample=client.encoder_sample(data[0])
     except (IOError,ValueError) as exc:
         sample=None;warnings.append("Encoder position: "+str(exc))
-    if client.query(0)!=data[0] or client.query(24)!=data[24]:
+    if query(0)!=data[0] or query(24)!=data[24]:
         raise IOError("Native mode/output changed during snapshot; read again")
     # A sweep can be queued between the first extension read and the normal
     # report. Discard ordinary telemetry instead of presenting temporary
     # calibration settings as a normal snapshot.
     if ext:
-        final_state=client.exchange(0x8d,[0xf1],4)
+        final_state=exchange(0x8d,[0xf1],4)
         if final_state in (1,2,3):
             current=native.read_extension(client)
             if current and current['cal_state'] in (1,2,3):
                 return {"cal_busy":True,"extension":current,"received":time.monotonic()}
             raise IOError("Native calibration state changed during snapshot; read again")
         if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
+    check()
     return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"extension":ext,"warnings":warnings,"verified":verified}
 
 
@@ -148,7 +168,7 @@ class NativeDashboard:
         error=None
         for attempt in range(3):
             if self.cancel.is_set():raise IOError("Connection read cancelled")
-            try:return read_snapshot(self.client,True)
+            try:return read_snapshot(self.client,True,self.cancel)
             except (IOError,ValueError) as exc:
                 error=exc
                 if attempt<2:time.sleep(.15)
@@ -205,7 +225,7 @@ class NativeDashboard:
         self.cancel.clear()
         def work():
             value=fn(self.client)
-            result=read_snapshot(self.client,full)
+            result=read_snapshot(self.client,full,self.cancel)
             result["action_value"]=value
             return result
         self.schedule(kind,work);self.controls();a.message.set(kind+" requested…");return True
@@ -366,6 +386,10 @@ class NativeDashboard:
         self.pages.render(result,self.kind);self.units();self.controls();self.graph()
     def unknown(self,exc):
         a=self.app;self.last_error=str(exc);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
+        # A failed action may have changed persistent settings before the
+        # acknowledgement was lost. A recovered link needs a complete fresh
+        # baseline, not just the previous values plus live telemetry.
+        self.first=True;self.pages.baseline=None
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
         a.connection_text.set("SERIAL LINK UNKNOWN");a.setup_state.set("Controller state unknown")
         self.hold_active=False
@@ -378,6 +402,7 @@ class NativeDashboard:
         if self.client is None or self.close_pending:
             self.app.message.set("No active R02 serial session. Use independent hardware stop.");return
         self.cancel.set();self.velocity=None;self.hold_active=False;self.disable_pending=True
+        self.controls()
         self.app.message.set("Disable queued after current serial transaction. Use independent stop for immediate cutoff.")
     def reconnect(self):
         if self.future is not None and self.kind=="open":return
@@ -469,9 +494,10 @@ class NativeDashboard:
         if self.client is None:return
         if time.monotonic()>=self.next_poll and self.failures<3:
             velocity=self.velocity
+            self.cancel.clear()
             def poll():
                 if velocity is not None:native.renew(self.client,*velocity,self.cancel)
-                return read_snapshot(self.client,full=self.cal_busy or self.first)
+                return read_snapshot(self.client,full=self.cal_busy or self.first,cancel=self.cancel)
             self.schedule("poll",poll)
     def finish(self):
         a=self.app;self.pages.close();a.native=None

@@ -186,4 +186,39 @@ def apply(root):
  sweep_case(25,-1,1234,True,cancel_at=217)
  sweep_case(50,1,1234,True,duplicate=True)
  print('PASS: complete native local/remote calibration phase order, 400 scripted samples, wrap averaging, settings restoration and precommit cancellation.')""")
+ # PC ownership is a firmware-side boundary, not only a disabled Tk button.
+ # Do not allow legacy persistent setters, origin, reset, or blocking
+ # calibration to bypass verified inhibit. Standalone factory behavior
+ # remains unchanged until an explicit Studio takeover.
+ r('factory/src/commands.c','    if(studio_owned && MOTION_MODE==1 &&',
+   '''    if(studio_owned && (op==0x80 || op==0x82 || op==0x8a || op==0x8b ||
+       op==0x3f || op==0x91 || op==0x94 ||
+       (((op>=0x81 && op<=0x8c) || (op>=0x90 && op<=0x93) || (op>=0xa1 && op<=0xa5)) &&
+        (!studio_inhibit || MOTION_MODE || RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)))))){
+        reply(0,1);return;
+    }
+    if(studio_owned && MOTION_MODE==1 &&''')
+ r('factory/src/menu_navigation.c','if(studio_owned && RAM8(WORK_RAM(WS_UART_MOTION_STATE))==1)',
+   'if(studio_owned && RAM8(WORK_RAM(WS_UART_MOTION_STATE)))')
+ r('tools/test_sysinfo.py'," print('PASS: calibration reads committed factory flash only; invalid marker, sweep fault and storage fault are rejected.')",
+   """ print('PASS: calibration reads committed factory flash only; invalid marker, sweep fault and storage fault are rejected.')
+ # Actual dispatch rejects legacy bypasses for all modes and both finite
+ # and continuous motion. No mocked settings callback is invoked.
+ saved_ram=bytes(w.ram)
+ w.ram[owner]=1;w.ram[syms['studio_local_busy']-BASE]=0
+ w.ram[cs]=0
+ for mode in (0,1,2):
+  w.ram[0x735]=mode
+  for motion in (0,1,2):
+   w.ram[0x13]=motion;w.ram[0x5e2]=1;w.ram[latch]=0
+   for op,arg in ((0x80,0),(0x81,0),(0x82,0),(0x83,1),(0x84,16),(0x85,0),(0x86,0),(0x87,0),(0x88,0),(0x89,0),(0x8a,1),(0x8b,1),(0x8c,1),(0x90,1),(0x91,0),(0x92,1),(0x93,1),(0x94,0),(0x3f,0)):
+    assert command(op,arg)==0,(mode,motion,op)
+   for op in range(0xa1,0xa6):assert cmd16(op,123)==0,(mode,motion,op)
+   assert w.ram[0x735]==mode and w.ram[0x13]==motion
+  w.ram[0x13]=0;w.ram[0x5e2]=0;w.ram[latch]=1
+  for op,arg in ((0x80,0),(0x82,0),(0x8a,1),(0x8b,1),(0x3f,0),(0x91,0),(0x94,0)):
+   assert command(op,arg)==0
+ w.ram[:]=saved_ram
+ print('PASS: PC-owned native firmware refuses legacy persistent/endpoint/motion bypasses in every operating mode.')""")
+
 if __name__=='__main__':apply(Path(sys.argv[1]))
