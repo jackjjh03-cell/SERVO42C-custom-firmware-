@@ -13,6 +13,7 @@ from .r02_pages import NativePages
 from decimal import Decimal
 from threading import Event
 from .native_timing import TimingObservation
+from tools.factory_core.host_travel import TravelWindow
 from queue import SimpleQueue, Empty
 from . import r02_native as native
 
@@ -160,6 +161,7 @@ class NativeDashboard:
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
         self.progress_events=SimpleQueue()
         self.origin=None;self.target=None;self.first=True
+        self.travel_lower=None;self.travel_upper=None;self.travel_window=None;self.travel_invalid=False
         self.velocity=None;self.cal_busy=False;self.hold_active=False
         self.motion_choice=tk.StringVar(value="Position")
         self.motion_selector=ttk.Frame(app.dashboard_motion)
@@ -356,12 +358,28 @@ class NativeDashboard:
     def enable(self):
         if not self.ready():return
         mode=MODE_LABELS.index(self.app.mode_choice.get())
+        if self.travel_window and (self.travel_invalid or mode!=2):
+            self.app.message.set("Taught window requires valid UART reference; clear or reteach while released.");return
         def work(c):
             if c.identify()!=mode:raise ValueError("Apply the selected mode first")
             return c.release_inhibit(self.cancel)
         self.action("Enable",work,"Confirm safe clearance, appropriate current and an independent power cutoff. "+("Energize UART position hold at the current shaft angle? The native controller samples a new hold reference; no movement command will be sent. Keep the shaft stationary during enable." if mode==2 else "Enable motor output?")+" External EN may be ignored in Hold.")
     def ack(self):
         self.action("Acknowledge fault",lambda c:c.acknowledge_stall())
+    def teach_endpoint(self,which):
+        if which not in ("lower","upper") or not self.ready() or not self.live["inhibit"] or self.live["data"][24] or self.live["data"][0]!=2:return
+        if self.travel_window:self.app.message.set("Clear active window before teaching.");return
+        def work(c):
+            c.disabled()
+            if c.identify()!=2 or not c.pc_inhibited():raise ValueError("Release UART motor before teaching")
+            first=c.encoder_sample(2)
+            time.sleep(.15)
+            second=c.encoder_sample(2)
+            c.disabled()
+            if first is None or second is None or second[0]<=first[0] or abs(signed_delta48(second[1],first[1]))>2:
+                raise ValueError("Hold shaft stationary for endpoint capture")
+            return signed_delta48(second[1],0)
+        self.action("Teach "+which,work)
     def zero(self):
         if self.live is None or not self.live["inhibit"] or self.live["data"][24] or self.position is None:return
         if not messagebox.askyesno("Set local zero","Set Studio's session-relative position zero? This does not change the factory calibration or flash.",parent=self.app.root):return
@@ -372,9 +390,11 @@ class NativeDashboard:
             if not value.is_finite() or not 0<abs(value)<=360:raise ValueError("Finite increments must be nonzero and no more than one revolution")
             speed,profile=self.pages.motion_values()
         except (ValueError,ArithmeticError) as exc:self.app.message.set(str(exc));return
+        window=self.travel_window
+        if window and self.travel_invalid:self.app.message.set("Taught travel reference invalid; clear or reteach while released.");return
         def work(c):
             # Native finite dispatch verifies ownership, calibration, protection, idle and output before writing.
-            count=c.start_increment(value,speed,profile,self.cancel)
+            count=c.start_increment(value,speed,profile,self.cancel,host_window=window) if window else c.start_increment(value,speed,profile,self.cancel)
             return (str(value),count,target)
         self.action("Move",work)
     def move_steps(self,direction):
@@ -410,6 +430,8 @@ class NativeDashboard:
         if self.app.mode_choice.get()==MODE_LABELS[2] and self.motion_choice.get()=="Position" and self.app.step_increment.get()=='Hold':return 'break'
         return None
     def start_leased(self,selected,direction,hold=False):
+        if self.travel_window:
+            self.app.message.set("Taught travel window supports finite UART moves only. Clear it to use continuous or torque motion.");return False
         try:
             torque=selected==5;speed=int(self.app.torque.get() if torque else self.pages.speed.get())
             ticks=2000 if selected==3 else int(self.app.lease.get())
@@ -420,6 +442,7 @@ class NativeDashboard:
             return (speed,direction) if selected==3 else None
         return self.action("Velocity" if selected==3 else "Jog" if selected==4 else "Raw torque",work,None if hold else "Confirm unloaded motor and independent cutoff. Native motion will energize and move the shaft. Proceed?")
     def start_calibration(self):
+        if self.travel_window:self.app.message.set("Clear taught travel window before calibration.");return
         self.action("Calibration",lambda c:native.start_calibration(c,self.cancel),"Run the native full-revolution calibration sweep and rewrite this board's LUT? Uncouple the shaft; the native sweep deliberately energizes it even with ordinary motion inhibited. Keep an independent power cutoff. No other settings will be written.")
     def read_knots(self):
         self.action("Read knots",lambda c:native.read_knots(c,self.cancel,self.progress))
@@ -434,6 +457,8 @@ class NativeDashboard:
         if not delta:a.message.set("Already at the requested local coordinate.");return
         # Fresh encoder read on the serial worker, rather than moving by a stale GUI sample.
         origin=self.origin
+        window=self.travel_window
+        if window and self.travel_invalid:a.message.set("Taught travel reference invalid; clear or reteach while released.");return
         try:speed,profile=self.pages.motion_values()
         except ValueError as exc:a.message.set(str(exc));return
         def work(c):
@@ -442,7 +467,8 @@ class NativeDashboard:
             angle=Decimal(target-(signed_delta48(sample[1],0)-origin))*360/65536
             if not angle:return ("0",0,target)
             if abs(angle)>360:raise ValueError('Absolute move exceeds one revolution; split the command')
-            return (str(angle),c.start_increment(angle,speed,profile,self.cancel),target)
+            count=c.start_increment(angle,speed,profile,self.cancel,host_window=window) if window else c.start_increment(angle,speed,profile,self.cancel)
+            return (str(angle),count,target)
         self.action("Move",work)
     def units(self):
         a=self.app
@@ -484,6 +510,8 @@ class NativeDashboard:
             self.timing.end_segment()
         self.full.update(data);self.live=result;self.cached=result
         if was_cal or changed or self.kind=="Mode":
+            if self.travel_window:self.travel_invalid=True
+            self.travel_lower=self.travel_upper=None
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
             self.origin=self.target=None;self.previous=None
             self.history.clear();self.frozen=[];a.graph_paused.set(False)
@@ -547,6 +575,8 @@ class NativeDashboard:
             # Invalid encoder/calibration makes a previously captured local
             # origin unsuitable for a subsequent absolute move.
             self.origin=self.target=None;self.previous=None
+            if self.travel_window:self.travel_invalid=True
+            self.travel_lower=self.travel_upper=None
             sample=None
         stamp=result["received"]
         if sample is not None:
@@ -571,6 +601,8 @@ class NativeDashboard:
             angle=(self.position%65536)*2*math.pi/65536
             a.encoder_dial.create_line(39,39,39+25*math.sin(angle),39-25*math.cos(angle),fill="#66bdf7",width=3)
         a.unit_text.set("Position is encoder feedback. Speed is estimated from host samples; demand and current feedback are raw values.")
+        if self.kind=="Teach lower":self.travel_lower=result["action_value"]
+        if self.kind=="Teach upper":self.travel_upper=result["action_value"]
         self.pages.render(result,self.kind);self.units();self.controls();self.graph()
     def unknown(self,exc):
         a=self.app;self.last_error=str(exc);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
@@ -578,6 +610,8 @@ class NativeDashboard:
         # acknowledgement was lost. A recovered link needs a complete fresh
         # baseline, not just the previous values plus live telemetry.
         self.first=True;self.pages.baseline=None;self.pages.system_baseline=None
+        if self.travel_window:self.travel_invalid=True
+        self.travel_lower=self.travel_upper=None
         self.pending_action=None
         self.timing.clear();self.pages.planner.clear_confirmed_timing()
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
