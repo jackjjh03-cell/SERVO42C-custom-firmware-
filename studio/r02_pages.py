@@ -168,9 +168,8 @@ class NativePages:
                 except OSError as exc:status.set(str(exc))
         # Capture Tk variables on the UI thread, never inside the serial worker.
         def read_command():
-            from .r02_native import diagnostic_read
             request=command.get()
-            if self.s.action("Diagnostic read",lambda c:diagnostic_read(c,request)):
+            if self.s.diagnostic_read(request):
                 status.set("Read requested; refresh log for response.")
         ttk.Button(row,text="Read",command=read_command).pack(side="left",padx=4)
         ttk.Button(row,text="Refresh",command=refresh).pack(side="left")
@@ -306,6 +305,8 @@ class NativePages:
     def mode_draft(self,name):
         return modes.validate_mode({k:int(v.get()) for k,v in self.mode_vars[name].items()})
     def save_mode(self,name):
+        if self.s.future is not None or self.s.close_pending:
+            self.a.message.set("Controller busy; save the profile after the operation.");return
         try:
             values=self.mode_draft(name)
             local=dict(self.mode_profiles);local[name]=values

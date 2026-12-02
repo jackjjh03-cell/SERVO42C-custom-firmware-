@@ -13,6 +13,8 @@ Audit scope: native Studio dashboard, UART client, mode profile editor, command 
 
 Compiled and Python regressions accompany these corrections. The original current feedback, encoder lookup, position loop and calibration algorithm remain the reference.
 
+- The native diagnostic console can issue whitelisted reads while the port remains open but ordinary telemetry is unavailable. Local mode changes discard old coordinate references and force a fresh configuration baseline.
+
 ## Next checks
 
 After these regressions pass, measure actual serial response and lease renewal timing, verify a complete OPEN/FOC/UART mode/profile round trip, check the UI's actual direction and Hold behavior, and verify calibration/enable/disable on the bench. The current firmware has limited application flash; keep additions small and prefer PC-side improvements. The compiled model is not a measurement of electrical UART timing or motor behavior.

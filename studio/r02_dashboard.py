@@ -229,6 +229,15 @@ class NativeDashboard:
             result["action_value"]=value
             return result
         self.schedule(kind,work);self.controls();a.message.set(kind+" requested…");return True
+    def diagnostic_read(self,request):
+        # A failed normal snapshot must not hide the one tool which can
+        # help diagnose it. This path accepts only the native read whitelist.
+        if self.client is None or self.future is not None or self.disable_pending or self.close_pending or self.cal_busy:
+            self.app.message.set("Serial port unavailable or busy.");return False
+        if self.velocity is not None:
+            self.app.message.set("Disable continuous motion before manual diagnostics.");return False
+        self.schedule("manual-read",lambda:native.diagnostic_read(self.client,request))
+        self.controls();return True
     def apply_mode(self):
         mode=MODE_LABELS.index(self.app.mode_choice.get())
         profiles={k:dict(v) for k,v in self.pages.mode_profiles.items()}
@@ -340,8 +349,17 @@ class NativeDashboard:
             a.setup_detail.set('Sweep {}/400; gate bits {}. Disable cancels before commit; independent stop remains essential.'.format(ext['cal_progress'],ext['gates']))
             self.pages.cal_info.set(a.setup_detail.get());self.pages.cal_progress.set(ext['cal_progress']);self.controls();self.units();self.graph();return
         was_cal=self.cal_busy;self.cal_busy=False
-        data=result["data"];self.full.update(data);self.live=result;self.cached=result
-        if was_cal or self.kind=="Mode":self.origin=self.target=None
+        data=result["data"]
+        previous_mode=self.cached["data"][0] if self.cached else None
+        changed=previous_mode is not None and previous_mode!=data[0]
+        self.full.update(data);self.live=result;self.cached=result
+        if was_cal or changed or self.kind=="Mode":
+            self.origin=self.target=None;self.previous=None
+        # An onboard mode change can reset the native reference and settings.
+        # Never leave a previously captured baseline available for edits.
+        if changed and len(data)!=len(FIELDS):
+            self.pages.baseline=None
+            self.first=True
         if self.kind=="Velocity" and not self.cancel.is_set():self.velocity=result.get("action_value")
         if self.velocity and (data[25]!=1 or result['inhibit'] or not data[24]):self.velocity=None
         self.failures=0;self.next_poll=time.monotonic()+.5
@@ -350,8 +368,9 @@ class NativeDashboard:
             self.last_error="; ".join(result["warnings"])
             a.message.set("Connected; optional readback unavailable: "+result["warnings"][0])
         selected=MODE_LABELS.index(a.mode_choice.get()) if a.mode_choice.get() in MODE_LABELS else -1
-        if self.first or self.kind=="Mode" and min(selected,2)!=data[0] or data[24] and min(selected,2)!=data[0]:
-            a.mode_choice.set(MODE_LABELS[data[0]]);self.first=False
+        if self.first or changed or self.kind=="Mode" and min(selected,2)!=data[0] or data[24] and min(selected,2)!=data[0]:
+            a.mode_choice.set(MODE_LABELS[data[0]])
+        if len(data)==len(FIELDS):self.first=False
         a.active_mode.set("Controller mode: "+MODE_LABELS[data[0]])
         faults=[]
         if data[26]:faults.append("Stall")
@@ -446,12 +465,15 @@ class NativeDashboard:
                     if self.reopen:
                         self.close_pending=False;self.reopen=False;self.start();return
                     self.finish();return
-                self.render(result)
+                if kind=="manual-read":
+                    self.app.message.set(result);self.controls()
+                    if self.live is None:self.failures=0;self.first=True;self.next_poll=0
+                else:self.render(result)
                 if kind=="open" and not result.get("warnings"):self.app.message.set("Connected to controller. No writes sent.")
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
-                elif kind not in ("open","poll","Move"):self.app.message.set(kind+" completed; native readback refreshed.")
+                elif kind not in ("open","poll","Move","manual-read"):self.app.message.set(kind+" completed; native readback refreshed.")
             except Exception as exc:
                 self.unknown(exc)
                 if kind=="close":

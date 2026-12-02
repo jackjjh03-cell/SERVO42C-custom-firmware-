@@ -56,6 +56,17 @@ def main():
         assert not a.workspace_buttons["Travel limits"].winfo_manager()
         a.native.pages.navigate("Motor setup");root.update()
         assert a.native.pages.frames["Motor setup"].winfo_ismapped()
+        # A read-only diagnostic remains usable without a full synchronized
+        # snapshot. Test the actual worker path without enabling the output.
+        a.native.live=None
+        assert a.native.diagnostic_read("8D 07")
+        wait(lambda:a.native.future is None and a.native.live is not None)
+        assert not c.writes
+        # Simulate a native mode change with an old local position reference.
+        a.native.origin=65536;a.native.target=66000;c.mode=2
+        wait(lambda:a.native.live and a.native.live["data"][0]==2 and not a.native.first)
+        assert a.native.origin is None and a.native.target is None
+        assert a.mode_choice.get()=="UART" and not c.writes
         a.native.pages.navigate("Dashboard");root.update()
         assert not a.submit(lambda _:c.writes.append("wrong protocol"))
         a.disable()
