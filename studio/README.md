@@ -55,7 +55,7 @@ To keep your FOC settings while experimenting with UART:
 
 The profiles are saved on the PC. The controller itself still has one shared settings record. When changing modes through Studio, the saved settings for the selected mode are loaded if a profile exists. Changing modes on the OLED alone does not restore these profiles. Check the profile before applying it to another motor.
 
-The current selector uses indices 0–12 (200 nominal units per step). Position gains use the factory Q9 format; the other gain and PWM values are raw units.
+Motor current is selected in nominal mA (200 mA increments, stored as native indices 0–12). This is a controller setting, not a measured current. Position gains use the factory Q9 format; the other gain and PWM values are raw units. Settings show the editor, controller readback and saved profile side by side. Changed values are highlighted and edited tabs are marked with an asterisk. Hover over or focus a field for its purpose and range. Use Import profile or Export profile below the selected mode to transfer an individual profile; import only edits the selected tab.
 
 ## Calibration
 

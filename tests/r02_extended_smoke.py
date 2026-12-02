@@ -65,8 +65,14 @@ def main():
         assert all(not v.get() for v in pages.mode_vars["OPEN"].values())
         pages.navigate("Motor setup");pages.setup_tabs.select(3);root.update()
         pages.mode_vars["UART"]["Kp raw"].set("2000")
+        assert pages.setup_tabs.tab(3,"text")=="UART *"
+        assert pages.mode_rows["UART"]["Kp raw"][0].cget("style")=="Edited.TLabel"
+        assert pages.mode_rows["UART"]["Kp raw"][2].cget("text")=="2345"
+        assert pages.mode_rows["UART"][ "Current index (0–12)" ][1].get()=="1200"
+        assert pages.selected_editor()=="UART"
         pages.undo_button.invoke()
         assert pages.mode_vars["UART"]["Kp raw"].get()=="2345"
+        assert pages.setup_tabs.tab(3,"text")=="UART"
         pages.redo_button.invoke()
         assert pages.mode_vars["UART"]["Kp raw"].get()=="2000"
         pages.undo_button.invoke()

@@ -1,0 +1,41 @@
+"""Presentation of confirmed native settings; no new firmware units."""
+LABELS={
+    "Microsteps (1–256)":"Microsteps",
+    "EN (0=L, 1=H, 2=Hold)":"Enable input",
+    "Direction (0=CW, 1=CCW)":"Direction",
+    "Protection (1=on)":"Protection",
+    "Interpolation (0=off, 1=on)":"Interpolation",
+    "Current index (0–12)":"Current (nom. mA)",
+    "Kp raw":"Kp (Q9 raw)","Ki raw":"Ki (Q9 raw)","Kd raw":"Kd (Q9 raw)",
+    "Current-loop gain raw (factory Q11 / ACC)":"Current-loop gain (raw)",
+    "PWM limit raw":"PWM limit (raw)",
+}
+HELP={
+    "Microsteps (1–256)":"1–256. Native external step subdivision; changing it changes the pulse-to-position scale.",
+    "EN (0=L, 1=H, 2=Hold)":"Active low / active high / Hold. Hold ignores external EN, not the PC output inhibit.",
+    "Direction (0=CW, 1=CCW)":"CW or CCW. Native direction convention; verify actual shaft direction before use.",
+    "Protection (1=on)":"Keep enabled for Studio motion. An existing factory-off setting may be retained, but Studio cannot turn it off.",
+    "Interpolation (0=off, 1=on)":"Off or On. Native external step interpolation.",
+    "Current index (0–12)":"0–2400 nominal mA in 200 mA steps. Select a value appropriate for the motor; not a measured winding current.",
+    "Kp raw":"0–65535, factory Q9. Proportional position-loop gain; increasing it may cause oscillation.",
+    "Ki raw":"0–65535, factory Q9. Integral position-loop gain; excessive gain may cause overshoot.",
+    "Kd raw":"0–65535, factory Q9. Derivative position-loop gain; excessive gain may amplify noise.",
+    "Current-loop gain raw (factory Q11 / ACC)":"0–65535 raw, native Q11 / ACC parameter. Changes the factory current-loop response; retain the original value unless tuning.",
+    "PWM limit raw":"0–1200 raw. Native control output limit, not amperes or measured torque.",
+}
+CHOICES={"EN (0=L, 1=H, 2=Hold)":("Active low","Active high","Hold"),
+         "Direction (0=CW, 1=CCW)":("CW","CCW"),
+         "Protection (1=on)":("Off","On"),"Interpolation (0=off, 1=on)":("Off","On")}
+def display_value(key,value):
+    if value is None:return "—"
+    if key=="Current index (0–12)":return str(value*200)
+    if key in CHOICES and 0<=value<len(CHOICES[key]):return CHOICES[key][value]
+    return str(value)
+def valid_value(key,raw):
+    try:value=int(raw)
+    except (ValueError,TypeError):return False
+    if key=="Microsteps (1–256)":return 1<=value<=256
+    if key in CHOICES:return 0<=value<len(CHOICES[key])
+    if key=="Current index (0–12)":return 0<=value<=12
+    if key=="PWM limit raw":return 0<=value<=1200
+    return 0<=value<=65535

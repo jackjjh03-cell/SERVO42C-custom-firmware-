@@ -21,6 +21,13 @@ class Fake:
         self.calls.append(("tuning",key,val))
         self.data[TUNING[key][1]]=val
 class TestModes(unittest.TestCase):
+    def test_individual_profile_export(self):
+        values=m.factory_defaults()
+        content=m.export_text("FOC",values)
+        self.assertEqual(m.parse_export(content,"FOC"),values)
+        with self.assertRaises(ValueError):m.parse_export(content,"UART")
+        with self.assertRaises(ValueError):m.parse_export("{}", "FOC")
+        with self.assertRaises(ValueError):m.parse_export(" "*16385,"FOC")
     def test_factory_defaults(self):
         values=m.factory_defaults()
         self.assertEqual(values,{"Current index (0–12)":6,"Kp raw":1638,"Ki raw":1,"Kd raw":1638,

@@ -28,6 +28,19 @@ def factory_defaults():
 def capture(config):
     return validate_mode({key:config[key] for key in MODE_KEYS})
 
+def export_text(name,values):
+    if name not in MODES:raise ValueError("Unknown mode")
+    return json.dumps({"schema":"native-mode-profile-1","mode":name,"settings":validate_mode(values)},indent=2)+"\n"
+
+def parse_export(text,name):
+    if len(text)>16384:raise ValueError("Profile file too large")
+    doc=json.loads(text)
+    if not isinstance(doc,dict) or set(doc)!={"schema","mode","settings"} or doc["schema"]!="native-mode-profile-1":
+        raise ValueError("Not a Studio mode profile")
+    if name not in MODES or doc["mode"]!=name:
+        raise ValueError("Open the matching "+str(doc["mode"])+" tab to import this profile")
+    return validate_mode(doc["settings"])
+
 def load(path):
     if not path.exists():return {}
     with path.open(encoding="utf-8") as stream:doc=json.load(stream)

@@ -10,6 +10,7 @@ from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_valu
 from tools.factory_core.factory_tuning import PROFILES,run_trials
 from . import r02_mode_profiles as modes, native_graph
 from . import preferences, units
+from .setting_help import HELP, LABELS, display_value, valid_value
 
 class NativePages:
     def __init__(self,session):
@@ -37,6 +38,15 @@ class NativePages:
         self.quick_children=[(w,w.pack_info()) for w in a.quick_bar.winfo_children() if w.winfo_manager()]
         for w,_ in self.quick_children:w.pack_forget()
         self.system_displays={}
+        self.system_rows={};self.mode_rows={};self.editor_tabs={}
+        self.parameter_help=tk.StringVar(value="Select a setting to see its purpose and range.")
+        style=ttk.Style(a.root)
+        style.configure("Edited.TLabel",foreground="#f4b35f")
+        style.configure("Invalid.TLabel",foreground="#f28b82")
+        style.configure("Edited.TEntry",fieldbackground="#403726")
+        style.configure("Edited.TCombobox",fieldbackground="#403726")
+        style.map("Edited.TCombobox",fieldbackground=[("readonly","#403726")])
+        style.configure("Invalid.TEntry",fieldbackground="#482b30")
         # Native labels in the existing dashboard, restoring the archived UI
         # unchanged when the R02 session closes.
         self.old_labels=[]
@@ -73,11 +83,16 @@ class NativePages:
         footer=ttk.Frame(setup);footer.pack(fill="x",pady=(4,0))
         self.defaults_button=ttk.Button(footer,text="Restore defaults",command=self.defaults_selected)
         self.defaults_button.pack(side="left",padx=3)
-        ttk.Label(footer,text="Editor only — Apply to write changes.").pack(side="left",padx=8)
+        self.profile_import=ttk.Button(footer,text="Import profile",command=self.import_selected)
+        self.profile_import.pack(side="left",padx=3)
+        self.profile_export=ttk.Button(footer,text="Export profile",command=self.export_selected)
+        self.profile_export.pack(side="left",padx=3)
+        ttk.Label(setup,textvariable=self.parameter_help,wraplength=640,justify="left").pack(fill="x",anchor="w",pady=(4,0))
         self.setup_tabs.bind("<<NotebookTabChanged>>",lambda _:self.update_edit_toolbar())
         # The application hides top-level tabs using Workspace.TNotebook;
         # these ordinary tabs deliberately remain visible.
         system=ttk.Frame(self.setup_tabs,padding=6);self.setup_tabs.add(system,text="System")
+        self.editor_tabs[str(system)]="System"
         self.system_status=tk.StringVar(value="Reading controller…")
         ttk.Label(system,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
         ttk.Label(system,text="Shared controller settings. Disable output to apply changes; UART baud and address are set on the controller OLED and matched in the connection bar.",wraplength=620).pack(anchor="w",pady=(0,4))
@@ -94,7 +109,10 @@ class NativePages:
         inner.bind("<Configure>",lambda _:canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>",lambda e:canvas.itemconfigure(win,width=e.width))
         motor=ttk.LabelFrame(inner,text="Drive and protection",padding=8);motor.pack(fill="x",pady=4)
-        for row,key in enumerate(modes.SYSTEM_KEYS):self.field(motor,row,key,key)
+        ttk.Label(motor,text="Parameter").grid(row=0,column=0,sticky="w",padx=4)
+        ttk.Label(motor,text="Edit value").grid(row=0,column=1,sticky="w",padx=5)
+        ttk.Label(motor,text="Controller").grid(row=0,column=2,sticky="w",padx=5)
+        for row,key in enumerate(modes.SYSTEM_KEYS,1):self.field(motor,row,key,LABELS[key])
         buttons=ttk.Frame(system);buttons.pack(fill="x",pady=6)
         self.system_apply=self.button(buttons,"Apply system settings",self.apply,True)
         self.refresh_settings=self.button(buttons,"Read current settings",self.reload)
@@ -102,17 +120,34 @@ class NativePages:
         for var in self.fields.values():var.trace_add("write",lambda *_:self.system_edited())
         for index,name in enumerate(modes.MODES):
             frame=ttk.Frame(self.setup_tabs,padding=8);self.setup_tabs.add(frame,text=name)
+            self.editor_tabs[str(frame)]=name
             state=tk.StringVar(value="No saved profile");self.mode_status[name]=state
             ttk.Label(frame,textvariable=state,wraplength=620).pack(anchor="w",pady=4)
             ttk.Label(frame,text="Read active values or load factory defaults. Edit and apply to the controller, or save for the next mode switch. Undo and Redo above affect only this tab's editor.",wraplength=620).pack(anchor="w",pady=4)
             fields=ttk.Frame(frame);fields.pack(anchor="w")
-            self.mode_vars[name]={}
-            for row,key in enumerate(modes.MODE_KEYS):
+            self.mode_vars[name]={};self.mode_rows[name]={}
+            for col,heading in enumerate(("Parameter","Edit value","Controller","Saved profile")):
+                ttk.Label(fields,text=heading).grid(row=0,column=col,sticky="w",padx=4)
+            for row,key in enumerate(modes.MODE_KEYS,1):
                 var=tk.StringVar(value=str(self.mode_profiles.get(name,{}).get(key,"")))
                 self.mode_vars[name][key]=var
-                label="Motor current (index 0–12)" if key.startswith("Current index") else key
-                ttk.Label(fields,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=3)
-                ttk.Entry(fields,textvariable=var,width=14).grid(row=row,column=1,sticky="w",padx=4,pady=3)
+                label=ttk.Label(fields,text=LABELS[key]);label.grid(row=row,column=0,sticky="w",padx=4,pady=3)
+                # Present nominal mA while retaining the exact native index
+                # in the stored profile and serial protocol.
+                if key==modes.MODE_KEYS[0]:
+                    shown=tk.StringVar()
+                    w=ttk.Combobox(fields,textvariable=shown,values=tuple(str(i*200) for i in range(13)),width=12,state="readonly")
+                    def from_index(*_,v=var,d=shown):
+                        try:d.set(str(int(v.get())*200) if 0<=int(v.get())<=12 else "")
+                        except ValueError:d.set("")
+                    def to_index(_,v=var,d=shown):v.set(str(int(d.get())//200))
+                    var.trace_add("write",from_index);w.bind("<<ComboboxSelected>>",to_index);from_index()
+                else:w=ttk.Entry(fields,textvariable=var,width=14)
+                w.grid(row=row,column=1,sticky="w",padx=4,pady=3)
+                live_label=ttk.Label(fields,text="—",width=12);live_label.grid(row=row,column=2,sticky="w",padx=5)
+                saved_label=ttk.Label(fields,text="—",width=12);saved_label.grid(row=row,column=3,sticky="w",padx=5)
+                self.mode_rows[name][key]=(label,w,live_label,saved_label)
+                self.bind_help(key,label,w,live_label,saved_label)
             row=ttk.Frame(frame);row.pack(fill="x",pady=6)
             self.mode_capture[name]=self.button(row,"Read active values",lambda n=name:self.capture_mode(n))
             self.mode_save[name]=self.button(row,"Save profile",lambda n=name:self.save_mode(n))
@@ -264,7 +299,7 @@ class NativePages:
             except OSError as exc:self.a.message.set(str(exc))
     def field(self,parent,row,key,label):
         var=tk.StringVar(value="");self.fields[key]=var
-        ttk.Label(parent,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=3)
+        caption=ttk.Label(parent,text=label);caption.grid(row=row,column=0,sticky="w",padx=4,pady=3)
         choices={}
         if key.startswith("EN "):choices={"Active low":0,"Active high":1,"Hold (ignore EN pin)":2}
         elif key.startswith("Direction"):choices={"CW":0,"CCW":1}
@@ -278,6 +313,26 @@ class NativePages:
             shown.trace_add("write",edit)
         else:w=ttk.Entry(parent,textvariable=var,width=18)
         w.grid(row=row,column=1,sticky="w",padx=5);self.editors.append((w,bool(choices)))
+        readout=ttk.Label(parent,text="—");readout.grid(row=row,column=2,sticky="w",padx=5)
+        self.system_rows[key]=(caption,w,readout)
+        self.bind_help(key,caption,w,readout)
+    def bind_help(self,key,*widgets):
+        for widget in widgets:
+            widget.bind("<Enter>",lambda _,k=key:self.parameter_help.set(HELP[k]),add="+")
+            widget.bind("<FocusIn>",lambda _,k=key:self.parameter_help.set(HELP[k]),add="+")
+    def mark_field(self,key,raw,reference,label,widget):
+        valid=valid_value(key,raw)
+        edited=reference is not None and raw!=str(reference)
+        label.configure(style="Invalid.TLabel" if raw and not valid else "Edited.TLabel" if edited else "TLabel")
+        if isinstance(widget,ttk.Combobox):
+            widget.configure(style="Edited.TCombobox" if edited else "TCombobox")
+        else:widget.configure(style="Invalid.TEntry" if raw and not valid else "Edited.TEntry" if edited else "TEntry")
+    def mark_tab(self,name,dirty):
+        for tab,scope in self.editor_tabs.items():
+            if scope==name:
+                caption=name+(" *" if dirty else "")
+                if self.setup_tabs.tab(tab,"text")!=caption:self.setup_tabs.tab(tab,text=caption)
+                break
     def button(self,parent,label,fn,write=False):
         b=ttk.Button(parent,text=label,command=fn);b.pack(side="left" if parent.winfo_class()=="TFrame" and parent not in self.frames.values() else "top",anchor="w",padx=3,pady=3)
         if write:self.writes.append(b)
@@ -393,6 +448,16 @@ class NativePages:
         elif current is not None and draft is not None:status+=" Editor differs from controller."
         if draft is None and any(self.editor_values(name).values()):status+=" Check value ranges."
         self.mode_status[name].set(status)
+        self.mark_tab(name,edited or (draft is not None and current is not None and draft!=current))
+        for key,(label,w,live_label,saved_label) in self.mode_rows[name].items():
+            actual=current.get(key) if current is not None else None
+            stored=saved.get(key) if saved is not None else None
+            ref=actual if actual is not None else stored
+            if ref is None:ref=self.mode_checkpoint.get(name,{}).get(key)
+            self.mark_field(key,self.mode_vars[name][key].get(),ref,label,w)
+            live_label.configure(text=display_value(key,actual))
+            saved_label.configure(text=display_value(key,stored))
+            w.configure(state=("readonly" if key==modes.MODE_KEYS[0] else "normal") if self.s.available() else "disabled")
         available=self.s.available()
         self.update_edit_toolbar()
         self.mode_save[name].configure(state="normal" if available and draft is not None else "disabled")
@@ -403,7 +468,7 @@ class NativePages:
         return {key:var.get() for key,var in self.mode_vars[name].items()}
     def selected_editor(self):
         if not self.setup_tabs.select():return "System"
-        return self.setup_tabs.tab(self.setup_tabs.select(),"text")
+        return self.editor_tabs.get(self.setup_tabs.select(),"System")
     def update_edit_toolbar(self):
         name=self.selected_editor()
         available=self.s.available()
@@ -420,6 +485,10 @@ class NativePages:
         self.redo_button.configure(state="normal" if available and redo else "disabled")
         restore= name in self.mode_checkpoint or (name=="System" and self.system_baseline is not None and not self.system_conflict)
         self.defaults_button.configure(text="Restore "+name+" defaults",state="normal" if available and restore else "disabled")
+        self.profile_import.configure(state="normal" if available and name in self.mode_checkpoint else "disabled")
+        try:valid=name in self.mode_checkpoint and bool(self.mode_draft(name))
+        except (ValueError,TypeError):valid=False
+        self.profile_export.configure(state="normal" if available and valid else "disabled")
     def mode_edited(self,name):
         if self.editor_updating:return
         self.mode_redo.pop(name,None)
@@ -501,6 +570,11 @@ class NativePages:
         elif self.system_dirty():note="Unsaved edits. Apply to write them to the controller."
         else:note="Editor matches the last controller readback."
         self.system_edit_note.set(note)
+        self.mark_tab("System",self.system_dirty() or self.system_conflict)
+        for key,(label,w,readout) in self.system_rows.items():
+            current=self.system_baseline.get(key) if self.system_baseline is not None else None
+            self.mark_field(key,self.fields[key].get(),current,label,w)
+            readout.configure(text=display_value(key,current))
         self.update_edit_toolbar()
     def system_edited(self):
         if self.editor_updating:return
@@ -554,21 +628,29 @@ class NativePages:
         try:draft=self.draft();baseline=dict(self.system_baseline)
         except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
         self.s.action("Save system settings",lambda c:c.apply_system_settings(draft,baseline,self.s.cancel),"Apply changed system settings? Motor output remains disabled. Mode-specific current and PID settings will not change.",True)
-    def import_profile(self):
-        path=filedialog.askopenfilename(filetypes=[("JSON","*.json")])
+    def import_selected(self):
+        name=self.selected_editor()
+        if name not in modes.MODES or not self.s.available():return
+        path=filedialog.askopenfilename(parent=self.a.root,filetypes=[("Mode profile","*.json")])
+        if not path or not self.s.available() or self.selected_editor()!=name:return
+        try:
+            with open(path,encoding="utf-8") as stream:values=modes.parse_export(stream.read(16385),name)
+            self.mode_checkpoint[name]=self.editor_values(name)
+            self.mode_redo.pop(name,None)
+            self.set_editor(name,values)
+            self.a.message.set(name+" profile imported into editor. Apply or save when ready.")
+        except (OSError,ValueError) as exc:self.a.message.set(str(exc))
+    def export_selected(self):
+        name=self.selected_editor()
+        if name not in modes.MODES or not self.s.available():return
+        try:content=modes.export_text(name,self.mode_draft(name))
+        except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
+        path=filedialog.asksaveasfilename(parent=self.a.root,initialfile=name.lower()+"-profile.json",defaultextension=".json",filetypes=[("Mode profile","*.json")])
         if not path:return
         try:
-            with open(path,encoding="utf-8") as f:values=parse_profile(f.read())
-            for key,v in values.items():self.fields[key].set(str(v))
-        except (ValueError,OSError) as exc:self.a.message.set(str(exc))
-    def export_profile(self):
-        try:value=profile_text(self.draft())
-        except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
-        path=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("JSON","*.json")])
-        if path:
-            try:
-                with open(path,"w",encoding="utf-8") as f:f.write(value)
-            except OSError as exc:self.a.message.set(str(exc))
+            with open(path,"w",encoding="utf-8") as stream:stream.write(content)
+            self.a.message.set(name+" editor profile exported.")
+        except OSError as exc:self.a.message.set(str(exc))
     def start_tune(self):
         objective=self.objective.get()
         self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel),"Run bounded 10-degree forward/reverse trials? Confirm unloaded motor, appropriate current, clearance and independent cutoff. Disable cancels.",True)
