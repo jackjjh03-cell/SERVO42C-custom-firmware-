@@ -166,7 +166,7 @@ class NativeDashboard:
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
         self.progress_events=SimpleQueue()
         self.origin=None;self.target=None;self.first=True
-        self.velocity=None;self.cal_busy=False;self.hold_active=False
+        self.velocity=None;self.cal_busy=False;self.hold_active=False;self.auto_stop_sent=False
         self.motion_choice=tk.StringVar(value="Position")
         self.motion_selector=ttk.Frame(app.dashboard_motion)
         ttk.Label(self.motion_selector,text="UART movement").pack(side="left")
@@ -212,7 +212,7 @@ class NativeDashboard:
         if a.graph_view.get() not in native_graph.VIEWS:a.graph_view.set("Drive demand" if a.graph_view.get()=="Load" else "Position")
         a.demand_label.configure(text="Drive demand")
         self.history.clear();self.frozen=[]
-        self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.cancel.clear()
+        self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.auto_stop_sent=False;self.cancel.clear()
         self.timing.clear()
         self.pages.planner.clear_confirmed_timing()
         self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None # Never transfer previous-session readings.
@@ -323,6 +323,7 @@ class NativeDashboard:
         self.run_action(kind,fn,full);return True
     def run_action(self,kind,fn,full):
         self.cancel.clear()
+        if kind in ("Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial"):self.auto_stop_sent=False
         def work():
             if self.cancel.is_set():raise SnapshotCancelled("Action cancelled before transmission")
             value=fn(self.client)
@@ -493,6 +494,7 @@ class NativeDashboard:
         data=result["data"]
         previous_mode=self.cached["data"][0] if self.cached else None
         previous_drive=self.cached["data"][24] if self.cached else None
+        previous_owner=self.cached.get("owner") if self.cached else None
         changed=previous_mode is not None and previous_mode!=data[0]
         drive_changed=previous_drive is not None and previous_drive!=data[24]
         if drive_changed:
@@ -521,10 +523,14 @@ class NativeDashboard:
         # an additional half-second idle delay after a potentially slow
         # serial snapshot. Never renew once control/feedback is uncertain.
         self.next_poll=time.monotonic()+(.1 if self.velocity is not None else .5)
-        if self.velocity is not None and (not result.get("verified") or result.get("warnings") or
+        owned=result["owner"]==1 or (result["owner"] is None and previous_owner==1)
+        active=data[0]==2 and bool(data[25]) and owned
+        if result.get("verified") and not data[25] and not result.get("warnings"):
+            self.auto_stop_sent=False
+        if (self.velocity is not None or active) and (not result.get("verified") or result.get("warnings") or
                 not result.get("extension") or result["extension"]["gates"]!=3 or
                 data[26] or data[34] or result["storage"] or result["calibration"]):
-            self.velocity=None;self.cancel.set();self.disable_pending=True
+            self.request_motion_inhibit()
         # Only observe a continuous, Studio-owned UART velocity segment.
         # Use midpoint of the existing position query, not render time.
         if (self.velocity and result.get("verified") and not result.get("warnings") and
@@ -611,6 +617,12 @@ class NativeDashboard:
         a.workspace_status.set("LINK UNKNOWN")
         a.message.set(connection_hint(str(exc))+" Copy report in Diagnostics for details.")
         a.encoder_dial.delete("all");self.units();self.controls();self.graph()
+    def request_motion_inhibit(self):
+        # Only one automatic attempt per active episode. An explicit STOP
+        # remains available even if the automatic attempt was unconfirmed.
+        self.velocity=None;self.cancel.set();self.hold_active=False
+        if not self.auto_stop_sent:
+            self.auto_stop_sent=True;self.disable_pending=True
     def disable(self):
         if self.client is None or self.close_pending:
             self.app.message.set("No active R02 serial session. Use independent hardware stop.");return
@@ -703,7 +715,7 @@ class NativeDashboard:
                 self.unknown(exc)
                 if kind=="manual-read":self.pages.diagnostic_result.set("Read failed: "+str(exc))
                 if was_owned and motion_failed and not self.close_pending:
-                    self.disable_pending=True
+                    self.request_motion_inhibit()
                 if kind=="close":
                     self.finish();return
                 if kind=="open":self.app.message.set(connection_hint(str(exc))+" Initial connection failed; copy report in Diagnostics.")

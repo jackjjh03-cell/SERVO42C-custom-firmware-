@@ -111,6 +111,18 @@ class ExtensionTests(unittest.TestCase):
         c.motion=0;cancel.set()
         with self.assertRaises(ValueError):n.leased_motion(c,2,100,1,False,cancel)
         self.assertEqual(len(c.writes),3)
+    def test_cancel_during_readiness_no_motion_or_lease(self):
+        for cut in (1,4,8):
+            c=Client();cancel=Event();reads=[];query=c.query
+            def interrupt(i):
+                reads.append(i)
+                if len(reads)==cut:cancel.set()
+                return query(i)
+            c.query=interrupt
+            with self.assertRaisesRegex(ValueError,"cancelled"):
+                n.leased_motion(c,5,100,1,False,cancel)
+            self.assertEqual(len(reads),cut)
+            self.assertEqual(c.writes,[])
     def test_rejected_renewal_is_not_retried(self):
         class ExpiringClient(Client):
             def exchange(self,op,args,count):

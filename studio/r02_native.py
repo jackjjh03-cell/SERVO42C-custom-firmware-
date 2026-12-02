@@ -76,11 +76,19 @@ def read_knots(c,cancel,progress=None):
     return out
 
 
-def motion_ready(c):
+def motion_ready(c,cancel=None):
+    def check():
+        if cancel is not None and cancel.is_set():raise ValueError("Motion cancelled before transmission")
+    def query(i):
+        check();return c.query(i)
+    def exchange(op,args,num):
+        check();return c.exchange(op,args,num)
+    check()
     if c.identify()!=2 or c.pc_inhibited() or c.calibration_fault():raise ValueError('Enable owned, calibrated UART mode first')
-    if c.exchange(0x8d,[0xfb],4)!=1 or c.exchange(0x8d,[0xf2],4)!=0:raise ValueError('No PC ownership or flash fault')
-    if any(c.query(i)!=v for i,v in ((7,1),(19,65535),(24,1),(25,0),(26,0),(31,1),(34,0),(35,1),(36,1),(37,1),(39,0))):raise ValueError('Native readiness check failed')
-    ext=read_extension(c)
+    if exchange(0x8d,[0xfb],4)!=1 or exchange(0x8d,[0xf2],4)!=0:raise ValueError('No PC ownership or flash fault')
+    if any(query(i)!=v for i,v in ((7,1),(19,65535),(24,1),(25,0),(26,0),(31,1),(34,0),(35,1),(36,1),(37,1),(39,0))):raise ValueError('Native readiness check failed')
+    ext=read_extension(c,exchange)
+    check()
     if not ext or ext['gates']!=3 or ext['cal_state'] in (1,2,3):raise ValueError('Native gate or calibration state invalid')
 
 
@@ -89,7 +97,7 @@ def leased_motion(c,speed,ticks,direction,torque,cancel):
     if torque:
         if not 1<=abs(speed)<=1000:raise ValueError('Raw experimental torque demand: 1–1000')
     elif not 1<=speed<=127:raise ValueError('Native speed: 1–127 pulses/tick')
-    motion_ready(c)
+    motion_ready(c,cancel)
     if cancel.is_set():raise ValueError('Motion cancelled before transmission')
     put16(c,0xa0,ticks)
     if cancel.is_set():raise ValueError('Motion cancelled before transmission')

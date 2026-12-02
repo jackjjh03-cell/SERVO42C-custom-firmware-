@@ -48,3 +48,5 @@ Build-report correction: validate the actual primary linker layout (workspace, C
 PID search: combine independently beneficial gain terms, measure the combined candidate, repeat the best and restore original gains after each trial. Abort if the underlying native configuration changes. Continuous and finite owned-motion communication failures request one verified inhibit; repeated unknown-state polling does not keep resending it. Motion preset saving validates the on-disk snapshot (regression pending).
 
 Reduced mode profile verification to only the active mode and its six settings, with a second mode read and cancellation between transactions. PID context and response reads check cancellation at each serial boundary. No factory code or setting encoding changed. Regression pending.
+
+Motion admission checks cancel between serial requests before transmitting a profile/lease/move. Optional readback failures during a known active owned finite move request inhibit, just like leased motion. Automatic inhibit is one attempt per active episode; independent cutoff remains required when unconfirmed. Regression pending.

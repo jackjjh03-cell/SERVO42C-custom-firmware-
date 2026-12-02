@@ -289,7 +289,13 @@ def main():
         assert c.events.count("disable")==stops+1 and c.writes==before
         assert not c.motion and not c.gates
         a.dashboard_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
-        a.dashboard_enable.invoke();wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
+        c.motion=2
+        wait(lambda:a.native.live and a.native.live["data"][25]==2 and a.native.future is None)
+        stops=c.events.count("disable")
+        c.query=lambda i:(_ for _ in ()).throw(IOError("finite optional timeout")) if i==42 else read(i)
+        wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
+        c.query=read
+        assert c.events.count("disable")==stops+1 and not c.motion and not c.gates
         assert a.dashboard_enable.cget("text")=="Hold motor" and not c.gates
         assert str(a.dashboard_forward.cget("state"))=="disabled"
         # Encoder coordinates are independent of the native hold rebase.

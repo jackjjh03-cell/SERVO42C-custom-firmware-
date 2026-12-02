@@ -334,7 +334,10 @@ class FactoryClient:
         if curve in (129,130) and shift>>4<=12 and shift&15<=12 and self.exchange(0x8d,[0xec],4)==0x41535931:
             return curve,shift
         raise IOError("Invalid native trajectory configuration")
-    def configure_profile(self,curve,ramp_shift):
+    def configure_profile(self,curve,ramp_shift,cancel=None):
+        def check():
+            if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before profile transmission")
+        check()
         if type(curve) is not int or type(ramp_shift) is not int:
             raise ValueError("Invalid native trajectory shape or ramp")
         if curve in (129,130) and 0<=ramp_shift<=255 and ramp_shift>>4<=12 and ramp_shift&15<=12:
@@ -343,8 +346,10 @@ class FactoryClient:
         elif not (0<=curve<=2 and 0<=ramp_shift<=12):
             raise ValueError("Invalid native trajectory shape or ramp")
         old=self.profile_config()
+        check()
         if self.exchange(0x8d,[0xfb],4)!=1 or self.query(25)!=0:
             raise ValueError("Establish Studio ownership and idle native motion before trajectory changes")
+        check()
         if old==(curve,ramp_shift):return
         if self.exchange(0xa6,[curve,ramp_shift],1)!=1:
             raise IOError("Trajectory configuration rejected")
@@ -352,14 +357,20 @@ class FactoryClient:
             raise IOError("Trajectory configuration readback differs")
     def start_increment(self,degrees,speed_raw,profile=None,cancel=None):
         # No automatic mode change, enable, retry or continuous velocity.
+        def check():
+            if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before transmission")
+        def query(i):
+            check();return self.query(i)
+        check()
         if self.identify()!=2 or not self.finite_supported():
             raise ValueError("Select UART on factory-core ABI 3 before movement")
+        check()
         if self.exchange(0x8d,[0xfb],4)!=1 or self.pc_inhibited():
             raise ValueError("Explicitly disable and enable via Studio first")
         required={7:1,19:65535,24:1,25:0,26:0,31:1,34:0,35:1,36:1,37:1,39:0}
-        if any(self.query(i)!=v for i,v in required.items()) or self.exchange(0x3a,[],1)!=1:
+        if any(query(i)!=v for i,v in required.items()) or self.exchange(0x3a,[],1)!=1:
             raise ValueError("Motor not ready, calibrated, protected, enabled and idle")
-        args,count=plan_increment(degrees,self.query(11),self.query(3),speed_raw)
+        args,count=plan_increment(degrees,query(11),query(3),speed_raw)
         if self.abi==0x00010005 and not getattr(self,"rework",False):
             flags,lower,upper,_=self.limit_state()
             if flags&8:raise ValueError("Native travel fault latched")
@@ -373,10 +384,11 @@ class FactoryClient:
                 width=(upper-lower)&0xffffffff
                 if ((current-lower)&0xffffffff)>width or ((target-lower)&0xffffffff)>width:
                     raise ValueError("Requested increment exceeds the captured travel window")
+        check()
         if profile is not None:
-            self.configure_profile(*profile)
+            self.configure_profile(*profile,cancel=cancel)
         elif self.profiles_supported():
-            self.configure_profile(0,0)
+            self.configure_profile(0,0,cancel=cancel)
         if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before transmission")
         if self.exchange(0xfd,list(args),1)!=1:
             raise IOError("Native finite move rejected; no automatic retry")
