@@ -817,6 +817,7 @@ class NativePages:
     def close(self):
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
         self.planner.close()
+        self.jog_row.destroy()
         self.motion_row.destroy()
         self.s.motion_selector.destroy()
         for widget,label in self.old_labels:widget.configure(text=label)
