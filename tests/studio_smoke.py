@@ -45,7 +45,7 @@ def main():
                     yield child
                     yield from widgets(child)
             from tkinter import ttk
-            primary=next(w for w in widgets(root) if isinstance(w,ttk.Button) and w.cget("text")=="Connect controller")
+            primary=next(w for w in widgets(root) if isinstance(w,ttk.Button) and w.cget("text")=="Archived MOTOR")
             primary.invoke();until(lambda:app.connected and app.snapshot is not None)
             assert app.connection_text.get()=='CONNECTED 0.1.30'
             assert not app.bench_tools.winfo_manager()

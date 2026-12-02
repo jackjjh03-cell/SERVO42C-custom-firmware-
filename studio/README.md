@@ -10,7 +10,7 @@ Desktop configuration and diagnostic software for OpenSERVO42C firmware on the M
 
 ## Installation
 
-Download and extract the `OpenSERVO42C-MOTOR-Studio-<commit>` package from the successful [MOTOR build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml). It contains the full Studio and matching MOTOR HEX.
+Download and extract `R02-Studio-stage1-<commit>` from the [R02 Studio workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/r02-studio.yml). **Connect controller** is native R02, without a confirmation dialog. The existing full Studio shell shows live native position, encoder and fault readbacks, graph/CSV, native reports and explicit Disable. Other native functions are not yet migrated; Archived MOTOR is separate. The rest of this guide describes the retained independent MOTOR functionality and is not a claim of R02 capability.
 
 **Windows:** Install Python with Tcl/Tk. Python 3.8 is the intended Windows 7 baseline; actual Windows 7 behavior has not been verified for every current build. Run `setup_studio.cmd` once, then double-click `Start Studio.vbs`. If startup fails, use `start_studio.cmd` for dependency messages.
 

@@ -10,6 +10,7 @@ from tkinter import ttk, messagebox, filedialog, simpledialog
 from . import protocol as p
 from .client import ControllerClient, MODE_NAMES, LinkError, DeviceRejected, WRITE_FORMATS, NO_PAYLOAD
 from .session import probe
+from .r02_dashboard import NativeDashboard, open_r02
 from . import preferences
 from .tuning import analyze
 from .tuning_trials import PROFILES, rank_trials
@@ -46,7 +47,7 @@ def fault_names(mask):
 
 
 class Studio:
-    def __init__(self, root, opener=ControllerClient.open, preferences_path=None):
+    def __init__(self, root, opener=ControllerClient.open, preferences_path=None, native_opener=open_r02):
         self.root, self.opener = root, opener
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.client = None  # accessed by serial worker only
@@ -111,9 +112,11 @@ class Studio:
         self.port_picker.pack(side="left",padx=5)
         ttk.Button(bar,text="Refresh ports",command=self.refresh_ports).pack(side="left",padx=4)
         self.factory_window=None
-        ttk.Button(bar, text="Connect controller", command=self.connect, style="Primary.TButton").pack(side="left")
+        self.native=None
+        self.native_opener=native_opener
+        ttk.Button(bar, text="Connect controller", command=self.connect_native, style="Primary.TButton").pack(side="left")
         ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
-        ttk.Button(bar, text="Factory reference", command=self.open_factory_core).pack(side="left", padx=4)
+        ttk.Button(bar, text="Archived MOTOR", command=self.connect).pack(side="left", padx=4)
         ttk.Button(bar, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
         ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
@@ -245,6 +248,8 @@ class Studio:
         ttk.Button(quick,text="Calibrate motor",command=self.open_calibration,style="Primary.TButton").pack(side="left")
         ttk.Button(quick,text="Diagnostics",command=lambda:self.navigate_workspace("Diagnostics")).pack(side="left",padx=4)
         ttk.Button(quick,text="Motor setup",command=lambda:self.navigate_workspace("Motor setup")).pack(side="left",padx=4)
+        self.native_report_button=ttk.Button(quick,text="Copy R02 report",command=lambda:self.copy_diagnostics())
+        self.native_save_button=ttk.Button(quick,text="Save R02 report",command=lambda:self.copy_diagnostics(True))
         unit_bar=ttk.Frame(monitor);unit_bar.pack(fill="x",pady=5)
         self.display_unit=tk.StringVar(value="Revolutions");self.travel_per_rev=tk.StringVar(value="")
         ttk.Label(unit_bar,text="Display units").pack(side="left")
@@ -588,6 +593,8 @@ class Studio:
         self.refresh_ports()
 
     def navigate_workspace(self,name):
+        if self.native is not None and name!="Dashboard":
+            self.message.set(name+" is retained in Studio but not yet migrated to the pinned R02 protocol.");return
         self.cancel_dashboard_press()
         if self.recovery=="Diagnostic firmware" and name!="Diagnostics":return
         book,page,subbook,subpage=self.workspace_routes[name]
@@ -595,6 +602,7 @@ class Studio:
         if subbook is not None:subbook.select(subpage)
 
     def refresh_workspace(self):
+        if self.native is not None:self.native.controls();return
         if not hasattr(self,"workspace_routes"):return
         diag=self.recovery=="Diagnostic firmware"
         if diag:
@@ -665,6 +673,9 @@ class Studio:
             var.set(str(val))
 
     def submit(self, action, done=None, quiet=False, urgent=False, internal=False):
+        if self.native is not None:
+            if not quiet:self.message.set("This operation has not yet been migrated to native R02. No command sent.")
+            return False
         if urgent:
             self.cancel_trial.set()
             self.cancel_calibration.set()
@@ -694,6 +705,7 @@ class Studio:
         return True
 
     def disable(self):
+        if self.native is not None:self.native.disable();return
         if self.factory_window is not None:
             self.factory_window.factory_disable();return
         self.cancel_dashboard_press()
@@ -738,8 +750,19 @@ class Studio:
         except Exception as exc:
             self.message.set("Port enumeration failed: "+str(exc)+". Enter the port manually.")
 
+    def connect_native(self):
+        if self.native is not None:
+            self.native.reconnect();return
+        if self.connected or self.future is not None or self.client is not None or self.factory_window is not None or self.closing:
+            self.message.set("Disconnect the other session first.");return
+        device=self.port.get().strip()
+        if not device:self.message.set("Select a serial port first.");return
+        self.native=NativeDashboard(self,device,self.native_opener)
+        self.native.start()
+
     def open_factory_core(self):
         """Explicit protocol choice: never probe legacy by sending framed motion bytes."""
+        if self.native is not None:self.message.set("Disconnect R02 first.");return
         if self.factory_window is not None:
             self.factory_window.lift();return
         if self.connected or self.future is not None or self.client is not None:
@@ -781,6 +804,7 @@ class Studio:
             messagebox.showerror("Connection failed",detail,parent=self.root)
 
     def connect(self):
+        if self.native is not None:self.message.set("Disconnect R02 first.");return
         if self.factory_window is not None:
             self.message.set("Close the Factory core panel before connecting custom firmware.");return
         if self.closing:return
@@ -891,6 +915,7 @@ class Studio:
             self.message.set("Connected. Settings loaded automatically; no writes sent.")
 
     def disconnect(self):
+        if self.native is not None:self.native.disconnect();return
         if self.factory_window is not None:
             self.factory_window.factory_disconnect();return
         self.cancel_dashboard_press()
@@ -1155,6 +1180,7 @@ class Studio:
         self.refresh_mode_controls()
 
     def refresh_mode_controls(self):
+        if self.native is not None:self.native.controls();return
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())
         self.mode_choice.set(MODE_LABELS[selected])
         active=self.snapshot[0]["mode"] if self.snapshot else None
@@ -1364,6 +1390,8 @@ class Studio:
         self.submit(write,done)
 
     def pump(self):
+        if self.native is not None:
+            self.native.pump();self.root.after(50,self.pump);return
         if self.future is not None and self.future.done():
             failed = False
             future, done, quiet = self.future, self.done, self.quiet
@@ -1506,6 +1534,7 @@ class Studio:
         self.encoder_dial.create_oval(36,36,42,42,fill="#aebccd",outline="")
 
     def update_units(self):
+        if self.native is not None:self.native.units();return
         if not self.snapshot:
             for var in self.metric_vars: var.set("—")
             self.unit_text.set("No current position data. Graph and CSV use counts.");return
@@ -1603,6 +1632,7 @@ class Studio:
         ttk.Button(window,text="Close",command=window.destroy).pack(pady=6)
 
     def copy_diagnostics(self,save=False):
+        if self.native is not None:self.native.report(save);return
         # Preserve the failure before any subsequent successful read replaces it.
         context="\n".join((
             "OpenSERVO42C Studio diagnostic report (commissioning v2)",
@@ -2220,14 +2250,17 @@ class Studio:
             except OSError as exc: self.message.set(str(exc))
 
     def toggle_graph(self):
+        if self.native is not None:self.native.freeze();return
         self.frozen_history=list(self.history) if self.graph_paused.get() else []
         self.draw_graph()
 
     def clear_history(self):
+        if self.native is not None:self.native.clear();return
         self.history.clear();self.frozen_history=[];self.graph_paused.set(False)
         self.draw_graph()
 
     def draw_graph(self):
+        if self.native is not None:self.native.graph();return
         canvas=self.graph;canvas.delete("all")
         view=self.graph_view.get();seconds=int(self.graph_range.get().split()[0])
         history=self.frozen_history if self.graph_paused.get() else self.history
@@ -2253,6 +2286,7 @@ class Studio:
             canvas.create_line(*points,fill=color,width=2)
 
     def export_csv(self):
+        if self.native is not None:self.native.export();return
         path = filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
         if path:
             try:
@@ -2261,6 +2295,7 @@ class Studio:
             except OSError as exc: self.message.set(str(exc))
 
     def close(self):
+        if self.native is not None:self.native.disconnect(exit_app=True);return
         if self.factory_window is not None:
             if not messagebox.askyesno("Exit","Closing Factory core does not stop motor motion. Continue?"):return
             if not self.factory_window.factory_close():return
