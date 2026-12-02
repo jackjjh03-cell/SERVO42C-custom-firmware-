@@ -117,6 +117,42 @@ def main():
         compare("current_adc_irq",ram,mmio,rng.randrange(16384),k)
     for name,(ref,new,delta) in peaks.items():
         print("PASS: 96 "+name+" comparisons; legacy workspace, MMIO and modeled calls identical. Peak modeled instructions: reference={}, candidate={}, max paired increase={}.".format(ref,new,delta))
+    # Exercise complete, valid factory-scale configurations rather than
+    # independently randomized scale and microstep fields. Cover the exact
+    # interpolation cutoff and positive/negative 16-bit pulse counter wrap.
+    configured=0
+    for geometry in (25,50):
+        for micro in (1,3,16,37,127,166,167,255,256):
+            for mode in (0,1,2):
+                for interpolation in (0,1):
+                    for direction in (-1,1):
+                        ram,mmio=fixture()
+                        old=0xffff if direction>0 else 0
+                        new=(old+2*direction)&0xffff
+                        pulses=direction*(geometry*8*micro//4)
+                        scale=(8192+micro//2)//micro
+                        encoder=16383 if direction>0 else 0
+                        angle=(encoder*4+1234)&65535
+                        for o,v,n in ((0xb,1,1),(0x13,2,1),(0x10,new,2),
+                                      (0x5e2,1,1),(0x5e4,1200,2),(0x5e8,geometry,2),
+                                      (0x5ea,1638,2),(0x5ec,1,2),(0x5ee,1638,2),
+                                      (0x648,0,1),(0x649,0,1),(0x64a,old,2),
+                                      (0x654,scale,4),(0x658,3000,4),(0x65c,-3000,4),
+                                      (0x660,2000,4),(0x66c,0,4),(0x670,0,4),
+                                      (0x674,0,4),(0x678,0,4),(0x680,pulses,8),
+                                      (0x688,0,8),(0x690,angle,8),(0x698,angle,8),
+                                      (0x6a0,0,8),(0x6dc,0,4),(0x72c,micro,2),
+                                      (0x732,3276,2),(0x735,mode,1),(0x737,1,1),
+                                      (0x738,interpolation,1)):
+                            put(ram,o,v,n)
+                        mmio[0x40003000]=new
+                        result=compare("motion_timer_irq",ram,mmio,encoder,
+                                       ("configured",geometry,micro,mode,interpolation,direction))
+                        assert int.from_bytes(result[0x680:0x688],"little",signed=True)==pulses+2*direction
+                        assert int.from_bytes(result[0x64a:0x64c],"little")==new
+                        configured+=1
+    assert configured==216
+    print("PASS: 216 valid factory geometry/microstep/mode/interpolation configurations and signed pulse-counter wraps; stock/reference/candidate state identical.")
     # Run active torque separately from the disabled-feature parity vectors.
     syms,ins,flash,legacy=images[-1]
     if "studio_torque_command" in syms:

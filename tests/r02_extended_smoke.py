@@ -85,6 +85,8 @@ def main():
         wait(lambda:a.native.future is None and a.native.pages.mode_vars["UART"]["Kp raw"].get()=="2345")
         assert not c.writes
         pages=a.native.pages
+        assert pages.factory_readback[11].cget("text")=="25"
+        assert pages.factory_readback[19].cget("text")=="65535"
         assert all(not v.get() for v in pages.mode_vars["FOC"].values())
         assert all(not v.get() for v in pages.mode_vars["OPEN"].values())
         pages.navigate("Motor setup");pages.setup_tabs.select(3);root.update()
@@ -312,6 +314,20 @@ def main():
         wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
         assert a.native.origin==zero and a.native.target is None
         assert a.native.position==zero+8192
+        # Exercise the real absolute-position path using a fresh read and
+        # the existing native packet encoder. At +45 degrees, +90 degrees
+        # needs another +45 degrees / 400 pulses for this geometry.
+        a.native.motion_choice.set("Position");a.choose_mode();root.update()
+        a.motion_unit.set("Degrees");a.position.set("90");a.rate.set("3")
+        a.native.absolute_move()
+        wait(lambda:a.native.kind=="Move" and a.native.future is None)
+        assert c.writes[-1]==(0xfd,[131,0,0,1,144])
+        assert a.native.target==16384
+        # A target already at the fresh encoder coordinate sends no packet.
+        before=list(c.writes);a.position.set("45");a.native.absolute_move()
+        wait(lambda:a.native.kind=="Move" and a.native.future is None)
+        assert c.writes==before and a.native.target==8192
+        a.native.motion_choice.set("Jog");a.choose_mode();root.update()
         a.native.disable()
         wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         c.encoder_sample=old_encoder
@@ -360,6 +376,13 @@ def main():
         a.disconnect();wait(lambda:a.native is None)
         assert c.events==['disable','close']
         assert c.gates==3 # Never treat an unverified shutdown as a valid state
+        # Verify the new offline firmware workflow is reachable from the
+        # primary disconnected Studio without opening the serial port.
+        from studio.flash_workflow_ui import open_workflow
+        old=list(c.writes);window=open_workflow(a);root.update()
+        assert window is not None and window.title()=="Firmware update / recovery"
+        assert c.writes==old
+        window.destroy()
         a.worker.shutdown(wait=True)
     root.destroy();print('PASS: extended native Studio connection, jog, disable, calibration progress, knot readback and confirmed shutdown before disconnect.')
 if __name__=='__main__':main()
