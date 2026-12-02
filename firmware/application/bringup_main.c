@@ -121,10 +121,11 @@ static void service_enable_edge(void){
     }
 }
 void enable_irq(void){service_enable_edge();}
-/* Normal motion uses one serialized owner at priority 1. During calibration
- * SysTick is priority 2 so ADC can preempt the SPI transaction, as on stock.
- * Only the short publication/state update is locked. UART stays priority 0. */
-static void sweep_irq_priority(bool active){REG(0xe000ed20u)=(REG(0xe000ed20u)&0x00ffffffu)|(active?0x80000000u:0x40000000u);}
+/* MOTOR gives ADC/EN and the serialized normal position owner priority 0.
+ * UART is priority 1, matching the factory ordering relative to current IRQ.
+ * During a calibration SPI transaction SysTick is priority 2; its shared
+ * state publication is locked. BRINGUP retains its passive timing fixture. */
+static void sweep_irq_priority(bool active){REG(0xe000ed20u)=(REG(0xe000ed20u)&0x00ffffffu)|(active?0x80000000u:0u);}
 static void capture_failure(uint32_t reason,uint32_t dma_status){
     if(failure[0])return;
     failure[0]=reason;failure[1]=ticks;failure[2]=run.drive.pending_fault;
@@ -392,7 +393,7 @@ static size_t storage_request(const uint8_t *in,size_t n,uint8_t *out){
     flash.write_permitted=false;
     if(!os_flash_idle(&flash))os_target_panic();
     adc_valid=false;REG(0xe000e280u)=1u<<4;
-    os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);irq_enable(4,1);
+    os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);irq_enable(4,OS_MOTOR_RUNTIME?0u:1u);
     REG(0xe000ed04u)=1u<<25;REG(0xe000e018u)=0;REG(0xe000e010u)=7u;
     unlock(m);return len;
 }
@@ -500,10 +501,10 @@ void os_target_main(void){
         if(!os_settings_boot(&session,&run,&io,&store,&fallback,&offsets,OS_MOTOR_RUNTIME!=0))os_target_panic();
         calibration=os_hc32_check_calibration(session.calibration_state,session.calibration_crc);
         os_board_step_init(&io,false);REG(0x40003050u)|=1u; /* counter only */
-        if(OS_MOTOR_RUNTIME){os_board_enable_irq_init(&io);irq_enable(1,1);}
-        irq_enable(4,1);os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);
+        if(OS_MOTOR_RUNTIME){os_board_enable_irq_init(&io);irq_enable(1,0);}
+        irq_enable(4,OS_MOTOR_RUNTIME?0u:1u);os_feedback_dma_start(&io,(uint32_t)(uintptr_t)&dma_words);
     }
-    irq_enable(6,0);REG(0xe000ed20u)=(REG(0xe000ed20u)&0x00ffffffu)|0x40000000u;
+    irq_enable(6,OS_MOTOR_RUNTIME?1u:0u);REG(0xe000ed20u)=(REG(0xe000ed20u)&0x00ffffffu)|(OS_MOTOR_RUNTIME?0u:0x40000000u);
     REG(0xe000e014u)=hz/1000u-1u;REG(0xe000e018u)=0;REG(0xe000e010u)=7u;
     __asm volatile("cpsie i":::"memory");
     uint8_t in[OS_FRAME_MAX],out[OS_FRAME_MAX];
@@ -554,7 +555,7 @@ void os_target_main(void){
 #if OS_MOTOR_RUNTIME
             if(in[4]==OS_HELLO){
                 payload=true;len=1;out[6]=OS_BAD_LENGTH;
-                if(!in[5]){out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=30;out[10]=0;len=5;}
+                if(!in[5]){out[6]=OS_OK;out[7]=0;out[8]=1;out[9]=31;out[10]=0;len=5;}
             }else if(in[4]==35u)len=calibration_reply(in,n,out);
             else if(status==OS_BOARD_OK && in[4]>=OS_GET_STORAGE && in[4]<=OS_SET_DRIVE)len=storage_request(in,n,out);
             else{

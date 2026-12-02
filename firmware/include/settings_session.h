@@ -5,7 +5,7 @@
 #include "protocol.h"
 enum { OS_GET_STORAGE=26, OS_SAVE_SETTINGS=27, OS_GET_DRIVE=28, OS_SET_DRIVE=29 };
 /* Flash validity is not hardware commissioning or a mechanical reference. */
-typedef struct { uint32_t generation; bool loaded; uint8_t enable_high, calibration_state; uint32_t calibration_crc; } os_settings_session;
+typedef struct { uint32_t generation; bool loaded; uint8_t enable_high, calibration_state; bool runtime_validated; uint32_t calibration_crc; } os_settings_session;
 /* Hold deliberately ignores the signal input, not software inhibit or any
  * electrical protection. Independent power stop is required. */
 static inline bool os_enable_permission(uint8_t mode,bool raw_high){

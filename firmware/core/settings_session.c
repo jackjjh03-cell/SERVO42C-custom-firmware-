@@ -9,7 +9,7 @@ bool os_settings_boot(os_settings_session *session,os_run *r,const os_board_io *
     os_controller *c=&r->drive.control;
     c->cfg=s.protection;c->pid_cfg=s.pid;c->motion_cfg=s.motion;c->limits=s.limits;c->mode=(os_mode)s.mode;
     c->hal_validated=hardware_validated&&loaded;
-    session->generation=generation;session->loaded=loaded;session->enable_high=s.enable_high;
+    session->runtime_validated=hardware_validated;session->generation=generation;session->loaded=loaded;session->enable_high=s.enable_high;
     if(s.enable_high==OS_EN_HOLD)r->software_hold=true;
     /* Only a previously saved, hardware-qualified physical-EN configuration
      * is eligible for one guarded boot hold. The run owner checks LUT/ADC,
@@ -26,10 +26,12 @@ bool os_settings_commit(os_settings_session *session,os_run *r,const os_settings
     if(!os_settings_valid(&s))return false;
     /* No encoder observations during flash programming: do not assume shaft stayed still. */
     os_run_acquisition_reset(r);
+    c->hal_validated=false;
     if(!os_settings_save(store,&s))return false;
     unsigned slot;uint32_t generation;
     if(!os_settings_load(store,&s,&generation,&slot))return false;
     session->generation=generation;session->loaded=true;
+    c->hal_validated=session->runtime_validated;
     return true;
 }
 size_t os_storage_dispatch(os_settings_session *session,os_run *r,const os_settings_io *store,bool quiesced,const uint8_t *in,size_t n,uint8_t *out){

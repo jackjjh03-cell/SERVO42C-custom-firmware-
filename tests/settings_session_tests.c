@@ -14,8 +14,8 @@ int main(void){mock m={0};memset(m.pages,255,sizeof m.pages);os_board_io b={&m,r
     assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true));assert(!s.loaded&&!r.drive.control.hal_validated&&!r.gate.enabled);
     r.drive.control.limits=(os_limits){-400,600,true};r.reference_confirmed=true;
     assert(!os_settings_commit(&s,&r,&io,false)&&m.erases==0);r.enable=true;assert(!os_settings_commit(&s,&r,&io,true)&&m.erases==0);r.enable=false;
-    assert(os_settings_commit(&s,&r,&io,true)&&s.loaded&&s.generation==1&&m.erases==1);assert(!r.reference_confirmed&&r.drive.control.position_lost);
-    assert(os_settings_boot(&s,&r,&b,&io,&f,&o,false));assert(s.loaded&&!r.drive.control.hal_validated&&r.drive.control.limits.maximum==600);
+    assert(os_settings_commit(&s,&r,&io,true)&&s.loaded&&s.generation==1&&m.erases==1);assert(!r.reference_confirmed&&r.drive.control.position_lost&&r.drive.control.hal_validated&&!r.gate.enabled&&!os_run_arm(&r,&b));
+    assert(os_settings_boot(&s,&r,&b,&io,&f,&o,false));assert(s.loaded&&!r.drive.control.hal_validated&&r.drive.control.limits.maximum==600);assert(os_settings_commit(&s,&r,&io,true)&&!r.drive.control.hal_validated);
     assert(os_settings_boot(&s,&r,&b,&io,&f,&o,true));assert(r.drive.control.hal_validated&&!r.reference_confirmed&&!r.gate.enabled&&!os_run_arm(&r,&b));
     r.teaching=true;assert(!os_settings_commit(&s,&r,&io,true));r.teaching=false;assert(os_settings_commit(&s,&r,&io,true)&&m.erases==1);
     uint8_t req[8]={0xa5,0x5a,1,9,OS_GET_STORAGE,0,0,0},reply[56];uint16_t crc=os_crc16(req+2,4);req[6]=(uint8_t)crc;req[7]=(uint8_t)(crc>>8);

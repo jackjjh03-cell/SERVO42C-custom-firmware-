@@ -51,12 +51,11 @@ int main(void){
     for(unsigned off=0;off<OS_LUT_ENTRIES;off+=16){chunk(data,(uint16_t)off);assert(cmd(&u,&s,&f,&store,&check,lut,true,OS_LUT_WRITE,data,34)==OS_OK);}
     assert(m.lut_erases-erases==64u&&u.next==OS_LUT_ENTRIES);
     assert(!memcmp(lut,desired,sizeof desired));
-    assert(cmd(&u,&s,&f,&store,&check,lut,true,OS_LUT_FINISH,0,0)==OS_OK&&!u.active&&!check.flags);
+    assert(cmd(&u,&s,&f,&store,&check,lut,true,OS_LUT_FINISH,0,0)==OS_OK&&!u.active&&check.flags==3);
     assert(os_settings_load(&store,&out,&gen,&slot)&&out.calibration_state==OS_CAL_VERIFIED&&out.calibration_crc==os_calibration_crc(desired));
     assert(os_check_managed_calibration(lut,out.calibration_state,out.calibration_crc,0,0).flags==3);
-    /* Reboot the exact persisted calibration; explicit arm and verify
-     * corrective demand, actual compare commands and STEP input. */
-    assert(os_settings_boot(&s,&run,&board,&store,&settings,&offsets,true));
+    /* Use the newly verified calibration in the same session, without
+     * reboot. Fresh feedback and explicit reference/arm are still mandatory. */
     assert(s.loaded&&run.software_hold&&!run.gate.enabled&&run.drive.control.hal_validated);
     uint16_t angle=lut[0];for(unsigned i=1;i<=101;i++){os_run_adc(&run,&board,false,true,angle,true,1350,2072,2050);os_run_tick(&run,&board,i,angle,true,0,false,false,false);}
     assert(!run.drive.control.faults);

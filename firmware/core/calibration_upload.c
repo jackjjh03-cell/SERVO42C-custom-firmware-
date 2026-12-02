@@ -31,11 +31,13 @@ size_t os_lut_dispatch(os_lut_upload *u,os_settings_session *session,os_flash *f
             u->active=false;
             {os_calibration_check c=os_check_managed_calibration(lut,OS_CAL_VERIFIED,u->crc,0,0);
             if(c.flags!=(OS_CAL_MARKERS|OS_CAL_WINDING)||
-               !os_settings_load(store,&s,&gen,&slot)||s.calibration_state!=OS_CAL_DIRTY)break;}
+               !os_settings_load(store,&s,&gen,&slot)||s.calibration_state!=OS_CAL_DIRTY)break;
             s.calibration_state=OS_CAL_VERIFIED;s.calibration_crc=u->crc;
             if(!os_settings_save(store,&s)||!os_settings_load(store,&s,&gen,&slot)||s.calibration_state!=OS_CAL_VERIFIED||s.calibration_crc!=u->crc)break;
             session->generation=gen;session->calibration_state=OS_CAL_VERIFIED;session->calibration_crc=u->crc;
-            /* Keep RAM calibration invalid until reboot rechecks the full LUT. */
+            /* Publish only after full CRC/structure and persistent readback.
+             * The quiesced caller has invalidated the position reference. */
+            *check=c;}
             out[6]=OS_OK;break;
         }
     }

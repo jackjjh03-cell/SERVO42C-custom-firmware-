@@ -111,9 +111,9 @@ class Studio:
         self.port_picker.pack(side="left",padx=5)
         ttk.Button(bar,text="Refresh ports",command=self.refresh_ports).pack(side="left",padx=4)
         self.factory_window=None
-        ttk.Button(bar, text="Connect controller", command=self.open_factory_core, style="Primary.TButton").pack(side="left")
+        ttk.Button(bar, text="Connect controller", command=self.connect, style="Primary.TButton").pack(side="left")
         ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
-        ttk.Button(bar, text="Bring-up / legacy", command=self.connect).pack(side="left", padx=4)
+        ttk.Button(bar, text="Factory reference", command=self.open_factory_core).pack(side="left", padx=4)
         ttk.Button(bar, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
         ttk.Label(bar,textvariable=self.connection_text).pack(side="right",padx=10)
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
@@ -301,7 +301,7 @@ class Studio:
         ttk.Label(self.motor_current_row,text="Nominal mA").pack(side="left")
         # One read/apply/save workflow for all settings, including Ma.
         ttk.Label(current_panel,textvariable=self.motor_current_status,wraplength=690).pack(anchor="w",pady=(4,0))
-        ttk.Label(current_panel,text="Ma uses nominal command numbers, not calibrated winding amperage. ADC trip is independent. Save and reboot after Drive changes; saved FOC with physical EN may hold automatically. Keep independent stop available.",wraplength=690).pack(anchor="w")
+        ttk.Label(current_panel,text="Ma uses nominal command numbers, not calibrated winding amperage. ADC trip is independent. Save and confirm reference after Drive changes; saved FOC with physical EN may hold automatically. Keep independent stop available.",wraplength=690).pack(anchor="w")
         mode_setup=ttk.Frame(content);mode_setup.pack(fill="x",pady=(0,5))
         ttk.Label(mode_setup,textvariable=self.active_mode).pack(side="left")
         self.arm_button=ttk.Button(mode_setup,text="Enable selected mode",command=self.arm,style="Primary.TButton")
@@ -1021,7 +1021,7 @@ class Studio:
             if error:
                 self.last_diagnostic_error=error
                 self.message.set("Motor current verified in RAM; flash save failed: "+error)
-            elif save:self.message.set("Motor current verified and saved (generation {}). Reboot before normal ARM.".format(generation))
+            elif save:self.message.set("Motor current verified and saved (generation {}). Confirm reference before enabling (older builds require reboot).".format(generation))
             else:self.message.set("Motor current verified in RAM. Not saved to flash.")
             self.update_monitor(monitor)
         self.submit(work,done)
@@ -1065,7 +1065,7 @@ class Studio:
             if error:
                 self.last_diagnostic_error=error
                 self.message.set("Verified groups: "+(", ".join(applied) or "none")+". "+error)
-            elif save:self.message.set("Configuration verified and saved (generation {}). Reboot before normal ARM.".format(generation))
+            elif save:self.message.set("Configuration verified and saved (generation {}). Confirm reference before enabling (older builds require reboot).".format(generation))
             else:self.message.set("Configuration applied and verified in RAM. Not saved.")
         self.submit(work,done)
 
@@ -1345,7 +1345,7 @@ class Studio:
             if error:
                 self.last_diagnostic_error=error
                 self.message.set("RAM verified; flash save failed: "+error)
-            else:self.message.set("Settings applied, read back and saved (generation {}). Reboot before normal ARM.".format(generation))
+            else:self.message.set("Settings applied, read back and saved (generation {}). Confirm reference before enabling (older builds require reboot).".format(generation))
         self.submit(work,done)
 
     def save(self):
@@ -1359,8 +1359,8 @@ class Studio:
             reasons,generation=result
             if reasons:
                 self.message.set("Settings not saved: "+" ".join(reasons));return
-            self.reset_readiness("Settings saved. Calibration can start without reboot; reboot before normal ARM.")
-            self.message.set("Settings saved (generation {}). Calibration does not require reboot. Reboot before normal ARM.".format(generation))
+            self.reset_readiness("Settings saved. Calibration can start without reboot. Confirm reference before enabling.")
+            self.message.set("Settings saved (generation {}). Calibration does not require reboot. Confirm reference before enabling (older builds require reboot).".format(generation))
         self.submit(write,done)
 
     def pump(self):
@@ -1381,7 +1381,7 @@ class Studio:
                     self.reset_readiness("Link lost — readiness unknown.")
                     self.phase_sample=None;self.draw_phases()
                 elif not self.connected:
-                    self.connection_text.set("DISCONNECTED — retry Connect / reconnect")
+                    self.connection_text.set("DISCONNECTED — retry Connect controller")
                 if self.trial_monitor:
                     self.trial_monitor=False
                     self.trial_text.set("Trial monitoring stopped: "+str(exc)+". Verify motor state; retrieve or clear the pending trial.")
@@ -2059,7 +2059,7 @@ class Studio:
         count,done=result;self.lut_progress["value"]=count
         if done:
             self.lut_active=False
-            self.cal_text.set("Settings and calibration programmed and verified. Power cycle once, reconnect and confirm the table. Mechanical reference is invalid until confirmed.")
+            self.cal_text.set("Settings and calibration programmed and verified. Inspect the table and confirm mechanical reference before enabling. Older builds require a power cycle.")
         else:
             self.cal_text.set("Programming LUT: {} / 32768 bytes acknowledged. Keep power on and EN inactive.".format(count))
 

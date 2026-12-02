@@ -205,8 +205,8 @@ def arm_motor(client):
         if client.read(p.GET_LIMITS)[2] or client.read(p.GET_CONFIG)[6]!=0:
             raise ValueError("Uncalibrated OPEN requires travel limits disabled and Monitor policy. Otherwise calibrate first.")
     elif not run["flags"]&8:raise ValueError("Motor not enabled: calibrated encoder feedback unavailable. Open Calibration.")
-    if not client.read(p.GET_STORAGE)[0]:raise ValueError("Motor not enabled: save configuration, program calibration if needed, then reboot.")
-    if not uncal_open and status["position_lost"]:raise ValueError("Motor not enabled: position lost. After a settings save, reboot; otherwise confirm a known reference after acknowledging the fault.")
+    if not client.read(p.GET_STORAGE)[0]:raise ValueError("Motor not enabled: save configuration and program calibration if needed.")
+    if not uncal_open and status["position_lost"]:raise ValueError("Motor not enabled: position lost. Confirm a known reference after acknowledging any fault.")
     if not uncal_open and status["mode"]!=0 and not run["flags"]&p.RUN_REFERENCE_VALID:
         raise ValueError("Motor not enabled: selected mode needs a confirmed position reference.")
     release(client)
@@ -216,7 +216,7 @@ def arm_motor(client):
         after=client.run_status()
         if after["flags"]&p.RUN_HOLD_SUPPORTED and not after["flags"]&1:
             client.write(p.SET_ENABLE_HOLD,1)
-        raise ValueError("Motor not enabled: ARM rejected. Setup inhibit restored when supported. Check saved settings/reboot, feedback and faults in Diagnostics.") from exc
+        raise ValueError("Motor not enabled: ARM rejected. Setup inhibit restored when supported. Check saved settings, feedback and faults in Diagnostics.") from exc
     status,run=client.status(),client.run_status()
     if status["state"]!=2 or not run["flags"]&1:
         raise ValueError("ARM acknowledged but output is not active (fault {} / pending {}). Copy full report.".format(status["faults"],run["pending_fault"]))
@@ -275,7 +275,7 @@ def enable_pc_control(client,allow_local_zero=False,mode=3):
     if status["faults"] or run["pending_fault"] or not run["flags"]&12==12:
         raise ValueError("Cannot enable PC control: fault {} / pending {}. Calibration and current feedback must be valid. Use Calibration or Diagnostics.".format(status["faults"],run["pending_fault"]))
     if not client.read(p.GET_STORAGE)[0]:
-        raise ValueError("Cannot enable PC control: settings are not stored. Save settings and reboot.")
+        raise ValueError("Cannot enable PC control: settings are not stored. Save settings before enabling.")
     if run["flags"]&1 or status["state"]==2:
         if status["mode"]!=mode:raise ValueError("Disable the active motor before switching to PC control.")
         return status,run

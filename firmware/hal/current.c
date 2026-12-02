@@ -39,9 +39,11 @@ bool os_current_feedback(const os_offsets *o,uint16_t slot2,uint16_t slot1,os_pa
     if(!valid_offset(o->slot2)||!valid_offset(o->slot1)||slot2>ADC_MAX||slot1>ADC_MAX)return false;
     *out=(os_pair){(int32_t)o->slot2-slot2,(int32_t)slot1-o->slot1};return true;
 }
+/* Native factory rounding, with well-defined unsigned magnitude. */
 static int32_t rounded(int32_t n,unsigned bits){
-    uint32_t m=(uint32_t)(n<0?-n:n);
-    int32_t v=(int32_t)((m+(1u<<(bits-1u)))>>bits);return n<0?-v:v;
+    uint32_t raw=(uint32_t)n,neg=0u-(raw>>31),mag=(raw^neg)-neg;
+    uint32_t q=(mag+(1u<<(bits-1u)))>>bits;
+    return (int32_t)((q^neg)-neg);
 }
 static int32_t clamp(int32_t x,int32_t lim){return x>lim?lim:x< -lim?-lim:x;}
 void os_pwm_inactive(os_pwm_compare *out){*out=(os_pwm_compare){1200,1200,1200,1200};}
@@ -66,7 +68,20 @@ bool os_current_step(os_pair feedback,os_pair target,int16_t sin_q14,int16_t cos
     d=clamp(rounded((target.a-d)*gain_q11,11),lim);
     q=clamp(rounded((target.b-q)*gain_q11,11),lim);
     int32_t a=rounded(c*d-s*q,14),b=rounded(s*d+c*q,14);
+    /* Exact cache for the serialized target current loop. Never reuse a
+     * factor for a different supply reading. Host tests exercise the same
+     * arithmetic without global state. */
+#if defined(__arm__)
+    static uint16_t last_scale;
+    static uint32_t last_factor;
+    if(last_scale!=scale_raw){
+        last_factor=os_current_divide(0x12c000u+scale_raw/2u,scale_raw);
+        last_scale=scale_raw;
+    }
+    uint32_t factor=last_factor;
+#else
     uint32_t factor=os_current_divide(0x12c000u+scale_raw/2u,scale_raw);
+#endif
     uint16_t x=compare_value(a,factor,compare_limit),y=compare_value(b,factor,compare_limit);
     if(a<0)out->a1=x;else out->a0=x;
     if(b<0)out->b0=y;else out->b1=y;
