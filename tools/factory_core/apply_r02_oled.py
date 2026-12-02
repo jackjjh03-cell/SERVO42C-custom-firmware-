@@ -125,6 +125,54 @@ void render_telemetry(void){
  put(vm.ram,0x628,19,1);put(vm.ram,0x5dd,0,1)
  print('PASS: full Calibrate label in normal and initial-calibration menus, native Enter dispatch and bounded OLED rows.')
  press(0);assert vm.ram[0x628]==20""")
+    # The normal factory menu already has UART items. The restricted
+    # calibration/encoder-error tables do not. Map extra rows to the existing
+    # factory descriptors; never enlarge or relocate the native RAM tables.
+    replace(root,"factory/src/remaining_helpers.c","void render_menu_rows(void) {",
+        """__attribute__((used,noinline)) uint32_t studio_menu_row(uint32_t table,unsigned index){
+    if(table==WORK_RAM(0x4fcu) && index>=3){
+        if(index<5)return WORK_RAM(0x358u)+20u*(index+7u);
+        if(index==5)return WORK_RAM(0x358u)+380u;
+        return 0;
+    }
+    if(table==WORK_RAM(0x560u) && index>=2){
+        if(index<4)return WORK_RAM(0x358u)+20u*(index+8u);
+        if(index==4)return WORK_RAM(0x358u)+380u;
+        return 0;
+    }
+    return table+20u*index;
+}
+void render_menu_rows(void) {""")
+    replace(root,"factory/src/remaining_helpers.c","uint32_t entry=table+20u*index;\\n            if (!RAM32(entry+12))break;",
+        "uint32_t entry=studio_menu_row(table,index);\\n            if (!entry || !RAM32(entry+12))break;")
+    replace(root,"factory/src/menu_navigation.c","#define MENU_BASE WORK_RAM(WS_MENU_STATE)",
+        "extern uint32_t studio_menu_row(uint32_t,unsigned);\\n#define MENU_BASE WORK_RAM(WS_MENU_STATE)")
+    replace(root,"factory/src/menu_navigation.c","else if (!RAM8(RAM32(MENU_BASE+4)+20u*i))RAM8(MENU_BASE)=0;",
+        "else {uint32_t row=studio_menu_row(RAM32(MENU_BASE+4),i);if(!row || !RAM8(row))RAM8(MENU_BASE)=0;}")
+    replace(root,"factory/src/menu_navigation.c","uint32_t row=RAM32(MENU_BASE+4)+20u*RAM8(MENU_BASE);",
+        "uint32_t row=studio_menu_row(RAM32(MENU_BASE+4),RAM8(MENU_BASE));\\n        if(!row)return;")
+    # Zero baud is the original factory default. Make the development
+    # controller reachable after startup, retaining all nonzero saved baud
+    # and address choices and the magnet lockout.
+    replace(root,"factory/src/application_ui.c","    factory_apply_uart();\\n    initialize_motion_tick();",
+        "    if(!LIVE->uart_baud)LIVE->uart_baud=115200u;\\n    factory_apply_uart();\\n    initialize_motion_tick();")
+    # Setting a baud in the restricted startup menu stores it normally.
+    # Do not bring up UART early while the native startup state is nonzero.
+    replace(root,"factory/src/settings.c","    if (CHANGE_REASON==3)factory_apply_uart();",
+        "    if (CHANGE_REASON==3 && !CONTROL_STATE)factory_apply_uart();")
+    # Keep the existing native menu rendering and Enter callback tests.
+    replace(root,"tools/test_sysinfo.py"," assert len(cal_menu_calls)==2",
+        """ assert len(cal_menu_calls)==2
+ uart_calls=[]
+ for name in ('menu_uart_baud','menu_uart_address'):
+  vm.callbacks[addr(name)]=(name,lambda v,n=name:(uart_calls.append((n,v.r[0])),v.r.__setitem__(0,0)))
+ for table,first in ((0x358,10),(0x4fc,3),(0x560,2)):
+  for idx,name,label in ((first,'menu_uart_baud','*UartBaud'),(first+1,'menu_uart_address','*UartAddr')):
+   put(vm.ram,0x62c,BASE+table,4);put(vm.ram,0x628,idx,1);put(vm.ram,0x630,0,4)
+   poll();assert display[-1][0]==label,display[-1]
+   press(1);assert uart_calls[-1]==(name,255),uart_calls
+   put(vm.ram,0x630,0,4)
+ print('PASS: UART baud/address visible and native callback selected in normal and restricted menus.')""")
     # Actual compiled display text through the existing native rendering
     # boundary. No writes to configuration/drive state.
     anchor=" print('PASS: remote calibration queues the native foreground sweep, blocks conflicting commands, cancels before start and never releases ordinary output inhibit.')"

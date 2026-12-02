@@ -151,18 +151,28 @@ class FactoryClient:
         signature=self.exchange(0x8d,[0xfe],4)
         if signature==0x4f533432:
             abi=self.exchange(0x8d,[0xfd],4)
-            if abi not in (0x00010001,0x00010002,0x00010003,0x00010004,0x00010005):
-                raise IOError("Unsupported factory-core Studio ABI: 0x{:08X}".format(abi))
+            # Revision is informational. The rework capability signature
+            # and actual status replies determine supported operations.
             interface="factory-core ABI "+str(abi&0xffff)
         elif signature==0xffffffff and self.exchange(0x8d,[0xff],4)==0xffffffff:
             abi=0
             interface="legacy R02 (unversioned)"
-        else:raise IOError("Factory-core diagnostic signature not recognized: 0x{:08X}".format(signature))
+        else:
+            abi=None;interface="Native diagnostics (unversioned)"
         mode=self.query(0);address=self.query(2)
         if mode not in (0,1,2) or address!=self.address:
             raise IOError("Factory-core mode/address readback invalid: mode={}, address=0x{:02X}".format(mode,address))
         self.abi=abi;self.interface=interface
+        if abi not in (0,0x00010001,0x00010002,0x00010003,0x00010004,0x00010005):
+            try:self.rework=self.exchange(0x8d,[0xed],4)==0x52303232
+            except IOError:self.rework=False
         return mode
+    def guarded_supported(self):
+        return getattr(self,"rework",False) or self.abi in (0x00010002,0x00010003,0x00010004,0x00010005)
+    def finite_supported(self):
+        return getattr(self,"rework",False) or self.abi in (0x00010003,0x00010004,0x00010005)
+    def profiles_supported(self):
+        return getattr(self,"rework",False) or self.abi in (0x00010004,0x00010005)
     def encoder_sample(self,mode):
         # Factory 0x30 returns six data bytes only in calibrated closed loop.
         if mode not in (1,2) or any(self.query(i)!=v for i,v in ((34,0),(35,1),(36,1),(37,1))):
@@ -179,13 +189,13 @@ class FactoryClient:
         return data
     def pc_inhibited(self):
         self.identify()
-        if self.abi not in (0x00010002,0x00010003,0x00010004,0x00010005):raise ValueError("Factory-core ABI 2 required")
+        if not self.guarded_supported():raise ValueError("Native output interlock not confirmed")
         value=self.exchange(0x8d,[0xfc],4)
         if value not in (0,1):raise IOError("Invalid inhibit readback")
         return bool(value)
     def inhibit(self):
         self.identify()
-        if self.abi not in (0x00010002,0x00010003,0x00010004,0x00010005):raise ValueError("Factory-core ABI 2 required")
+        if not self.guarded_supported():raise ValueError("Native output interlock not confirmed")
         if self.exchange(0x8e,[0],1)!=1:raise IOError("Output inhibit rejected")
         if not self.pc_inhibited() or self.query(24)!=0 or self.exchange(0x3a,[],1)!=2:
             raise IOError("Output inhibit not confirmed; use independent stop")
@@ -210,7 +220,7 @@ class FactoryClient:
             time.sleep(.05)
         raise IOError("Stall acknowledgement not confirmed; inspect controller")
     def calibration_fault(self):
-        if getattr(self,'abi',0)!=0x00010004:return None
+        if not getattr(self,"rework",False) and getattr(self,'abi',0)!=0x00010004:return None
         raw=self.exchange(0x8d,[0xf3],4)
         if raw==0xffffffff:return None
         if raw not in (0,1):raise IOError('Invalid calibration fault readback')
@@ -263,7 +273,7 @@ class FactoryClient:
         return state
 
     def trial_supported(self):
-        return getattr(self,"abi",0)==0x00010004 and self.exchange(0x8d,[0xfa],4)==0x54554e45
+        return self.exchange(0x8d,[0xfa],4)==0x54554e45
     def trial_active(self):
         if not self.trial_supported():return False
         value=self.exchange(0x8d,[0xf4],4)
@@ -280,7 +290,7 @@ class FactoryClient:
                 raise IOError("Temporary gain rejected or readback differs")
         if not self.trial_active():raise IOError("Temporary gain state not confirmed")
     def profile_config(self):
-        if self.identify()!=2 or self.abi not in (0x00010004,0x00010005):
+        if self.identify()!=2 or not self.profiles_supported():
             raise ValueError("Trajectory configuration requires experimental ABI 4 in UART mode")
         raw=self.exchange(0x8d,[0xf9],4)
         if raw>>8>2 or (raw&255)>12:
@@ -299,7 +309,7 @@ class FactoryClient:
             raise IOError("Trajectory configuration readback differs")
     def start_increment(self,degrees,speed_raw,profile=None,cancel=None):
         # No automatic mode change, enable, retry or continuous velocity.
-        if self.identify()!=2 or self.abi not in (0x00010003,0x00010004,0x00010005):
+        if self.identify()!=2 or not self.finite_supported():
             raise ValueError("Select UART on factory-core ABI 3 before movement")
         if self.exchange(0x8d,[0xfb],4)!=1 or self.pc_inhibited():
             raise ValueError("Explicitly disable and enable via Studio first")
@@ -307,7 +317,7 @@ class FactoryClient:
         if any(self.query(i)!=v for i,v in required.items()) or self.exchange(0x3a,[],1)!=1:
             raise ValueError("Motor not ready, calibrated, protected, enabled and idle")
         args,count=plan_increment(degrees,self.query(11),self.query(3),speed_raw)
-        if self.abi==0x00010005:
+        if self.abi==0x00010005 and not getattr(self,"rework",False):
             flags,lower,upper,_=self.limit_state()
             if flags&8:raise ValueError("Native travel fault latched")
             if flags&4:
@@ -322,7 +332,7 @@ class FactoryClient:
                     raise ValueError("Requested increment exceeds the captured travel window")
         if profile is not None:
             self.configure_profile(*profile)
-        elif self.abi in (0x00010004,0x00010005):
+        elif self.profiles_supported():
             self.configure_profile(0,0)
         if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before transmission")
         if self.exchange(0xfd,list(args),1)!=1:
@@ -333,12 +343,12 @@ class FactoryClient:
         # Factory refresh can re-enable after menu changes outside CR_UART.
         # Require the actual UART mode, not the EN label alone.
         mode=self.identify()
-        guarded=self.abi in (0x00010002,0x00010003,0x00010004,0x00010005) and self.pc_inhibited()
+        guarded=self.guarded_supported() and self.pc_inhibited()
         if (not guarded and mode!=2) or any(self.query(i)!=0 for i in (24,25,31)) or self.exchange(0x3a,[],1)!=2:
             raise ValueError("Refused: select CR_UART, stop motion and disable the drive at the controller.")
     def stop_disable(self):
         mode=self.identify()
-        if self.abi in (0x00010002,0x00010003,0x00010004,0x00010005):
+        if self.guarded_supported():
             self.inhibit();return
         if mode!=2:raise ValueError("Software stop is available in CR_UART only; use independent hardware stop in other modes.")
         # Disable first rather than waiting for a motion stop acknowledgement.

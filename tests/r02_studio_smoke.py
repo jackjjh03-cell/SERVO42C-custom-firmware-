@@ -48,7 +48,7 @@ def main():
         assert a.native.client is c and not c.port.closed and not c.writes
         assert "simulated initial read failure" in a.native.last_error
         wait(lambda:a.native is not None and a.native.live is not None)
-        assert a.factory_window is None and "R02 ABI 4" in a.connection_text.get()
+        assert a.factory_window is None and a.connection_text.get()=="CONNECTED"
         assert a.dashboard_motion.winfo_ismapped()
         assert not c.writes
         assert a.metric_vars[0].get()=="1.000 rev" or a.metric_vars[0].get()=="1.000 rev"

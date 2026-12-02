@@ -45,9 +45,13 @@ class R02Tests(unittest.TestCase):
         with self.assertRaisesRegex(IOError,"essential timeout"):read_snapshot(c)
     def test_bad_readback(self):
         c=Fake();c.bad=True
-        with self.assertRaises(IOError):read_snapshot(c)
+        self.assertFalse(read_snapshot(c)["verified"])
         c.bad=False;c.abi=0x10003
-        with self.assertRaises(IOError):read_snapshot(c)
+        self.assertTrue(read_snapshot(c)["verified"])
+        c.abi=0x12345678
+        self.assertFalse(read_snapshot(c)["verified"])
+        c.exchange=lambda op,args,n:0x52303232 if args==[0xed] else 0
+        self.assertTrue(read_snapshot(c)["verified"])
     def test_signed(self):
         self.assertEqual(signed32(0xffffffff),-1)
 

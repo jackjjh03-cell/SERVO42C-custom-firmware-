@@ -39,25 +39,38 @@ def open_r02(device,baud=115200,address=0xe0):
 
 
 def read_snapshot(client,full=False):
-    if getattr(client,"abi",None) is None:client.identify()
-    if getattr(client,"abi",None)!=0x00010004:
-        raise IOError("Native R02 ABI 4 required; reported {}".format(getattr(client,"abi",None)))
-    ext=native.read_extension(client)
+    if not hasattr(client,"abi"):client.identify()
+    warnings=[]
+    try:ext=native.read_extension(client)
+    except (IOError,ValueError) as exc:
+        ext=None;warnings.append("Extended capabilities: "+str(exc))
+    if ext is not None:client.rework=True
+    guarded=bool(ext is not None or getattr(client,"abi",None) in (0x00010002,0x00010003,0x00010004,0x00010005))
     # During the original blocking foreground calibration, never present the
     # temporary gains/mode or ordinary enable state as a synchronized report.
     if ext and ext['cal_state'] in (1,2,3):
         return {"cal_busy":True,"extension":ext,"received":time.monotonic()}
     fields=range(len(FIELDS)) if full else LIVE_FIELDS
     data={i:client.query(i) for i in fields if i not in OPTIONAL_FIELDS}
-    warnings=[]
-    inhibit=client.exchange(0x8d,[0xfc],4)
-    storage=client.exchange(0x8d,[0xf2],4)
-    calibration=client.calibration_fault()
-    owner=client.exchange(0x8d,[0xfb],4)
+    def optional_status(name,selector):
+        try:
+            value=client.exchange(0x8d,[selector],4)
+            if value in (0,1):return value
+            warnings.append(name+" unavailable: "+hex(value))
+        except (IOError,ValueError) as exc:warnings.append(name+": "+str(exc))
+        return None
+    inhibit=optional_status("PC inhibit",0xfc) if guarded else None
+    owner=optional_status("PC ownership",0xfb) if guarded else None
+    storage=optional_status("Storage fault",0xf2) if guarded else None
+    if guarded:
+        try:calibration=client.calibration_fault()
+        except (IOError,ValueError) as exc:calibration=None;warnings.append("Calibration fault: "+str(exc))
+    else:calibration=None
+    # Unknown control state remains read-only, not a lost serial connection.
+    verified=guarded and all(v in (0,1) for v in (inhibit,owner,storage,calibration))
+    if not verified:warnings.append("Native control status incomplete; motion and writes unavailable")
     invalid={FIELDS[i]:data[i] for i in FLAG_FIELDS if data[i] not in (0,1)}
     if data[0] not in (0,1,2):invalid["Control mode"]=data[0]
-    for name,value in (("PC inhibit",inhibit),("PC ownership",owner),("Storage fault",storage),("Calibration fault",calibration)):
-        if value not in (0,1):invalid[name]=value
     if invalid:raise IOError("Invalid R02 readback: "+", ".join("{}={}".format(k,v) for k,v in invalid.items()))
     for i in fields:
         if i not in OPTIONAL_FIELDS:continue
@@ -80,7 +93,7 @@ def read_snapshot(client,full=False):
                 return {"cal_busy":True,"extension":current,"received":time.monotonic()}
             raise IOError("Native calibration state changed during snapshot; read again")
         if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
-    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"extension":ext,"warnings":warnings}
+    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"extension":ext,"warnings":warnings,"verified":verified}
 
 
 def position_text(count,unit,lead):
@@ -126,13 +139,13 @@ class NativeDashboard:
                 if attempt<2:time.sleep(.15)
         raise error
     def ready(self):
-        if self.live is None or self.cal_busy or self.future is not None or self.disable_pending or self.close_pending:return False
+        if self.live is None or not self.live.get("verified") or self.cal_busy or self.future is not None or self.disable_pending or self.close_pending:return False
         d=self.live["data"]
         return not (self.live["storage"] or self.live["calibration"] or d[26] or d[39] or (d[0] and d[34])) and d[7]==1 and d[19]==65535
     def controls(self):
         a=self.app;d=self.live["data"] if self.live else {}
         online=self.live is not None and self.future is None and not self.disable_pending and not self.close_pending
-        disabled=online and not self.cal_busy and self.live["inhibit"]==1 and not d[24] and not d[25]
+        disabled=online and self.live.get("verified") and not self.cal_busy and self.live["inhibit"]==1 and not d[24] and not d[25]
         ready=self.ready()
         selected=MODE_LABELS.index(a.mode_choice.get()) if a.mode_choice.get() in MODE_LABELS else d.get(0,1)
         calibrated=bool(d.get(35)==d.get(36)==d.get(37)==1 and d.get(34)==0)
@@ -162,7 +175,7 @@ class NativeDashboard:
         self.pages.controls(online,disabled,ready)
     def action(self,kind,fn,confirm=None,full=False):
         a=self.app
-        if self.client is None or self.live is None or self.cal_busy or self.future is not None or self.close_pending or self.disable_pending:
+        if self.client is None or self.live is None or (not self.live.get("verified") and kind not in ("Diagnostic read","Read settings")) or self.cal_busy or self.future is not None or self.close_pending or self.disable_pending:
             a.message.set("Controller busy or link unknown. Disable remains available.");return False
         if confirm and not messagebox.askyesno("Confirm "+kind,confirm,parent=a.root):return False
         self.cancel.clear()
@@ -283,7 +296,7 @@ class NativeDashboard:
         if self.kind=="Velocity" and not self.cancel.is_set():self.velocity=result.get("action_value")
         if self.velocity and (data[25]!=1 or result['inhibit'] or not data[24]):self.velocity=None
         self.failures=0;self.next_poll=time.monotonic()+.5
-        a.connection_text.set("CONNECTED · REWORK ABI 4" if result.get("extension") else "CONNECTED · R02 ABI 4")
+        a.connection_text.set("CONNECTED" if result.get("verified") else "CONNECTED · READ ONLY")
         if result.get("warnings"):
             self.last_error="; ".join(result["warnings"])
             a.message.set("Connected; optional readback unavailable: "+result["warnings"][0])
@@ -298,7 +311,7 @@ class NativeDashboard:
         if result["storage"]:faults.append("Flash/storage fault")
         if data[39]:faults.append("Startup state "+str(data[39]))
         a.setup_state.set(" / ".join(faults) if faults else "Output "+("enabled" if data[24] else "disabled (readback)"))
-        a.setup_detail.set("PC inhibit: {} | Protection: {} | Current command: {}".format("active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
+        a.setup_detail.set("PC inhibit: {} | Protection: {} | Current command: {}".format("unknown" if result["inhibit"] is None else "active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
         a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC feedback raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43])))
         a.workspace_status.set("FAULT / CHECK OUTPUT" if faults else "Motor energized" if data[24] else "Output disabled")
         a.status_text.set(a.setup_state.get()+"\n"+a.setup_detail.get()+"\n"+a.telemetry_text.get())
@@ -325,7 +338,7 @@ class NativeDashboard:
     def unknown(self,exc):
         a=self.app;self.last_error=str(exc);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
-        a.connection_text.set("R02 LINK UNKNOWN");a.setup_state.set("Controller state unknown")
+        a.connection_text.set("SERIAL LINK UNKNOWN");a.setup_state.set("Controller state unknown")
         a.setup_detail.set("Use independent stop if necessary. "+str(exc))
         a.telemetry_text.set("No valid current snapshot.")
         a.workspace_status.set("LINK UNKNOWN")

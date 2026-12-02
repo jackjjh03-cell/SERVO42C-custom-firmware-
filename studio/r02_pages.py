@@ -211,7 +211,7 @@ class NativePages:
             else:
                 for var in self.fields.values():var.set("")
         for i,v in data.items():self.tree.item(self.ids[i],values=(FIELDS[i],show(i,v)))
-        self.cal_info.set("Encoder status {} | LUT ready {} | Knots {} | LUT valid {} | Sweep fault {}".format(data[34],data[35],data[36],data[37],int(result["calibration"])))
+        self.cal_info.set("Encoder status {} | LUT ready {} | Knots {} | LUT valid {} | Sweep fault {}".format(data[34],data[35],data[36],data[37],"unknown" if result["calibration"] is None else int(result["calibration"])))
         ext=result.get('extension')
         if ext:
             self.cal_progress.set(ext['cal_progress'])

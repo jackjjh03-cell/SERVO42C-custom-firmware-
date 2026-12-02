@@ -53,7 +53,8 @@ class Test(unittest.TestCase):
         v=Versioned();v.abi=0x00010001
         self.assertEqual(v.identify(),2);self.assertEqual(v.interface,"factory-core ABI 1")
         v.abi=0x00020001
-        with self.assertRaises(IOError):v.identify()
+        self.assertEqual(v.identify(),2)
+        self.assertFalse(v.guarded_supported())
         self.assertEqual(v.writes,[])
         c.data[2]=0xe1
         with self.assertRaises(IOError):c.identify()
