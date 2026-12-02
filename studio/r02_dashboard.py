@@ -252,10 +252,10 @@ class NativeDashboard:
         raise error
     def available(self):
         return self.pending_action is None and (self.future is None or self.kind=="poll") and not self.disable_pending and not self.close_pending
-    def ready(self):
+    def ready(self,require_protection=True):
         if self.live is None or not self.live.get("verified") or self.cal_busy or not self.available():return False
         d=self.live["data"]
-        return not (self.live["storage"] or self.live["calibration"] or d[26] or d[39] or (d[0] and d[34])) and d[7]==1 and d[19]==65535
+        return not (self.live["storage"] or self.live["calibration"] or d[26] or d[39] or (d[0] and d[34])) and (d[7]==1 or (not require_protection and d[7]==0)) and d[19]==65535
     def selected_motion(self):
         mode=MODE_LABELS.index(self.app.mode_choice.get()) if self.app.mode_choice.get() in MODE_LABELS else 1
         return mode if mode<2 else 2+MOTION_LABELS.index(self.motion_choice.get())
@@ -284,7 +284,7 @@ class NativeDashboard:
         # Actual native readback, not a remembered toggle preference.
         verified=bool(self.live and self.live.get("verified"))
         released=verified and not self.live["inhibit"]
-        can_hold=ready and disabled and min(selected,2)==d[0] and (not selected or calibrated)
+        can_hold=(ready or (d.get(0)==2 and self.ready(False))) and disabled and min(selected,2)==d[0] and (not selected or calibrated)
         if released and self.live["owner"]:
             a.dashboard_enable.configure(text="Release motor",state="normal" if not self.close_pending and not self.disable_pending else "disabled")
         elif released:
@@ -313,7 +313,7 @@ class NativeDashboard:
         elif not self.available():hint="Controller busy — Disable remains available."
         elif not online or not self.live.get("verified"):hint="Control state unknown; use Diagnostics to inspect communication."
         elif not self.live["inhibit"] and not self.live["owner"]:hint="Monitoring only. Press Disable to take control before changing settings."
-        elif disabled and not d.get(7):hint="Enable Protection in Motor setup → System before enabling the motor."
+        elif disabled and not d.get(7):hint=("Protection is off. Hold motor can explicitly enable and save Protection before energizing." if d.get(0)==2 else "Enable Protection in Motor setup → System before enabling the motor.")
         elif disabled and d.get(0) and not calibrated:hint="Encoder not calibrated or faulted. Check Calibration before enabling."
         elif disabled and not ready:hint="Inspect the fault/status below before enabling."
         elif disabled and min(selected,2)!=d[0]:hint="Switch mode to apply the selected operating mode."
@@ -397,12 +397,19 @@ class NativeDashboard:
             self.disable();return
         self.enable()
     def enable(self):
-        if not self.ready():return
         mode=MODE_LABELS.index(self.app.mode_choice.get())
+        allow_protection=(mode==2 and self.live is not None and self.live["data"].get(7)==0)
+        if not self.ready(not allow_protection):return
+        if not self.live["inhibit"] or self.live["data"][0]!=mode:return
         def work(c):
             if c.identify()!=mode:raise ValueError("Apply the selected mode first")
+            if mode==2 and allow_protection:
+                return c.prepare_protected_uart_enable(True,self.cancel)
             return c.release_inhibit(self.cancel)
-        self.action("Enable",work,"Confirm safe clearance, appropriate current and an independent power cutoff. "+("Energize UART position hold at the current shaft angle? The native controller samples a new hold reference; no movement command will be sent. Keep the shaft stationary during enable." if mode==2 else "Enable motor output?")+" External EN may be ignored in Hold.")
+        prompt="Confirm safe clearance, appropriate current and an independent power cutoff. "
+        if allow_protection:prompt+="Stall Protection is OFF. Turn it ON and save this setting before enabling? "
+        prompt+=("Energize UART position hold at the current shaft angle? The native controller samples a new hold reference; no movement command will be sent. Keep the shaft stationary during enable." if mode==2 else "Enable motor output?")
+        self.action("Enable",work,prompt+" External EN may be ignored in Hold.")
     def ack(self):
         self.action("Acknowledge fault",lambda c:c.acknowledge_stall())
     def zero(self):
