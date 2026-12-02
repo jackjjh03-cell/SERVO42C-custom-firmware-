@@ -65,12 +65,18 @@ def main():
     symbols=nm(a.elf)
     stack_top,stack_floor,stack_budget=(symbols[name] for name in ("__stack_top","__stack_floor","__stack_budget"))
     data_start,data_end,bss_start,bss_end=(symbols[name] for name in ("__data_start","__data_end","__bss_start","__bss_end"))
-    if not (0x20000000<=stack_floor<stack_top<=data_start<=data_end<=bss_start<=bss_end<=0x20002000):
-        raise ValueError("Linked RAM ranges overlap or exceed physical RAM")
+    # The primary RAM-sine overlay moves C globals below the legacy stack.
+    # The upper 2560 bytes are fully occupied by the expanded sine table.
+    if not (0x20000a54<=data_start<=data_end<=bss_start<=bss_end==stack_floor<stack_top==0x200015f8):
+        raise ValueError("Primary linked RAM ranges overlap: "+repr((data_start,data_end,bss_start,bss_end,stack_floor,stack_top)))
+    sine_start=symbols["sine_q14"]
+    if sine_start!=0x20001600 or sine_start+2560!=0x20002000:
+        raise ValueError("Factory sine storage outside its dedicated region")
     if stack_top-stack_floor!=stack_budget or stack_budget<2048:raise ValueError("Linked stack reservation below factory budget")
     manifest.update(resources={"flash_free_bytes":LIMIT-extent,"stack_reserved_bytes":stack_budget,
-        "legacy_workspace_bytes":stack_floor-0x20000000,"extra_data_bytes":data_end-data_start,
-        "extra_bss_bytes":bss_end-bss_start,"ram_after_globals_bytes":0x20002000-bss_end,
+        "legacy_workspace_bytes":0xa54,"extra_data_bytes":data_end-data_start,
+        "extra_bss_bytes":bss_end-bss_start,"sine_table_ram_bytes":2560,
+        "ram_after_globals_bytes":sine_start-stack_top,
         "stack_high_water_measured":False})
     (a.output/"FACTORY-CORE-BUILD.json").write_text(json.dumps(manifest,indent=2)+"\n")
     print(json.dumps(manifest,indent=2))

@@ -42,3 +42,5 @@ Studio editor conflict handling: preserve unsaved System drafts across link reco
 Resource audit: publish linked flash/RAM reservations and enforce the minimum 2 KiB stack reservation. Actual stack high-water and interrupt timing remain hardware-dependent. Add every-tick PC-versus-C parity for the primary independent ramp scheduler (regression pending).
 
 Physical-unit design conversion: supported native ramp search, quantized command preview and separate Apply implemented (regression pending). Native pulse acceleration is discrete; the displayed weighted-envelope slope is not measured shaft acceleration.
+
+Build-report correction: validate the actual primary linker layout (workspace, C globals, stack, dedicated upper sine RAM). The original reporting assertion failed after compiled firmware verification and factory parity passed; no firmware layout change was made. Extension telemetry now checks cancellation between serial transactions so an operator Disable need not wait for the full extension read (regression pending).

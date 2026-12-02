@@ -2,11 +2,14 @@
 SIGNATURE=0x52303232
 
 
-def read_extension(c):
-    if c.exchange(0x8d,[0xed],4)!=SIGNATURE:return None
-    state=c.exchange(0x8d,[0xf1],4)
-    progress=c.exchange(0x8d,[0xf5],4)
-    gates=c.exchange(0x8d,[0xf6],4)
+def read_extension(c,exchange=None):
+    # A dashboard poll supplies its cancellation-aware serial wrapper;
+    # synchronous motion/calibration callers retain the native client.
+    exchange=exchange or c.exchange
+    if exchange(0x8d,[0xed],4)!=SIGNATURE:return None
+    state=exchange(0x8d,[0xf1],4)
+    progress=exchange(0x8d,[0xf5],4)
+    gates=exchange(0x8d,[0xf6],4)
     if state not in range(6) or not 0<=progress<=400 or gates not in range(4):raise IOError('Invalid native calibration/gate status')
     return dict(cal_state=state,cal_progress=progress,gates=gates)
 

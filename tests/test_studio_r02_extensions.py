@@ -26,6 +26,19 @@ class Client:
         return 1
 
 class ExtensionTests(unittest.TestCase):
+    def test_cancel_extension_poll_at_serial_boundary(self):
+        from studio.r02_dashboard import SnapshotCancelled
+        for cancel_after in (1,2,3,4):
+            c=Client();cancel=Event();calls=[];original=c.exchange
+            def exchange(op,args,n):
+                calls.append((op,args))
+                result=original(op,args,n)
+                if len(calls)==cancel_after:cancel.set()
+                return result
+            c.exchange=exchange
+            with self.assertRaises(SnapshotCancelled):read_snapshot(c,cancel=cancel)
+            self.assertEqual(len(calls),cancel_after)
+            self.assertEqual(c.writes,[])
     def test_optional_position_timestamp(self):
         c=Client()
         result=read_snapshot(c)

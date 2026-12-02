@@ -67,7 +67,7 @@ def read_snapshot(client,full=False,cancel=None):
     if not hasattr(client,"abi"):client.identify()
     check()
     warnings=[]
-    try:ext=native.read_extension(client)
+    try:ext=native.read_extension(client,exchange)
     except (IOError,ValueError) as exc:
         ext=None;warnings.append("Extended capabilities: "+str(exc))
     if ext is not None:
@@ -136,7 +136,7 @@ def read_snapshot(client,full=False,cancel=None):
     if ext:
         final_state=exchange(0x8d,[0xf1],4)
         if final_state in (1,2,3):
-            current=native.read_extension(client)
+            current=native.read_extension(client,exchange)
             if current and current['cal_state'] in (1,2,3):
                 return {"cal_busy":True,"extension":current,"received":time.monotonic()}
             raise IOError("Native calibration state changed during snapshot; read again")
