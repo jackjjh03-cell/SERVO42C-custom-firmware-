@@ -20,10 +20,10 @@ class MotionPlanner:
         pick=ttk.Combobox(top,textvariable=self.direction,values=("Forward","Reverse"),width=10,state="readonly")
         pick.pack(side="left",padx=3);pick.bind("<<ComboboxSelected>>",lambda _:self.refresh())
         self.native_box=ttk.Frame(self.frame);self.design_box=ttk.Frame(self.frame)
-        self.native_distance=tk.DoubleVar(value=90)
-        self.native_rate=tk.IntVar(value=1)
-        self.native_ramp=tk.IntVar(value=6)
-        self.native_curve=tk.StringVar(value="Trapezoid")
+        self.native_distance=tk.DoubleVar(value=float(pages.jog_distance.get()))
+        self.native_rate=tk.IntVar(value=int(pages.speed.get()))
+        self.native_ramp=tk.IntVar(value=int(pages.ramp.get()))
+        self.native_curve=tk.StringVar(value=pages.curve.get())
         row=ttk.Frame(self.native_box);row.pack(fill="x")
         ttk.Label(row,text="Curve").pack(side="left")
         pick=ttk.Combobox(row,textvariable=self.native_curve,values=CURVES,state="readonly",width=14)
@@ -125,7 +125,7 @@ class MotionPlanner:
                     self.native_rate.get(),self.native_curve.get(),self.native_ramp.get())
                 p=self.result
                 self.stats.set("Travel: {:.5g} rev  |  Pulses: {:,}  |  Duration: {:,} ticks  |  Peak: {} pulses/tick".format(p["revolutions"],p["pulses"],p["ticks"],p["peak"]))
-                self.note.set("Exact finite pulse schedule; one revolution maximum. Shared ramp = 2^{} ticks (shaped curves). Timing is in native ticks, not verified seconds. Acceleration shows averaged pulse-rate differences. Apply copies distance, rate, curve and ramp into planned jog; position moves share rate/curve/ramp.".format(self.native_ramp.get()))
+                self.note.set(("Native constant-rate command; final timing depends on the factory completion path. " if self.native_curve.get()=="Constant" else "Exact shaped command pulse schedule; shared ramp = 2^{} ticks. ".format(self.native_ramp.get()))+"This is commanded motion, not measured shaft response. Timing is in native ticks, not verified seconds. Apply copies distance, rate, curve and ramp into planned jog (one revolution maximum).")
             else:
                 self.result=design_plan(sign*self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get())
                 p=self.result

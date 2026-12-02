@@ -5,20 +5,35 @@ import time, pathlib,sys,tempfile
 from threading import Event
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from studio.app import Studio
+from tools.factory_core.factory_studio import FactoryClient
 from test_studio_r02_extensions import Client
 class Port:
     def __init__(self,events):self.events=events
     def close(self):self.events.append("close")
 class Fake(Client):
     def __init__(self):
-        super().__init__();self.events=[];self.port=Port(self.events);self.fail_stop=False
+        super().__init__();self.events=[];self.port=Port(self.events);self.fail_stop=False;self.profile=0
     def stop_disable(self):
         self.events.append("disable")
         if self.fail_stop:raise IOError("test shutdown failure")
         self.inhibited=True;self.gates=0;self.motion=0;self.lease=0
     def release_inhibit(self,cancel):self.inhibited=False;self.gates=3;return True
     def select_mode(self,m):self.mode=m
-    def start_increment(self,*a):self.events.append(("finite",a[:3]));return 16
+    # Exercise the real host encoder, admission checks and A6 readback
+    # before FD, not a stub that merely records GUI arguments.
+    start_increment=FactoryClient.start_increment
+    configure_profile=FactoryClient.configure_profile
+    profile_config=FactoryClient.profile_config
+    profiles_supported=FactoryClient.profiles_supported
+    finite_supported=FactoryClient.finite_supported
+    def exchange(self,op,args,n):
+        if op==0x3a:return 1 if self.gates else 2
+        if op==0x8d and args==[0xf9]:return self.profile
+        if op==0xa6:
+            self.writes.append((op,args));self.profile=(args[0]<<8)|args[1];return 1
+        # FD is recorded by Client.exchange; instant finite completion is
+        # modeled here. The compiled firmware tests cover ISR progression.
+        return super().exchange(op,args,n)
 
 def main():
     root=tk.Tk();errors=[];root.report_callback_exception=lambda *a:errors.append(a)
@@ -152,12 +167,12 @@ def main():
         assert pages.planner.frame.winfo_ismapped()
         assert a.workspace_book.select()==str(a.workspace_routes["Dashboard"][1])
         planner=pages.planner
-        planner.native_distance.set(90);planner.native_rate.set(5);planner.native_ramp.set(4)
+        planner.native_distance.set(90);planner.native_rate.set(5);planner.native_ramp.set(4);planner.native_curve.set("S-curve")
         planner.refresh()
         assert planner.result["pulses"]==800
         assert sum(planner.result["schedule"])==800
         planner.use_native()
-        assert a.rate.get()=="5" and pages.ramp.get()=="4"
+        assert a.rate.get()=="5" and pages.ramp.get()=="4" and pages.curve.get()=="S-curve"
         assert pages.jog_kind.get()=="Planned distance" and float(pages.jog_distance.get())==90
         assert a.native.motion_choice.get()=="Jog" and not planner.frame.winfo_manager()
         assert not c.writes
@@ -178,8 +193,7 @@ def main():
         assert planner.result["revolutions"]==-.25
         planner.direction.set("Forward");planner.refresh()
         assert not c.writes
-        # Restore the conservative inputs for the existing motion regression.
-        a.rate.set("1");pages.ramp.set("6")
+        # Keep the applied graph parameters unchanged through actual jog dispatch.
         pages.navigate("Dashboard");root.update()
         a.mode_choice.set('UART');a.native.motion_choice.set('Position');a.choose_mode();root.update()
         assert a.increment_row.winfo_manager() and a.native.pages.curve_picker.winfo_manager()
@@ -205,14 +219,22 @@ def main():
         a.dashboard_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
         assert a.dashboard_enable.cget("text")=="Release motor"
         a.native.move_steps(-1);wait(lambda:a.native.kind=="Move" and a.native.future is None)
-        assert c.events[-1]==("finite",(-90,1,(1,6)))
+        assert c.writes[-2:]==[(0xa6,[2,4]),(0xfd,[5,0,0,3,32])]
         assert not any(op==0xf6 for op,args in c.writes)
         assert a.dashboard_enable.cget("text")=="Release motor" and not c.inhibited
-        a.native.move_steps(1);wait(lambda:c.events[-1]==("finite",(90,1,(1,6))) and a.native.future is None)
+        a.native.move_steps(1);wait(lambda:c.writes[-1]==(0xfd,[133,0,0,3,32]) and a.native.future is None)
+        assert c.profile==0x0204
+        # Change the graph, then prove the next jog uses all new values.
+        a.open_motion_planner();root.update()
+        planner.native_distance.set(45);planner.native_rate.set(3);planner.native_ramp.set(2);planner.native_curve.set("Trapezoid")
+        planner.refresh();assert planner.result["pulses"]==400
+        before=list(c.writes);planner.use_native();assert c.writes==before
+        a.native.move_steps(1);wait(lambda:c.writes[-1]==(0xfd,[131,0,0,1,144]) and a.native.future is None)
+        assert c.writes[-2:]==[(0xa6,[1,2]),(0xfd,[131,0,0,1,144])]
         a.dashboard_enable.invoke();wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         assert a.dashboard_enable.cget("text")=="Hold motor" and not c.gates
         assert str(a.dashboard_forward.cget("state"))=="disabled"
-        pages.jog_kind.set("Timed lease");a.choose_mode();root.update()
+        pages.jog_kind.set("Timed lease");a.rate.set("1");a.choose_mode();root.update()
         assert not a.increment_row.winfo_manager() and not a.native.pages.curve_picker.winfo_manager()
         assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()
         assert [a.native.pages.editor_tabs[t] for t in a.native.pages.setup_tabs.tabs()]==['System','OPEN','FOC','UART']

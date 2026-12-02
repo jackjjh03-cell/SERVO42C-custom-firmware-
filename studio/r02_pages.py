@@ -62,8 +62,8 @@ class NativePages:
             if isinstance(child,ttk.Label) and child.cget('text') in ('Hold speed (RPM)','Hold: press and release   Steps: click once'):
                 self.old_labels.append((child,child.cget('text')))
                 child.configure(text='Speed (pulses/tick)' if child.cget('text')=='Hold speed (RPM)' else '')
-        self.jog_kind=tk.StringVar(value="Timed lease")
-        self.jog_distance=tk.StringVar(value="90")
+        self.jog_kind=tk.StringVar(value="Planned distance")
+        self.jog_distance=tk.StringVar(value="10")
         self.jog_row=ttk.Frame(a.dashboard_motion)
         ttk.Label(self.jog_row,text="Jog type").pack(side="left")
         self.jog_picker=ttk.Combobox(self.jog_row,textvariable=self.jog_kind,values=("Timed lease","Planned distance"),state="readonly",width=17)
