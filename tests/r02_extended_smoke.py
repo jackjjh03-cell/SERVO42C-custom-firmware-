@@ -36,6 +36,13 @@ def main():
         assert a.native.pages.console_window.winfo_exists() and not c.writes
         a.native.pages.console_window.destroy()
         a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
+        # An OLED change made after the initial report must be captured
+        # from fresh readback, not copied from stale cached configuration.
+        query=c.query
+        c.query=lambda i:2345 if i==21 else query(i)
+        a.native.pages.capture_mode("UART")
+        wait(lambda:a.native.future is None and a.native.pages.mode_vars["UART"]["Kp raw"].get()=="2345")
+        assert not c.writes
         a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode()
         assert not a.increment_row.winfo_manager()
         assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()
@@ -48,6 +55,18 @@ def main():
         assert c.state==1
         c.state=4;wait(lambda:not a.native.cal_busy and a.native.live and a.native.future is None)
         a.native.read_knots();wait(lambda:len(a.native.pages.knots)==200)
+        # Continuous movement cannot be interrupted by a long read action.
+        a.native.pages.navigate('Dashboard');a.native.motion_choice.set('Velocity');a.choose_mode()
+        a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
+        a.native.move_steps(1);wait(lambda:a.native.velocity is not None and a.native.future is None)
+        assert not a.native.action("Read settings",lambda _:None,full=True)
+        # An untrustworthy active snapshot must revoke renewal and queue
+        # a single explicit stop, not resume motion automatically.
+        read=c.query
+        c.query=lambda i:(_ for _ in ()).throw(IOError("optional timeout")) if i==42 else read(i)
+        wait(lambda:c.inhibited and a.native.velocity is None and a.native.future is None)
+        c.query=read
+        assert c.events[-1]=='disable'
         # Disconnect during active motion: shutdown must be verified before
         # serial close; a failed shutdown must not silently drop the link.
         a.native.pages.navigate('Dashboard');a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode()

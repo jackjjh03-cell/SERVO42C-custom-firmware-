@@ -227,11 +227,11 @@ class NativePages:
         for name in modes.MODES:
             active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
             self.mode_save[name].configure(state="normal" if self.s.future is None and not self.s.close_pending else "disabled")
-            self.mode_capture[name].configure(state="normal" if online and active and self.baseline is not None else "disabled")
+            self.mode_capture[name].configure(state="normal" if online and active and self.s.velocity is None else "disabled")
             self.mode_apply[name].configure(state="normal" if disabled and active and self.baseline is not None else "disabled")
         if hasattr(self,"tune"):
             self.tune.configure(state="normal" if disabled and ready and self.s.live["data"][0]==2 else "disabled")
-            self.use.configure(state="normal" if disabled and self.recommendation is not None else "disabled")
+            self.use.configure(state="normal" if disabled and self.recommendation is not None and self.s.live["data"][0]==2 and self.baseline is not None else "disabled")
         if hasattr(self,'cal_start'):
             ext=self.s.live.get('extension') if self.s.live else None
             cal_ok=bool(disabled and ext and self.s.live['data'][0]!=0 and not self.s.live['storage'] and not ext['gates'])
@@ -265,6 +265,15 @@ class NativePages:
                             if not self.mode_vars[name][key].get():self.mode_vars[name][key].set(str(value))
                 self.mode_seeded=True
         self.system_status.set("Active mode: {} | Motor geometry: {} | UART: {} / {}".format(modes.MODES[data[0]],data[11],show(1,self.s.full.get(1)),show(2,self.s.full.get(2))))
+        if kind.startswith("Capture "):
+            name=kind[len("Capture "):]
+            if name in modes.MODES and data[0]==modes.MODES.index(name) and self.baseline is not None:
+                try:
+                    values=modes.capture(self.baseline)
+                    for key,value in values.items():self.mode_vars[name][key].set(str(value))
+                    self.a.message.set("Captured fresh "+name+" values; Save profile to retain them.")
+                except (ValueError,TypeError) as exc:self.a.message.set(str(exc))
+            else:self.a.message.set("Mode changed or settings unavailable; profile not captured.")
         if kind=="Mode" and isinstance(result.get("action_value"),dict):
             self.mode_profiles=result["action_value"]
             for name,values in self.mode_profiles.items():
@@ -296,12 +305,10 @@ class NativePages:
             except (ValueError,TypeError):pass
         self.mode_status[name].set(("Active controller mode. " if active else "Inactive mode. ")+("No saved profile." if saved is None else "PC profile saved." if current is None else "Profile matches controller." if saved==current else "Saved profile differs from controller.") )
     def capture_mode(self,name):
-        if self.s.live is None or self.s.live["data"][0]!=modes.MODES.index(name) or self.baseline is None:return
-        try:
-            values=modes.capture(self.baseline)
-            for key,value in values.items():self.mode_vars[name][key].set(str(value))
-            self.a.message.set("Captured "+name+" values; Save profile to retain them.")
-        except (ValueError,TypeError) as exc:self.a.message.set(str(exc))
+        if self.s.live is None or self.s.live["data"][0]!=modes.MODES.index(name):return
+        # Capture actual current settings, not the last configuration
+        # snapshot (which might predate an onboard menu change).
+        self.s.action("Capture "+name,lambda c:None,full=True)
     def mode_draft(self,name):
         return modes.validate_mode({k:int(v.get()) for k,v in self.mode_vars[name].items()})
     def save_mode(self,name):
@@ -353,8 +360,12 @@ class NativePages:
         objective=self.objective.get()
         self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel),"Run bounded 10-degree forward/reverse trials? Confirm unloaded motor, appropriate current, clearance and independent cutoff. Disable cancels.",True)
     def use_gains(self):
-        if self.recommendation:
-            self.capture_mode("UART")
+        if self.recommendation and self.s.live and self.s.live["data"][0]==2 and self.baseline is not None:
+            # The completed tuning operation already supplies a full
+            # restored-settings snapshot. Copy it before overlaying gains.
+            try:values=modes.capture(self.baseline)
+            except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
+            for key,value in values.items():self.mode_vars["UART"][key].set(str(value))
             for key,value in zip(("Kp raw","Ki raw","Kd raw"),self.recommendation):self.mode_vars["UART"][key].set(str(value))
             self.navigate("Motor setup");self.setup_tabs.select(3)
     def close(self):

@@ -19,6 +19,9 @@ Compiled and Python regressions accompany these corrections. The original curren
 
 - Studio-owned microstep changes use the original persistent settings transaction even when reselecting the previous custom value. Standalone factory handling is retained. Compiled UART-to-flash tests check valid and bad-checksum requests, saved settings after reload, native pulse scale and reserved-region preservation in OPEN, FOC and UART.
 
+- Guarded setting writes require actual PC inhibit and (on the current extension) closed PWM gates, not simply an idle UART drive. Capture reads a fresh complete configuration; temporary tuning recommendations are copied only into the active UART profile.
+- Continuous velocity polling shortens the idle gap between snapshots and refuses unrelated serial operations. Uncertain feedback or a failed owned motion/enable transaction cancels renewal and queues a single Disable without retrying motion. Standalone read-only sessions are not stopped automatically.
+
 ## Next checks
 
 After these regressions pass, measure actual serial response and lease renewal timing, verify a complete OPEN/FOC/UART mode/profile round trip, check the UI's actual direction and Hold behavior, and verify calibration/enable/disable on the bench. The current firmware has limited application flash; keep additions small and prefer PC-side improvements. The compiled model is not a measurement of electrical UART timing or motor behavior.

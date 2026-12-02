@@ -235,6 +235,8 @@ class FactoryClient:
         if self.pc_inhibited():raise IOError("Inhibit release not confirmed")
         # External EN can remain inactive. Return actual drive state, not an ACK.
         for _ in range(10):
+            if cancel is not None and cancel.is_set():
+                raise ValueError("Enable interrupted; Disable requested")
             if self.query(24)==1:return True
             time.sleep(.05)
         return False
@@ -345,9 +347,14 @@ class FactoryClient:
         # Factory refresh can re-enable after menu changes outside CR_UART.
         # Require the actual UART mode, not the EN label alone.
         mode=self.identify()
-        guarded=self.guarded_supported() and self.pc_inhibited()
-        if (not guarded and mode!=2) or any(self.query(i)!=0 for i in (24,25,31)) or self.exchange(0x3a,[],1)!=2:
-            raise ValueError("Refused: select CR_UART, stop motion and disable the drive at the controller.")
+        if self.guarded_supported():
+            if not self.pc_inhibited():raise ValueError("Assert PC output inhibit before changing settings.")
+        elif mode!=2:
+            raise ValueError("Legacy controller: select UART before changing settings.")
+        if any(self.query(i)!=0 for i in (24,25,31)) or self.exchange(0x3a,[],1)!=2:
+            raise ValueError("Stop motion and confirm disabled drive before changing settings.")
+        if getattr(self,"rework",False) and self.exchange(0x8d,[0xf6],4)!=0:
+            raise ValueError("Native PWM gate shutdown not confirmed.")
     def stop_disable(self):
         if self.guarded_supported():
             self.inhibit();return

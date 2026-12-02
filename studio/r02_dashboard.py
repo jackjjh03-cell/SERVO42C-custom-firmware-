@@ -221,6 +221,8 @@ class NativeDashboard:
         a=self.app
         if self.client is None or self.live is None or (not self.live.get("verified") and kind not in ("Diagnostic read","Read settings")) or self.cal_busy or self.future is not None or self.close_pending or self.disable_pending:
             a.message.set("Controller busy or link unknown. Disable remains available.");return False
+        if self.velocity is not None:
+            a.message.set("Disable continuous movement before another operation.");return False
         if confirm and not messagebox.askyesno("Confirm "+kind,confirm,parent=a.root):return False
         self.cancel.clear()
         def work():
@@ -362,7 +364,15 @@ class NativeDashboard:
             self.first=True
         if self.kind=="Velocity" and not self.cancel.is_set():self.velocity=result.get("action_value")
         if self.velocity and (data[25]!=1 or result['inhibit'] or not data[24]):self.velocity=None
-        self.failures=0;self.next_poll=time.monotonic()+.5
+        self.failures=0
+        # A continuous-motion lease is finite in native timer ticks. Avoid
+        # an additional half-second idle delay after a potentially slow
+        # serial snapshot. Never renew once control/feedback is uncertain.
+        self.next_poll=time.monotonic()+(.1 if self.velocity is not None else .5)
+        if self.velocity is not None and (not result.get("verified") or result.get("warnings") or
+                not result.get("extension") or result["extension"]["gates"]!=3 or
+                data[26] or data[34] or result["storage"] or result["calibration"]):
+            self.velocity=None;self.cancel.set();self.disable_pending=True
         a.connection_text.set("CONNECTED" if result.get("verified") else "CONNECTED · READ ONLY")
         if result.get("warnings"):
             self.last_error="; ".join(result["warnings"])
@@ -473,9 +483,18 @@ class NativeDashboard:
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
-                elif kind not in ("open","poll","Move","manual-read"):self.app.message.set(kind+" completed; native readback refreshed.")
+                elif kind=="Enable" and not result.get("action_value"):self.app.message.set("PC inhibit released; motor not enabled. Check native EN input and drive status.")
+                elif kind not in ("open","poll","Move","manual-read") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
             except Exception as exc:
+                # A write acknowledgement may be lost after motion starts.
+                # Attempt one inhibit for an owned motion/enable failure;
+                # do not retry the original command or disturb read-only
+                # standalone operation. A failed Disable is not retried.
+                was_owned=bool(self.cached and self.cached.get("owner")==1)
+                motion_failed=(kind in ("Velocity","Jog","Raw torque","Move","Enable") or self.velocity is not None)
                 self.unknown(exc)
+                if was_owned and motion_failed and not self.close_pending:
+                    self.disable_pending=True
                 if kind=="close":
                     self.finish();return
                 if kind=="open":self.app.message.set("Initial read failed: "+str(exc)+". If no reply, verify onboard UartBaud is not Disabled and match UartAddr. Copy R02 report.")

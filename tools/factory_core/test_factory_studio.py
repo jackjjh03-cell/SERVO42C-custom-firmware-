@@ -95,6 +95,25 @@ class Test(unittest.TestCase):
         before=list(c.writes)
         with self.assertRaises(ValueError):c.select_mode(2)
         self.assertEqual(c.writes,before)
+    def test_guarded_idle_uart_requires_inhibit_even_if_drive_is_off(self):
+        class Guarded(Fake):
+            def __init__(self):
+                super().__init__();self.inhibited=False;self.gates=0
+            def exchange(self,op,args,n):
+                if op==0x8d:
+                    if args==[0xfe]:return 0x4f533432
+                    if args==[0xfd]:return 0x00010004
+                    if args==[0xfc]:return int(self.inhibited)
+                    if args==[0xf6]:return self.gates
+                return super().exchange(op,args,n)
+        c=Guarded();c.rework=True
+        with self.assertRaisesRegex(ValueError,"Assert PC output inhibit"):c.write_setting("Current index (0–12)",3)
+        self.assertEqual(c.writes,[])
+        c.inhibited=True;c.gates=3
+        with self.assertRaisesRegex(ValueError,"gate shutdown"):c.write_setting("Current index (0–12)",3)
+        self.assertEqual(c.writes,[])
+        c.gates=0
+        self.assertEqual(c.write_setting("Current index (0–12)",3),600)
     def test_known_native_disable_is_first_request(self):
         class Known(Fake):
             abi=0x10004
