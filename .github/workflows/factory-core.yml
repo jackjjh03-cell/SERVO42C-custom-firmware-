@@ -64,6 +64,8 @@ jobs:
           python3 tools/factory_core/apply_r02_extensions.py "$src"
           python3 tools/factory_core/harden_r02_extensions.py "$src"
           python3 tools/factory_core/audit_r02_uart.py "$src"
+          # Integrate the previously qualified independent ramp candidate.
+          python3 tools/factory_core/qualify_asymmetric_target.py "$src" --primary
           test ! -f "$src/factory/src/factory_limits.c"
           python3 tools/factory_core/check_factory_source.py "$PWD/factory-pristine" "$src/factory" > factory-source-audit.log
           cat factory-source-audit.log
@@ -79,7 +81,7 @@ jobs:
         run: |
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
-          python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate --compiler-configuration boundary-lto
+          python3 tools/factory_core/export_application.py "$src" "$src/build/custom/servo42c.elf" factory-core-artifacts --upstream 8b8e51611a0a497b6cec638fbcdfb0de16a47391 --commit "$GITHUB_SHA" --profiled-candidate --independent-ramps --compiler-configuration boundary-lto
           # Identify the exact stock application without copying any board-specific bytes.
           python3 - <<'PY'
           import hashlib,json,pathlib
@@ -94,7 +96,7 @@ jobs:
           # Preserve source for direct local inspection, including generated patches and tests.
           tar --exclude=build -czf factory-core-artifacts/r02-generated-source.tar.gz -C "$src" .
           cp "$src/tools/config_editor.py" factory-core-artifacts/
-          cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
+          cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_asymmetric_profile.c tools/factory_core/research_asymmetric_profile.h tools/factory_core/qualify_asymmetric_target.py tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
           python3 tools/factory_core/test_factory_studio.py
           python3 tools/factory_core/test_factory_tuning.py
       - uses: actions/upload-artifact@v4
@@ -102,40 +104,6 @@ jobs:
           name: factory-core-${{ github.sha }}
           path: factory-core-artifacts/
           if-no-files-found: error
-          retention-days: 30
-      - name: Qualify independent ramps in disposable target (not published)
-        continue-on-error: true
-        run: |
-          set -eu
-          src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
-          mkdir -p asymmetric-qualification research-results
-          # Copy only after production artifacts have been generated and uploaded.
-          tar --exclude=build -cf - -C "$src" . | tar -xf - -C asymmetric-qualification
-          set +e
-          (
-            set -eu
-            python3 tools/factory_core/qualify_asymmetric_target.py "$PWD/asymmetric-qualification"
-            python3 tools/factory_core/check_factory_source.py "$PWD/factory-pristine" "$PWD/asymmetric-qualification/factory"
-            cmake -S "$PWD/asymmetric-qualification" -B "$PWD/asymmetric-qualification/build/compare" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
-            cmake --build "$PWD/asymmetric-qualification/build/compare"
-            cmake --build "$PWD/asymmetric-qualification/build/compare" --target verify
-            python3 tools/factory_core/compare_factory_control.py "$PWD/asymmetric-qualification" "$PWD/factory-reference/build/compare/servo42c.elf" "$PWD/asymmetric-qualification/build/compare/servo42c.elf" --stock-prefix factory-upstream/assembly/build/reference.bin
-          ) > research-results/asymmetric-target.log 2>&1
-          result=$?
-          cat research-results/asymmetric-target.log
-          printf '%s\n' "$result" > research-results/exit-status.txt
-          if [ -f asymmetric-qualification/build/compare/build_report.json ]; then
-            cp asymmetric-qualification/build/compare/build_report.json research-results/
-          fi
-          # Logs and size evidence only; never upload the research HEX.
-          exit "$result"
-      - name: Upload independent-ramp qualification evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: asymmetric-target-evidence-${{ github.sha }}
-          path: research-results/
-          if-no-files-found: ignore
           retention-days: 30
   studio-tests:
     runs-on: ubuntu-latest
@@ -210,6 +178,7 @@ jobs:
           h=p/'FACTORY-CORE-R02-application.hex'
           assert m['integration_commit']==os.environ['GITHUB_SHA']
           assert m['trajectory_profiles'] is True and m['travel_limits'] is False
+          assert m['independent_ramps'] is True
           assert m['control_model_parity'] is True and m['compiler_configuration']=='boundary-lto'
           assert m['upstream_commit']=='8b8e51611a0a497b6cec638fbcdfb0de16a47391'
           assert len(m['factory_application_sha256'])==64

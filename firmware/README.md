@@ -51,3 +51,5 @@ Start with a secured, unloaded motor, a current-limited supply and a separate wa
 Travel limits and calibrated torque control are not currently supported.
 
 [Studio](../studio/README.md) | [Project home](../README.md)
+
+The development firmware now integrates the qualified independent acceleration/deceleration scheduler (ASY1). Use the matching Studio package; older firmware remains compatible with linked ramps. All primary build and regression gates must pass before publication. Physical operation still needs bench testing. For rollback to the previous verified symmetric-ramp build, use the HEX and Studio at commit 3a1ddc4c508d8bd109928d4266acff6cece71959.

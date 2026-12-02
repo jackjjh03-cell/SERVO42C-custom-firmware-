@@ -40,7 +40,9 @@ def main():
     p.add_argument("--commit",required=True)
     p.add_argument("--compiler-configuration",default="control-native-lto")
     p.add_argument("--profiled-candidate",action="store_true",help="CI-qualified native trajectory candidate without travel limits")
+    p.add_argument("--independent-ramps",action="store_true",help="Primary build includes the qualified ASY1 scheduler")
     a=p.parse_args()
+    if a.independent_ramps and not a.profiled_candidate:raise ValueError("Independent ramps require profiled candidate")
     sys.path.insert(0,str(a.source/"tools"))
     from inspect_elf import read_application
     image,extent=read_application(a.elf)
@@ -58,6 +60,7 @@ def main():
               "application_limit":LIMIT,"reserved_start":LIMIT,"status":"Factory-derived R02 candidate; physical motor operation unverified"}
     if a.profiled_candidate:
         manifest.update(trajectory_profiles=True, travel_limits=False, compiler_configuration=a.compiler_configuration, control_model_parity=True)
+    if a.independent_ramps:manifest["independent_ramps"]=True
     (a.output/"FACTORY-CORE-BUILD.json").write_text(json.dumps(manifest,indent=2)+"\n")
     print(json.dumps(manifest,indent=2))
 

@@ -1,8 +1,8 @@
-"""Apply independent ramps to a disposable, already-generated target tree.
+"""Integrate qualified independent ramps into the generated target tree.
 
-Never run on the normal production source tree. The caller creates a copy
-and never publishes the resulting firmware. This qualifies native command
-and ISR integration before any release protocol or Studio changes.
+Use --primary only for the pinned generated factory source after all base
+overlays. Without that switch, permit only the isolated qualification tree.
+The primary build must pass the ordinary verification and parity gates.
 """
 import pathlib
 import sys
@@ -38,13 +38,13 @@ def qualify(root):
         module=module.replace(before,after);header=header.replace(before,after)
     (src/"factory_profile.c").write_text(module+"\n"+suffix)
     (inc/"factory_profile.h").write_text(header)
-    # Legacy (curve, shift) format is unchanged. Research-only extension:
+    # Legacy (curve, shift) format is unchanged. Independent extension:
     # high byte 0x81/0x82, low byte packs up/down exponents in nibbles.
     replace(src/"commands.c","(config>>8)<=2 && (config&255u)<=12",
         "(((config>>8)<=2 && (config&255u)<=12) || "
         "(((config>>8)==129 || (config>>8)==130) && ((config>>4)&15u)<=12 && (config&15u)<=12))")
     replace(src/"sysinfo.c","    if(index==0xf9u){",
-        "    if(index==0xecu)return 0x41535931u; /* ASY1, research only */\n    if(index==0xf9u){")
+        "    if(index==0xecu)return 0x41535931u; /* ASY1 */\n    if(index==0xf9u){")
     test=root/"tools"/"test_sysinfo.py"
     replace(test,"  if idx==0xed:want=0x52303232","  if idx==0xec:want=0x41535931\n  if idx==0xed:want=0x52303232")
     # Existing symmetric and native completion tests still run. Additional
@@ -61,6 +61,10 @@ def qualify(root):
 
 if __name__=="__main__":
     root=pathlib.Path(sys.argv[1]).resolve()
-    if root.name!="asymmetric-qualification":
-        raise SystemExit("Refusing to modify anything except the disposable asymmetric-qualification tree")
+    primary=sys.argv[2:]==["--primary"]
+    if primary:
+        if root.name!="SERVO42C_Custom_R02_Source" or root.parent.name!="R02":
+            raise SystemExit("Expected pinned generated factory source")
+    elif len(sys.argv)!=2 or root.name!="asymmetric-qualification":
+        raise SystemExit("Expected disposable qualification tree or explicit --primary")
     qualify(root)
