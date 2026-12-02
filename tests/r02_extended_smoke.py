@@ -49,11 +49,22 @@ def main():
         a.native.pages.navigate('Dashboard');a.mode_choice.set('UART · Jog');a.choose_mode()
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
-        c.fail_stop=True;a.disconnect()
+        c.fail_stop=True
+        messagebox.askyesno=lambda title,*args,**kwargs:title!="Shutdown not confirmed"
+        a.disconnect()
         wait(lambda:a.native and not a.native.close_pending and a.native.future is None)
         assert c.events[-1]=='disable' and 'close' not in c.events and c.gates==3
         c.fail_stop=False;a.disconnect();wait(lambda:a.native is None)
         assert c.events[-2:]==['disable','close'] and c.inhibited and not c.gates and not c.motion
+        # Simulate loss of controller power / cable: a failed shutdown may
+        # close only after explicit acknowledgement of independent cutoff.
+        c.events.clear();c.inhibited=False;c.gates=3;c.fail_stop=True
+        a.connect_native()
+        wait(lambda:a.native and a.native.live and a.native.future is None)
+        messagebox.askyesno=lambda *args,**kwargs:True
+        a.disconnect();wait(lambda:a.native is None)
+        assert c.events==['disable','close']
+        assert c.gates==3 # Never treat an unverified shutdown as a valid state
         a.worker.shutdown(wait=True)
     root.destroy();print('PASS: extended native Studio connection, jog, disable, calibration progress, knot readback and confirmed shutdown before disconnect.')
 if __name__=='__main__':main()

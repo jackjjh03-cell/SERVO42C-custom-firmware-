@@ -222,7 +222,7 @@ class NativePages:
     def apply(self):
         try:draft=self.draft();baseline=dict(self.baseline)
         except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
-        self.s.action("Save settings",lambda c:c.apply_configuration(draft,baseline),"Apply and persist native settings? Motor output must be disabled. A flash write occurs for each changed setting.",True)
+        self.s.action("Save settings",lambda c:c.apply_configuration(draft,baseline,self.s.cancel),"Apply and persist native settings? Motor output must be disabled. A flash write occurs for each changed setting.",True)
     def import_profile(self):
         path=filedialog.askopenfilename(filetypes=[("JSON","*.json")])
         if not path:return

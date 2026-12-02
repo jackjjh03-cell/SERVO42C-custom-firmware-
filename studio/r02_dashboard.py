@@ -354,9 +354,20 @@ class NativeDashboard:
                     self.finish();return
                 if kind=="open":self.app.message.set("Connection failed: "+str(exc)+". Click Connect controller to retry.")
                 if kind=="disable" and self.close_pending:
-                    self.close_pending=False;self.exit_app=False;self.reopen=False
-                    self.app.message.set("Shutdown not confirmed; disconnect cancelled. Use independent stop and retry Disable.")
-                    self.controls();return
+                    # A broken cable or powered-off board cannot acknowledge.
+                    # Do not trap the operator in an unusable COM session.
+                    # The operator must explicitly confirm independent power
+                    # removal; this is NOT a verified motor shutdown.
+                    close_anyway=messagebox.askyesno(
+                        "Shutdown not confirmed",
+                        "The controller did not confirm output shutdown. Use independent hardware power removal. Have you independently removed motor power, and do you want to close this serial connection anyway?",
+                        default="no",parent=self.app.root)
+                    if not close_anyway:
+                        self.close_pending=False;self.exit_app=False;self.reopen=False
+                        self.app.message.set("Shutdown not confirmed; disconnect cancelled. Use independent stop and retry Disable.")
+                        self.controls();return
+                    self.app.message.set("Closing serial connection after operator-confirmed power removal; motor shutdown not verified.")
+                    self.disable_pending=False
         # A queued explicit shutdown takes priority over port closure.
         if self.client is not None and self.disable_pending:
             self.disable_pending=False

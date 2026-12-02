@@ -322,8 +322,9 @@ class FactoryClient:
             try:self.disabled();return
             except ValueError:time.sleep(.05)
         raise IOError("Drive disable not confirmed; use independent hardware stop.")
-    def apply_configuration(self,draft,baseline):
+    def apply_configuration(self,draft,baseline,cancel=None):
         draft=validate_configuration(draft)
+        if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled before transmission")
         self.disabled()
         live=configuration_values(self.report())
         if live!=baseline:
@@ -332,10 +333,15 @@ class FactoryClient:
         verified=[]
         try:
             for name in changed:
+                # An explicit Disable must not wait through an entire
+                # multi-setting flash transaction. Complete the current
+                # verified write, then stop before the next command.
+                if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled between writes")
                 value=draft[name]
                 if name in SETTINGS:self.write_setting(name,value)
                 else:self.write_tuning(name,value)
                 verified.append(name)
+            if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled after verified writes")
         except Exception as exc:
             raise IOError("Verified before failure: {}. Remaining state unknown; refresh. {}".format(", ".join(verified) or "none",exc)) from exc
         data=self.report()

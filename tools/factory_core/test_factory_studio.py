@@ -133,6 +133,22 @@ class Test(unittest.TestCase):
         invalid=dict(draft);invalid["Protection (1=on)"]=0
         with self.assertRaises(ValueError):profile_text(invalid)
         with self.assertRaises(ValueError):parse_profile('{"schema":"wrong","settings":{}}')
+    def test_configuration_cancel_between_writes(self):
+        cancel=threading.Event()
+        class Cancelling(Fake):
+            def write_setting(self,name,value):
+                result=super().write_setting(name,value)
+                cancel.set()
+                return result
+        c=Cancelling();c.data[7]=1
+        baseline=configuration_values(c.report())
+        draft=dict(baseline);draft["Current index (0–12)"]=3;draft["Microsteps (1–256)"]=32
+        with self.assertRaisesRegex(IOError,"cancelled between writes"):
+            c.apply_configuration(draft,baseline,cancel)
+        self.assertEqual(c.writes,[(0x83,[3])])
+        with self.assertRaisesRegex(ValueError,"cancelled before transmission"):
+            c.apply_configuration(draft,baseline,cancel)
+        self.assertEqual(len(c.writes),1)
     def test_encoder_delta_wrap(self):
         self.assertEqual(signed_delta48(3,(1<<48)-2),5)
         self.assertEqual(signed_delta48((1<<48)-2,3),-5)
