@@ -18,7 +18,7 @@ def apply(root):
     }
     if(LIVE->uart_address<0xe0 || LIVE->uart_address>0xe9)LIVE->uart_address=0xe0;
 }
-void factory_startup_diagnostics(void) {""")
+__attribute__((used,noinline)) void factory_startup_diagnostics(void) {""")
     # An incomplete/invalid frame may leave rx[0] holding the previous
     # address. Only count==1 constitutes a received address. Once an
     # opcode is known, payload and checksum bytes may equal the address.
