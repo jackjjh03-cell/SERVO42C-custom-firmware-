@@ -51,6 +51,8 @@ To keep your FOC settings while experimenting with UART:
 3. Switch to UART through Studio.
 4. Edit the UART profile, then use **Apply to controller** with the motor disabled.
 
+**Undo** restores the last read or saved editor values (or the values immediately before loading defaults). **Factory defaults** fills only the selected mode's current and gain fields using the original factory settings. Neither button writes to the controller or changes the saved profile. Apply explicitly when ready. System settings have their own Undo button.
+
 The profiles are saved on the PC. The controller itself still has one shared settings record. When changing modes through Studio, the saved settings for the selected mode are loaded if a profile exists. Changing modes on the OLED alone does not restore these profiles. Check the profile before applying it to another motor.
 
 The current selector uses indices 0–12 (200 nominal units per step). Position gains use the factory Q9 format; the other gain and PWM values are raw units.

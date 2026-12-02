@@ -60,6 +60,27 @@ def main():
         a.native.pages.capture_mode("UART")
         wait(lambda:a.native.future is None and a.native.pages.mode_vars["UART"]["Kp raw"].get()=="2345")
         assert not c.writes
+        pages=a.native.pages
+        assert all(not v.get() for v in pages.mode_vars["FOC"].values())
+        assert all(not v.get() for v in pages.mode_vars["OPEN"].values())
+        pages.mode_vars["UART"]["Kp raw"].set("2000")
+        pages.mode_undo["UART"].invoke()
+        assert pages.mode_vars["UART"]["Kp raw"].get()=="2345"
+        pages.mode_vars["UART"]["Kp raw"].set("2000")
+        pages.mode_defaults["UART"].invoke()
+        assert pages.mode_vars["UART"]["Kp raw"].get()=="1638"
+        assert pages.mode_vars["UART"]["PWM limit raw"].get()=="1080"
+        pages.mode_undo["UART"].invoke()
+        assert pages.mode_vars["UART"]["Kp raw"].get()=="2000"
+        pages.mode_defaults["FOC"].invoke()
+        assert pages.mode_vars["FOC"]["Kp raw"].get()=="1638"
+        pages.mode_undo["FOC"].invoke()
+        assert all(not v.get() for v in pages.mode_vars["FOC"].values())
+        before=dict(pages.system_baseline)
+        pages.fields["Microsteps (1–256)"].set("32")
+        pages.system_undo.invoke()
+        assert pages.fields["Microsteps (1–256)"].get()==str(before["Microsteps (1–256)"])
+        assert not c.writes and not pages.mode_file.exists()
         a.mode_choice.set('UART');a.native.motion_choice.set('Position');a.choose_mode();root.update()
         assert a.increment_row.winfo_manager() and a.native.pages.curve_picker.winfo_manager()
         a.native.pages.navigate("Response trace");root.update()

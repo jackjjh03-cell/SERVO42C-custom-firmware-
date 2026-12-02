@@ -27,7 +27,10 @@ class NativePages:
         try:self.mode_profiles=modes.load(self.mode_file)
         except (OSError,ValueError) as exc:self.mode_profiles={};self.mode_error=str(exc)
         self.mode_vars={};self.mode_apply={};self.mode_capture={};self.mode_status={};self.mode_save={}
-        self.mode_seeded=False
+        self.mode_seeded=set()
+        self.mode_checkpoint={};self.mode_undo={};self.mode_defaults={};self.mode_switch={}
+        self.system_conflict=False
+        self.system_edit_note=tk.StringVar(value="Read current system settings.")
         self.original_graph_caption=a.graph_caption.get()
         self.quick_children=[(w,w.pack_info()) for w in a.quick_bar.winfo_children() if w.winfo_manager()]
         for w,_ in self.quick_children:w.pack_forget()
@@ -81,13 +84,16 @@ class NativePages:
         motor=ttk.LabelFrame(inner,text="Drive and protection",padding=8);motor.pack(fill="x",pady=4)
         for row,key in enumerate(modes.SYSTEM_KEYS):self.field(motor,row,key,key)
         buttons=ttk.Frame(system);buttons.pack(fill="x",pady=6)
-        self.button(buttons,"Apply system settings",self.apply,True)
+        self.system_apply=self.button(buttons,"Apply system settings",self.apply,True)
         self.refresh_settings=self.button(buttons,"Read current settings",self.reload)
+        self.system_undo=self.button(buttons,"Undo",self.undo_system)
+        ttk.Label(system,textvariable=self.system_edit_note,wraplength=620).pack(anchor="w")
+        for var in self.fields.values():var.trace_add("write",lambda *_:self.update_system_note())
         for index,name in enumerate(modes.MODES):
             frame=ttk.Frame(self.setup_tabs,padding=8);self.setup_tabs.add(frame,text=name)
             state=tk.StringVar(value="No saved profile");self.mode_status[name]=state
             ttk.Label(frame,textvariable=state,wraplength=620).pack(anchor="w",pady=4)
-            ttk.Label(frame,text="Read the active controller values, edit this profile, then Apply to controller. Save profile keeps changes on this PC for the next mode switch. Current is a native index; gains and PWM use native raw units.",wraplength=620).pack(anchor="w",pady=4)
+            ttk.Label(frame,text="Read active settings or load factory defaults, edit, then apply. Save profile stores values on this PC for the next mode switch. Undo restores the previous editor values without writing to the controller.",wraplength=620).pack(anchor="w",pady=4)
             fields=ttk.Frame(frame);fields.pack(anchor="w")
             self.mode_vars[name]={}
             for row,key in enumerate(modes.MODE_KEYS):
@@ -100,6 +106,12 @@ class NativePages:
             self.mode_capture[name]=self.button(row,"Read active values",lambda n=name:self.capture_mode(n))
             self.mode_save[name]=self.button(row,"Save profile",lambda n=name:self.save_mode(n))
             self.mode_apply[name]=self.button(row,"Apply to controller",lambda n=name:self.apply_mode_profile(n))
+            extra=ttk.Frame(frame);extra.pack(fill="x",pady=2)
+            self.mode_switch[name]=self.button(extra,"Activate mode",lambda n=name:self.activate_mode(n))
+            self.mode_undo[name]=self.button(extra,"Undo",lambda n=name:self.undo_mode(n))
+            self.mode_defaults[name]=self.button(extra,"Factory defaults",lambda n=name:self.defaults_mode(n))
+            self.mode_checkpoint[name]=self.editor_values(name)
+            for var in self.mode_vars[name].values():var.trace_add("write",lambda *_,n=name:self.update_mode_status(n))
             self.update_mode_status(name)
         if self.mode_error:self.a.message.set("Local profile file not loaded: "+self.mode_error)
         trace=self.frames["Response trace"]
@@ -270,13 +282,15 @@ class NativePages:
         for b in self.writes:b.configure(state="normal" if disabled and self.system_baseline is not None else "disabled")
         for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled and self.system_baseline is not None else "disabled")
         self.refresh_settings.configure(state="normal" if online and self.s.velocity is None else "disabled")
+        self.system_apply.configure(state="normal" if disabled and self.system_baseline is not None and not self.system_conflict else "disabled")
+        self.update_system_note()
         self.system_mode.configure(state="readonly" if disabled else "disabled")
         self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
         for name in modes.MODES:
             active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
-            self.mode_save[name].configure(state="normal" if self.s.available() else "disabled")
+            self.mode_switch[name].configure(state="normal" if disabled and not active else "disabled")
             self.mode_capture[name].configure(state="normal" if online and active and self.s.velocity is None else "disabled")
-            self.mode_apply[name].configure(state="normal" if disabled and active and self.baseline is not None else "disabled")
+            self.update_mode_status(name)
         if hasattr(self,"tune"):
             self.tune.configure(state="normal" if disabled and ready and self.s.live["data"][0]==2 else "disabled")
             self.use.configure(state="normal" if disabled and self.recommendation is not None and self.s.live["data"][0]==2 and self.baseline is not None else "disabled")
@@ -298,40 +312,37 @@ class NativePages:
             mode_required={SETTINGS[modes.MODE_KEYS[0]][3]}|{v[1] for v in TUNING.values()}
             self.baseline=configuration_values(data) if all(data.get(i) is not None for i in mode_required) else None
             values=system_values(data)
-            self.system_baseline=values if all(v is not None for v in values.values()) else None
-            if self.system_baseline is not None:
-                for key,var in self.fields.items():
-                    v=self.system_baseline[key]
-                    var.set(str(v))
-                    if key in self.system_displays:
-                        shown,choices=self.system_displays[key]
-                        shown.set(next((label for label,index in choices.items() if index==v),"Disabled — select Enabled" if key.startswith("Protection") else ""))
+            fresh=values if all(v is not None for v in values.values()) else None
+            if self.system_dirty() and kind not in ("Read settings","Save system settings","open"):
+                if fresh!=self.system_baseline:self.system_conflict=True
             else:
-                for var in self.fields.values():var.set("")
-                for shown,_ in self.system_displays.values():shown.set("")
-        if not self.mode_seeded and self.baseline is not None:
+                self.system_baseline=fresh;self.system_conflict=False;self.restore_system(fresh)
+        name=modes.MODES[data[0]]
+        if name not in self.mode_seeded and self.baseline is not None and len(data)==len(FIELDS):
             try:initial=modes.capture(self.baseline)
             except (ValueError,TypeError):pass
             else:
-                for name in modes.MODES:
-                    if name not in self.mode_profiles:
-                        for key,value in initial.items():
-                            if not self.mode_vars[name][key].get():self.mode_vars[name][key].set(str(value))
-                self.mode_seeded=True
+                if name not in self.mode_profiles and not any(self.editor_values(name).values()):
+                    self.set_editor(name,initial,checkpoint=True)
+                self.mode_seeded.add(name)
         self.system_status.set("Active mode: {} | Motor geometry: {} | UART: {} / {}".format(modes.MODES[data[0]],data[11],show(1,self.s.full.get(1)),show(2,self.s.full.get(2))))
         if kind.startswith("Capture "):
             name=kind[len("Capture "):]
             if name in modes.MODES and data[0]==modes.MODES.index(name) and self.baseline is not None:
                 try:
                     values=modes.capture(self.baseline)
-                    for key,value in values.items():self.mode_vars[name][key].set(str(value))
+                    self.set_editor(name,values,checkpoint=True)
                     self.a.message.set("Captured fresh "+name+" values; Save profile to retain them.")
                 except (ValueError,TypeError) as exc:self.a.message.set(str(exc))
             else:self.a.message.set("Mode changed or settings unavailable; profile not captured.")
         if kind=="Mode" and isinstance(result.get("action_value"),dict):
             self.mode_profiles=result["action_value"]
             for name,values in self.mode_profiles.items():
-                for key,value in values.items():self.mode_vars[name][key].set(str(value))
+                if not any(self.editor_values(name).values()):
+                    self.set_editor(name,values,checkpoint=True)
+        if kind.startswith("Apply ") and kind.endswith(" profile") and isinstance(result.get("action_value"),dict):
+            name=kind[6:-8]
+            if name in modes.MODES:self.set_editor(name,result["action_value"],checkpoint=True)
         for name in modes.MODES:self.update_mode_status(name)
         for i,v in data.items():self.tree.item(self.ids[i],values=(FIELDS[i],show(i,v)))
         self.cal_info.set("Encoder status {} | LUT ready {} | Knots {} | LUT valid {} | Sweep fault {}".format(data[34],data[35],data[36],data[37],"unknown" if result["calibration"] is None else int(result["calibration"])))
@@ -360,12 +371,44 @@ class NativePages:
         if active and self.baseline is not None:
             try:current=modes.capture(self.baseline)
             except (ValueError,TypeError):pass
-        self.mode_status[name].set(("Active controller mode. " if active else "Inactive mode. ")+("No saved profile." if saved is None else "PC profile saved." if current is None else "Profile matches controller." if saved==current else "Saved profile differs from controller.") )
+        try:draft=self.mode_draft(name)
+        except (ValueError,TypeError):draft=None
+        edited=self.editor_values(name)!=self.mode_checkpoint.get(name,{})
+        status=("Active controller mode. " if active else "Inactive mode. ")
+        status+=("No saved profile." if saved is None else "PC profile saved." if current is None else "Saved profile matches controller." if saved==current else "Saved profile differs from controller.")
+        if edited:status+=" Unsaved edits."
+        elif current is not None and draft==current:status+=" Editor matches controller."
+        elif current is not None and draft is not None:status+=" Editor differs from controller."
+        if draft is None and any(self.editor_values(name).values()):status+=" Check value ranges."
+        self.mode_status[name].set(status)
+        available=self.s.available()
+        self.mode_undo[name].configure(state="normal" if available and edited else "disabled")
+        self.mode_defaults[name].configure(state="normal" if available else "disabled")
+        self.mode_save[name].configure(state="normal" if available and draft is not None else "disabled")
+        live=self.s.live
+        can_apply=bool(available and not self.s.cal_busy and active and live.get("verified") and live["inhibit"]==1 and not live["data"][24] and not live["data"][25] and (not live.get("extension") or live["extension"]["gates"]==0) and self.baseline is not None and draft is not None)
+        self.mode_apply[name].configure(state="normal" if can_apply else "disabled")
+    def editor_values(self,name):
+        return {key:var.get() for key,var in self.mode_vars[name].items()}
+    def set_editor(self,name,values,checkpoint=False):
+        for key,var in self.mode_vars[name].items():var.set(str(values.get(key,"")))
+        if checkpoint:self.mode_checkpoint[name]=self.editor_values(name)
+        self.update_mode_status(name)
+    def undo_mode(self,name):
+        if not self.s.available():return
+        self.set_editor(name,self.mode_checkpoint[name])
+        self.a.message.set(name+" edits undone. No controller writes.")
+    def defaults_mode(self,name):
+        if not self.s.available():return
+        self.mode_checkpoint[name]=self.editor_values(name)
+        self.set_editor(name,modes.factory_defaults())
+        self.a.message.set("Factory defaults loaded for "+name+". Review, then apply or save. No controller writes.")
+    def activate_mode(self,name):
+        self.a.mode_choice.set(name);self.s.apply_mode()
     def capture_mode(self,name):
         if self.s.live is None or self.s.live["data"][0]!=modes.MODES.index(name):return
-        # Capture actual current settings, not the last configuration
-        # snapshot (which might predate an onboard menu change).
-        self.s.action("Capture "+name,lambda c:None,full=True)
+        edited=self.editor_values(name)!=self.mode_checkpoint[name]
+        self.s.action("Capture "+name,lambda c:None,"Replace unsaved "+name+" edits with current controller settings?" if edited else None,full=True)
     def mode_draft(self,name):
         return modes.validate_mode({k:int(v.get()) for k,v in self.mode_vars[name].items()})
     def save_mode(self,name):
@@ -375,6 +418,7 @@ class NativePages:
             values=self.mode_draft(name)
             local=dict(self.mode_profiles);local[name]=values
             modes.save(self.mode_file,local);self.mode_profiles=local
+            self.mode_checkpoint[name]=self.editor_values(name)
             self.update_mode_status(name);self.a.message.set(name+" profile saved locally. No controller writes.")
         except (ValueError,OSError) as exc:self.a.message.set(str(exc))
     def apply_mode_profile(self,name):
@@ -391,9 +435,32 @@ class NativePages:
         self.s.action("Apply "+name+" profile",lambda c:modes.apply_mode(c,target,values,baseline,self.s.cancel),full=True)
     def switch_mode(self,client,target,profiles,location,cancel):
         return modes.switch(client,target,profiles,cancel,location)
+    def system_dirty(self):
+        return self.system_baseline is not None and any(var.get()!=str(self.system_baseline.get(key)) for key,var in self.fields.items())
+    def update_system_note(self):
+        if self.system_conflict:note="Controller settings changed. Read current settings before applying edits."
+        elif self.system_baseline is None:note="Read current system settings."
+        elif self.system_dirty():note="Unsaved edits. Apply to write them to the controller."
+        else:note="Editor matches the last controller readback."
+        self.system_edit_note.set(note)
+        self.system_undo.configure(state="normal" if self.s.available() and self.system_dirty() and not self.system_conflict else "disabled")
+    def restore_system(self,values):
+        for key,var in self.fields.items():
+            v=values[key] if values is not None else None
+            var.set("" if v is None else str(v))
+            if key in self.system_displays:
+                shown,choices=self.system_displays[key]
+                shown.set(next((label for label,index in choices.items() if index==v),""))
+        self.update_system_note()
+    def undo_system(self):
+        if self.s.available() and not self.system_conflict and self.system_baseline is not None:
+            self.restore_system(self.system_baseline)
+            self.a.message.set("System edits undone. No controller writes.")
     def draft(self):
+        if self.system_conflict:raise ValueError("Read current settings before applying edits")
         return validate_system({key:int(var.get()) for key,var in self.fields.items()},self.system_baseline)
-    def reload(self):self.s.action("Read settings",lambda c:None,full=True)
+    def reload(self):
+        self.s.action("Read settings",lambda c:None,"Replace unsaved system edits with current settings?" if self.system_dirty() or self.system_conflict else None,full=True)
     def apply(self):
         try:draft=self.draft();baseline=dict(self.system_baseline)
         except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
@@ -422,8 +489,9 @@ class NativePages:
             # restored-settings snapshot. Copy it before overlaying gains.
             try:values=modes.capture(self.baseline)
             except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
-            for key,value in values.items():self.mode_vars["UART"][key].set(str(value))
-            for key,value in zip(("Kp raw","Ki raw","Kd raw"),self.recommendation):self.mode_vars["UART"][key].set(str(value))
+            self.mode_checkpoint["UART"]=self.editor_values("UART")
+            values.update(zip(("Kp raw","Ki raw","Kd raw"),self.recommendation))
+            self.set_editor("UART",values)
             self.navigate("Motor setup");self.setup_tabs.select(3)
     def close(self):
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()

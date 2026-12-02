@@ -15,6 +15,16 @@ def validate_mode(values):
         if type(val) is not int or not 0<=val<=hi:raise ValueError("Invalid "+key)
     return dict(values)
 
+def factory_defaults():
+    # Pinned factory/include/defaults.h, upstream 8b8e5161.
+    # These are shared native defaults, not different motor tunes by mode.
+    return validate_mode({
+        "Current index (0–12)":6,
+        "Kp raw":1638,"Ki raw":1,"Kd raw":1638,
+        "Current-loop gain raw (factory Q11 / ACC)":286,
+        "PWM limit raw":1080,
+    })
+
 def capture(config):
     return validate_mode({key:config[key] for key in MODE_KEYS})
 

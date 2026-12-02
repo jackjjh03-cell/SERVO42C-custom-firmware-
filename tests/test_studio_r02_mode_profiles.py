@@ -21,6 +21,12 @@ class Fake:
         self.calls.append(("tuning",key,val))
         self.data[TUNING[key][1]]=val
 class TestModes(unittest.TestCase):
+    def test_factory_defaults(self):
+        values=m.factory_defaults()
+        self.assertEqual(values,{"Current index (0–12)":6,"Kp raw":1638,"Ki raw":1,"Kd raw":1638,
+                                 "Current-loop gain raw (factory Q11 / ACC)":286,"PWM limit raw":1080})
+        values["Kp raw"]=0
+        self.assertEqual(m.factory_defaults()["Kp raw"],1638)
     def test_capture_and_restore(self):
         c=Fake();original=m.capture(configuration_values(c.data))
         uart=dict(original);uart["Kp raw"]=2400
