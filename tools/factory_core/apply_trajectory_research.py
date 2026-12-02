@@ -823,6 +823,59 @@ uint32_t factory_read_encoder(void) {
 
 
 """)
+        # Serialize local mutating callbacks against UART writes. Read-only
+        # diagnostics and disable remain available during local operations.
+        replace(root,src+"menu_navigation.c","#include \"sysinfo.h\"",
+            """#include "sysinfo.h"
+volatile uint8_t studio_local_busy;""")
+        replace(root,src+"menu_navigation.c","        if (RAM32(MENU_BASE+8)) {\n            ((Callback)",
+            """        studio_local_busy=1;
+        if (RAM32(MENU_BASE+8)) {
+            ((Callback)""")
+        replace(root,src+"menu_navigation.c","            else ((Callback)(uintptr_t)RAM32(row+12))(255);\n        }\n    }",
+            """            else ((Callback)(uintptr_t)RAM32(row+12))(255);
+        }
+        studio_local_busy=0;
+    }""")
+        replace(root,src+"commands.c","    switch (op) {\n    case 0x30:",
+            """    extern volatile uint8_t studio_local_busy;
+    if(studio_local_busy && !(op==0x8d || (op>=0x30 && op<=0x3a) ||
+       op==0x3e || (op==0x8e && !v))){
+        reply(0,1);
+        return;
+    }
+    switch (op) {
+    case 0x30:""")
+        # Calibration's temporary configuration must not be visible to the
+        # resumed control loops. A concurrent disable must prevent saving
+        # a sweep that was interrupted before it reached the end.
+        replace(root,src+"calibration_work.c","if(RAM8(WORK_RAM(WS_ENCODER_STATUS))==4 || !studio_calibration_valid()){",
+            "if(studio_inhibit || RAM8(WORK_RAM(WS_ENCODER_STATUS))==4 || !studio_calibration_valid()){")
+        replace(root,src+"calibration_work.c","volatile uint8_t studio_cal_fault;",
+            "volatile uint8_t studio_cal_fault;\nextern volatile uint8_t studio_inhibit,studio_storage_fault;\nextern uint32_t encoder_startup_status(void);")
+        replace(root,src+"calibration_work.c","    if (RAM32(0x4000580cu)&1u)factory_resume_control();\n    else reset_compare_values();",
+            "    reset_compare_values();")
+        replace(root,src+"calibration_work.c","    if(magnet_lock||studio_inhibit||studio_trial_active)return 0;",
+            "    if(magnet_lock||studio_inhibit||studio_trial_active||studio_storage_fault)return 0;")
+        replace(root,src+"calibration_work.c","    uint16_t m=RAM16(WORK_RAM(WS_RUNTIME_SETTINGS)), c=RAM16(WORK_RAM(WS_EXTRA_SETTINGS));",
+            """    if(RAM8(WORK_RAM(WS_ENCODER_STATUS))==4 && encoder_startup_status())return 0;
+    uint16_t m=RAM16(WORK_RAM(WS_RUNTIME_SETTINGS)), c=RAM16(WORK_RAM(WS_EXTRA_SETTINGS));""")
+        replace(root,src+"calibration_work.c","    RAM16(WORK_RAM(WS_EXTRA_SETTINGS))=c;\n    return v;",
+            """    RAM16(WORK_RAM(WS_EXTRA_SETTINGS))=c;
+    if(v && (RAM32(0x4000580cu)&1u))factory_resume_control();
+    return v;""")
+        anchor=" print('PASS: compiled CPU exception vectors mask interrupts, clear gates and neutralize compares before halting.')"
+        replace(root,"tools/test_sysinfo.py",anchor,anchor+"""
+ # Busy local operation cannot be interrupted by a second persistent
+ # transaction or enable; the emergency inhibit is still accepted.
+ w.ram[syms['studio_local_busy']-BASE]=1
+ w.ram[latch]=0
+ for op,arg in ((0x83,1),(0x82,2),(0x80,0),(0x8e,4),(0xa1,0),(0xfd,1),(0x3f,0)):
+  assert command(op,arg)==0,(op,arg)
+ assert command(0x8e,0)==1 and w.ram[latch]==1
+ w.ram[syms['studio_local_busy']-BASE]=0
+ print('PASS: local operation interlock rejects conflicting UART commands but preserves Disable.')
+""")
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
     replace(root,src+"sysinfo.c","    if(index==0xfdu)return 0x00010004u;",
