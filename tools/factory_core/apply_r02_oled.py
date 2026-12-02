@@ -143,19 +143,19 @@ void render_telemetry(void){
     return table+20u*index;
 }
 void render_menu_rows(void) {""")
-    replace(root,"factory/src/remaining_helpers.c","uint32_t entry=table+20u*index;\\n            if (!RAM32(entry+12))break;",
-        "uint32_t entry=studio_menu_row(table,index);\\n            if (!entry || !RAM32(entry+12))break;")
+    replace(root,"factory/src/remaining_helpers.c","uint32_t entry=table+20u*index;\n            if (!RAM32(entry+12))break;",
+        "uint32_t entry=studio_menu_row(table,index);\n            if (!entry || !RAM32(entry+12))break;")
     replace(root,"factory/src/menu_navigation.c","#define MENU_BASE WORK_RAM(WS_MENU_STATE)",
-        "extern uint32_t studio_menu_row(uint32_t,unsigned);\\n#define MENU_BASE WORK_RAM(WS_MENU_STATE)")
+        "extern uint32_t studio_menu_row(uint32_t,unsigned);\n#define MENU_BASE WORK_RAM(WS_MENU_STATE)")
     replace(root,"factory/src/menu_navigation.c","else if (!RAM8(RAM32(MENU_BASE+4)+20u*i))RAM8(MENU_BASE)=0;",
         "else {uint32_t row=studio_menu_row(RAM32(MENU_BASE+4),i);if(!row || !RAM8(row))RAM8(MENU_BASE)=0;}")
     replace(root,"factory/src/menu_navigation.c","uint32_t row=RAM32(MENU_BASE+4)+20u*RAM8(MENU_BASE);",
-        "uint32_t row=studio_menu_row(RAM32(MENU_BASE+4),RAM8(MENU_BASE));\\n        if(!row)return;")
+        "uint32_t row=studio_menu_row(RAM32(MENU_BASE+4),RAM8(MENU_BASE));\n        if(!row)return;")
     # Zero baud is the original factory default. Make the development
     # controller reachable after startup, retaining all nonzero saved baud
     # and address choices and the magnet lockout.
-    replace(root,"factory/src/application_ui.c","    factory_apply_uart();\\n    initialize_motion_tick();",
-        "    if(!LIVE->uart_baud)LIVE->uart_baud=115200u;\\n    factory_apply_uart();\\n    initialize_motion_tick();")
+    replace(root,"factory/src/application_ui.c","    factory_apply_uart();\n    initialize_motion_tick();",
+        "    if(!LIVE->uart_baud)LIVE->uart_baud=115200u;\n    factory_apply_uart();\n    initialize_motion_tick();")
     # Setting a baud in the restricted startup menu stores it normally.
     # Do not bring up UART early while the native startup state is nonzero.
     replace(root,"factory/src/settings.c","    if (CHANGE_REASON==3)factory_apply_uart();",
