@@ -50,6 +50,9 @@ def apply(root):
  assert w.mmio[0x4000580c]==0x120
  # A healthy normal release keeps the drive and the native position loop
  # active, revokes the motion authorization and stops further pulse advance.
+ # Earlier command admission tests deliberately stub factory_stop. Execute
+ # the actual stop implementation here, including lease cancellation.
+ stop_stub=w.callbacks.pop(addr('factory_stop'),None)
  gate_before=[w.mmio.get(a0,0) for a0 in gates]
  assert command(0xf6,0)==1
  assert w.ram[latch]==0 and w.ram[0x607]==w.ram[0x5e2]==1 and w.ram[0x13]==0
@@ -60,6 +63,7 @@ def apply(root):
  assert word(0x10,2)==stopped
  assert command(0xf6,0)==0 and command(0xf6,0x81)==0
  assert cmd16(0xa0,3)==1 and command(0xf6,0x81)==1
+ if stop_stub is not None:w.callbacks[addr('factory_stop')]=stop_stub
  # Run the native shutdown''')
  # The modeled expiry callback must also revoke the start authorization.
  r('tools/test_sysinfo.py','put(v.ram,left,0,2);put(v.ram,torque,0,2)',
