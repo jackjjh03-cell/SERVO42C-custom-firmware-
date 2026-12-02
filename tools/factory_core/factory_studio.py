@@ -126,10 +126,10 @@ class FactoryClient:
             self._record("RX",raw,important=important)
             # Discover echo only with the read-only native identity request.
             # Never retransmit a write or accept an unchecked response.
-            if self.echo is None and op==0x8d and args==[0xfe]:
+            if self.echo is None and op==0x8d and args[0] in (0xfe,0,2):
                 try:
                     value=parse_reply(raw,self.address,n)
-                    if value in (0x4f533432,0xffffffff):
+                    if (args[0]==0xfe and value in (0x4f533432,0xffffffff)) or (args[0]==0 and value in (0,1,2)) or (args[0]==2 and value==self.address):
                         self.echo=False;return value
                 except IOError:
                     pass
@@ -138,7 +138,7 @@ class FactoryClient:
                     self._record("ECHO",f,important=True)
                     reply=raw[len(f):]+tail
                     value=parse_reply(reply,self.address,n)
-                    if value not in (0x4f533432,0xffffffff):raise IOError("Echo received but native identity not recognized")
+                    if args[0]==0 and value not in (0,1,2) or args[0]==2 and value!=self.address:raise IOError("Echo received but native field invalid")
                     self.echo=True;return value
             return parse_reply(raw,self.address,n)
         finally:
@@ -147,21 +147,20 @@ class FactoryClient:
         if not 0<=index<len(FIELDS):raise ValueError("Unknown field")
         return self.exchange(0x8d,[index],4)
     def identify(self):
-        # Versioned factory-core interface; old R02 is supported explicitly.
-        signature=self.exchange(0x8d,[0xfe],4)
-        if signature==0x4f533432:
-            abi=self.exchange(0x8d,[0xfd],4)
-            # Revision is informational. The rework capability signature
-            # and actual status replies determine supported operations.
-            interface="factory-core ABI "+str(abi&0xffff)
-        elif signature==0xffffffff and self.exchange(0x8d,[0xff],4)==0xffffffff:
-            abi=0
-            interface="legacy R02 (unversioned)"
-        else:
-            abi=None;interface="Native diagnostics (unversioned)"
+        # Identity selectors are metadata, not an admission requirement.
+        abi=None;interface="Native diagnostics (unversioned)"
+        try:
+            signature=self.exchange(0x8d,[0xfe],4)
+            if signature==0x4f533432:
+                abi=self.exchange(0x8d,[0xfd],4)
+                interface="factory-core ABI "+str(abi&0xffff)
+            elif signature==0xffffffff:
+                abi=0;interface="legacy R02 (unversioned)"
+        except IOError:
+            pass
         mode=self.query(0);address=self.query(2)
         if mode not in (0,1,2) or address!=self.address:
-            raise IOError("Factory-core mode/address readback invalid: mode={}, address=0x{:02X}".format(mode,address))
+            raise IOError("Native mode/address readback invalid: mode={}, address=0x{:02X}".format(mode,address))
         self.abi=abi;self.interface=interface
         if abi not in (0,0x00010001,0x00010002,0x00010003,0x00010004,0x00010005):
             try:self.rework=self.exchange(0x8d,[0xed],4)==0x52303232
