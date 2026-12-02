@@ -747,8 +747,10 @@ class Studio:
         device=self.port.get().strip()
         if not device:
             self.message.set("Select a serial port first.");return
-        if not messagebox.askyesno("Connect controller","Connect to the factory-derived OpenSERVO42C firmware (115200, E0). Connection does not command motion. Existing factory enable/startup behavior still applies. Continue?"):
-            return
+        # Identification is read-only; no confirmation or motion command.
+        self.connection_text.set("CONNECTING")
+        self.message.set("Identifying factory-core firmware on "+device+" (115200, E0)…")
+        self.root.update_idletasks()
         port=None
         try:
             import serial
@@ -765,9 +767,18 @@ class Studio:
                 self.message.set("Factory-core session closed; motor state not inferred.")
             self.factory_window=gui(client,parent=self.root,on_close=released)
             self.connection_text.set("FACTORY CORE — "+client.interface)
+            self.message.set("Connected to "+client.interface+". No motion requested.")
         except Exception as exc:
-            if port is not None:port.close()
+            if port is not None:
+                try:port.close()
+                except Exception:pass
+            self.connection_text.set("DISCONNECTED")
+            detail=("Could not identify factory-core on "+device+" at 115200 baud, address E0.\n\n"
+                    "Use FACTORY-CORE-R02-application.hex, not MOTOR-development.hex or BRINGUP-development.hex. "
+                    "Check controller UART settings, TX/RX/GND and the selected COM port.\n\n"
+                    "Serial error: "+str(exc))
             self.message.set("Factory-core connection failed: "+str(exc))
+            messagebox.showerror("Connection failed",detail,parent=self.root)
 
     def connect(self):
         if self.factory_window is not None:

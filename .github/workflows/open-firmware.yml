@@ -66,20 +66,23 @@ jobs:
       - name: Publish development application images (not a release)
         uses: actions/upload-artifact@v4
         with:
-          name: openservo-unvalidated-applications-${{ github.sha }}
+          name: LEGACY-ONLY-MOTOR-BRINGUP-${{ github.sha }}
           path: build/open/images/
           retention-days: 14
           if-no-files-found: error
 
       - name: Archive exact OpenSERVO42C source
         if: always()
-        run: git archive --format=zip --output=openservo-source.zip HEAD
+        run: |
+          # Source snapshot is not a firmware distribution. Never bundle a
+          # stale generated HEX or the unrelated independent MOTOR image.
+          git archive --format=zip --output=openservo-source.zip HEAD -- . ':!firmware/*.hex' ':!firmware/factory-core/*.hex' ':!firmware/legacy-development/*.hex'
 
       - name: Publish source snapshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: openservo-source-${{ github.sha }}
+          name: SOURCE-ONLY-not-for-flashing-${{ github.sha }}
           path: openservo-source.zip
           retention-days: 14
           if-no-files-found: error
@@ -108,7 +111,7 @@ jobs:
 
   publish-hex:
     needs: [host-tests, studio-windows]
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/hardware-rework'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -118,7 +121,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
-          name: openservo-unvalidated-applications-${{ github.sha }}
+          name: LEGACY-ONLY-MOTOR-BRINGUP-${{ github.sha }}
           path: verified-images
       - name: Verify and publish application HEX files
         shell: bash

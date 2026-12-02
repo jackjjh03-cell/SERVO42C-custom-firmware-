@@ -26,6 +26,8 @@ Travel limits are optional research source and excluded from the primary image. 
 
 ## Downloads
 
+**Download the single `OpenSERVO42C-PRIMARY-<commit>` artifact** from the latest successful factory-core workflow. It contains the correct application HEX, its manifest, the matching Studio source and Windows launch scripts. No older MOTOR or BRINGUP HEX is included. Extract the whole package and read START-HERE.txt first.
+
 Use [Factory-core candidate builds](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) on the `hardware-rework` branch and download the artifact from a successful run. The branch also contains the [published application and matching manifest](firmware/factory-core/).
 
 | File | Purpose |
@@ -35,7 +37,7 @@ Use [Factory-core candidate builds](https://github.com/jackjjh03-cell/SERVO42C-c
 | `factory_studio.py` and companion Python modules | Matching standalone Studio commissioning interface |
 | `control-parity.log` | Compiled control-loop comparison evidence |
 
-For the full Studio application, download the source or Windows build from the [SERVO42C firmware and Studio workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml) on the same branch. Verify the build commit. The older BRINGUP and MOTOR images are diagnostic/comparison builds and use a different flash layout. Do not interchange them with factory-core.
+The PRIMARY package is the supported test download for this branch. The separate SERVO42C firmware and Studio workflow publishes source-only and explicitly labeled LEGACY-ONLY artifacts for earlier experiments. Do not use those artifacts to flash the primary candidate. The older BRINGUP and MOTOR images use a different flash layout.
 
 ## Install Studio
 

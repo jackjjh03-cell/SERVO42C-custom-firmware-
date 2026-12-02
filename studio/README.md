@@ -7,7 +7,7 @@ Desktop configuration and diagnostic software for OpenSERVO42C firmware on the M
 
 ## Installation
 
-Download and extract the matching source ZIP from the firmware's successful [GitHub Actions build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/open-firmware.yml).
+Download and extract the `OpenSERVO42C-PRIMARY-<commit>` package from the successful [factory-core build](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml). It includes the primary HEX and Studio together. Do not use the LEGACY-ONLY application artifact for the primary candidate.
 
 **Windows:** Install Python with Tcl/Tk. Python 3.8 is the intended Windows 7 baseline; actual Windows 7 behavior has not been verified for every current build. Run `setup_studio.cmd` once, then double-click `Start Studio.vbs`. If startup fails, use `start_studio.cmd` for dependency messages.
 
@@ -22,9 +22,9 @@ Studio is supplied as Python source and launch scripts, not a standalone install
 
 ## Connecting
 
-Use a voltage-compatible UART adapter, confirm the wiring against the board, select the serial port and click **Connect / reconnect**. Studio uses 115200 baud and the custom firmware protocol; stock Makerbase firmware is not supported.
+Use a voltage-compatible UART adapter, confirm TX/RX/GND wiring and set the controller UART to 115200 baud, E0. Select the COM port and click **Connect controller**. The factory-core workspace opens directly after read-only identification. If identification fails, Studio displays the actual serial error and likely causes. No motion is commanded when connecting.
 
-Studio identifies the firmware without sending motion commands. BRINGUP opens the read-only Diagnostics workspace. MOTOR exposes the full interface, subject to the controller state and capability checks.
+The separate **Bring-up / legacy** button is only for the older independent MOTOR and BRINGUP images. The rest of the legacy workspace documentation below is not a description of the factory-core workspace.
 
 If a cable is disconnected or communication fails, the controller state becomes unknown and ordinary commands are blocked. Reconnect after independently verifying the motor state. Failed writes are not automatically retried and interrupted operations do not resume automatically.
 

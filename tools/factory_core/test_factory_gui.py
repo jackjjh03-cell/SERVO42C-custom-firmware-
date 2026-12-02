@@ -68,5 +68,40 @@ def main():
     wait(lambda:panel.factory_close())
     root.destroy();assert c.port.closed
     print("PASS: embedded factory GUI, automatic readback, explicit disable/enable, finite move and close.")
+    # Exercise the actual main Studio Connect controller path, not only the
+    # factory panel. Stub physical serial and identity at their boundaries.
+    import pathlib,sys,tempfile,types
+    from unittest.mock import patch
+    from studio.app import Studio
+    from tools.factory_core import factory_studio as module
+    class MockSerial:
+        def __init__(self,**kw):self.closed=False;self.port=None
+        def open(self):pass
+        def close(self):self.closed=True
+    root=tk.Tk()
+    root.report_callback_exception=lambda *x:errors.append(x)
+    with tempfile.TemporaryDirectory() as folder:
+        app=Studio(root,lambda device:None,pathlib.Path(folder)/'prefs.json')
+        app.port.set("COM12")
+        dialogs=[]
+        messagebox.askyesno=lambda *a,**k: (_ for _ in ()).throw(AssertionError("unexpected connect confirmation"))
+        def connected(client,parent,on_close):
+            p=ttk.Frame(parent);p.place(x=0,y=0,relwidth=1,relheight=1)
+            def close():
+                client.port.close();p.destroy();on_close();return True
+            p.factory_close=close
+            return p
+        def identify(client):
+            client.interface="factory-core ABI 4";client.abi=0x00010004;return 1
+        with patch.dict(sys.modules,{"serial":types.SimpleNamespace(Serial=MockSerial)}), patch.object(module.FactoryClient,"identify",identify), patch.object(module,"gui",connected), patch.object(messagebox,"showerror",lambda *a,**k:dialogs.append(a)):
+            app.open_factory_core()
+            assert app.factory_window is not None and "FACTORY CORE" in app.connection_text.get()
+            app.factory_window.factory_close()
+            with patch.object(module.FactoryClient,"identify",side_effect=IOError("reply timeout")):
+                app.open_factory_core()
+                assert app.factory_window is None and app.connection_text.get()=="DISCONNECTED"
+                assert len(dialogs)==1 and "reply timeout" in dialogs[0][1] and "FACTORY-CORE-R02-application.hex" in dialogs[0][1]
+        root.destroy()
+    print("PASS: primary Connect controller has no confirmation, opens the matching workspace, and visibly reports identification failures.")
 
 if __name__=="__main__":main()
