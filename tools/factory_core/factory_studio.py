@@ -119,11 +119,27 @@ class FactoryClient:
         timeout=self.port.timeout
         try:
             if slow and timeout is not None and timeout<3:self.port.timeout=3
-            if self.echo:
+            if self.echo is True:
                 echoed=self.port.read(len(f));self._record("ECHO",echoed,important=important)
                 if echoed!=f:raise IOError("Serial echo mismatch")
             raw=self.port.read(n+2)
             self._record("RX",raw,important=important)
+            # Discover echo only with the read-only native identity request.
+            # Never retransmit a write or accept an unchecked response.
+            if self.echo is None and op==0x8d and args==[0xfe]:
+                try:
+                    value=parse_reply(raw,self.address,n)
+                    if value in (0x4f533432,0xffffffff):
+                        self.echo=False;return value
+                except IOError:
+                    pass
+                if raw.startswith(f):
+                    tail=self.port.read(len(f))
+                    self._record("ECHO",f,important=True)
+                    reply=raw[len(f):]+tail
+                    value=parse_reply(reply,self.address,n)
+                    if value not in (0x4f533432,0xffffffff):raise IOError("Echo received but native identity not recognized")
+                    self.echo=True;return value
             return parse_reply(raw,self.address,n)
         finally:
             if self.port.timeout!=timeout:self.port.timeout=timeout
@@ -134,17 +150,18 @@ class FactoryClient:
         # Versioned factory-core interface; old R02 is supported explicitly.
         signature=self.exchange(0x8d,[0xfe],4)
         if signature==0x4f533432:
-            self.abi=self.exchange(0x8d,[0xfd],4)
-            if self.abi not in (0x00010001,0x00010002,0x00010003,0x00010004,0x00010005):
-                raise IOError("Unsupported factory-core Studio ABI")
-            self.interface="factory-core ABI "+str(self.abi&0xffff)
+            abi=self.exchange(0x8d,[0xfd],4)
+            if abi not in (0x00010001,0x00010002,0x00010003,0x00010004,0x00010005):
+                raise IOError("Unsupported factory-core Studio ABI: 0x{:08X}".format(abi))
+            interface="factory-core ABI "+str(abi&0xffff)
         elif signature==0xffffffff and self.exchange(0x8d,[0xff],4)==0xffffffff:
-            self.abi=0
-            self.interface="legacy R02 (unversioned)"
-        else:raise IOError("Factory-core diagnostic signature not recognized")
+            abi=0
+            interface="legacy R02 (unversioned)"
+        else:raise IOError("Factory-core diagnostic signature not recognized: 0x{:08X}".format(signature))
         mode=self.query(0);address=self.query(2)
         if mode not in (0,1,2) or address!=self.address:
-            raise IOError("Factory-core mode/address readback invalid")
+            raise IOError("Factory-core mode/address readback invalid: mode={}, address=0x{:02X}".format(mode,address))
+        self.abi=abi;self.interface=interface
         return mode
     def encoder_sample(self,mode):
         # Factory 0x30 returns six data bytes only in calibrated closed loop.

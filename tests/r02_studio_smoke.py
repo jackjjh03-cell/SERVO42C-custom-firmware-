@@ -30,7 +30,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         a=Studio(root,preferences_path=pathlib.Path(folder)/"prefs.json",native_opener=lambda device:c)
         a.port.set("COM12")
-        assert "Rework 2026.12.02-b" in root.title()
+        assert root.title()=="OpenSERVO42C Studio"
         def wait(pred):
             deadline=time.monotonic()+6
             while not pred():

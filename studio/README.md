@@ -3,7 +3,7 @@
 
 # OpenSERVO42C Studio
 
-**Current hardware-rework PC build: Rework 2026.12.02-b.** Verify this exact text in the window title. The repository's default main branch is not the current test software. Download and extract a fresh package, and launch its own Start Studio.vbs; do not reuse an old shortcut. Optional encoder/graph readings may be unavailable without invalidating confirmed control state.
+The current native test software is on hardware-rework. In a fresh controller's factory defaults UART is disabled (baud zero); set UartBaud to 115200 and UartAddr to E0 in the controller's menu and allow startup to complete. Studio's UART settings also support the other original menu values. Echo detection uses only a read-only identity request. Optional encoder/graph readings may be unavailable without invalidating confirmed control state.
 
 Desktop configuration and diagnostic software for OpenSERVO42C firmware on the MKS SERVO42C.
 

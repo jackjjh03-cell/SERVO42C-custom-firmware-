@@ -25,12 +25,14 @@ FLAG_FIELDS = (7,24,26,31,35)
 MODE_LABELS = ("OPEN · Step/Dir","FOC · Step/Dir","UART · Position","UART · Velocity","UART · Jog","UART · Torque (raw)")
 
 
-def open_r02(device):
+def open_r02(device,baud=115200,address=0xe0):
     import serial
-    port=serial.Serial(port=None,baudrate=115200,timeout=.5,write_timeout=.5)
+    if baud not in (9600,19200,25000,38400,57600,115200) or address not in range(0xe0,0xea):
+        raise ValueError("Unsupported factory UART settings")
+    port=serial.Serial(port=None,baudrate=baud,timeout=.5,write_timeout=.5)
     try:
         port.dtr=False;port.rts=False;port.port=device;port.open()
-        return FactoryClient(port)
+        return FactoryClient(port,address=address,echo=None)
     except Exception:
         port.close()
         raise
@@ -386,7 +388,7 @@ class NativeDashboard:
                 self.unknown(exc)
                 if kind=="close":
                     self.finish();return
-                if kind=="open":self.app.message.set("Initial read failed: "+str(exc)+". Copy R02 report or click Connect controller to retry.")
+                if kind=="open":self.app.message.set("Initial read failed: "+str(exc)+". If no reply, verify onboard UartBaud is not Disabled and match UartAddr. Copy R02 report.")
                 if kind=="disable" and self.close_pending:
                     # A broken cable or powered-off board cannot acknowledge.
                     # Do not trap the operator in an unusable COM session.
@@ -460,7 +462,7 @@ class NativeDashboard:
         self.history.clear();self.frozen=[];self.previous=None;self.graph()
     def report(self,save=False):
         a=self.app
-        lines=["Studio "+STUDIO_BUILD+" | hardware-rework", "Native R02 / pinned foundation "+BASELINE+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / 115200 baud / address E0","Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
+        lines=["Studio "+STUDIO_BUILD+" | hardware-rework", "Native R02 / pinned foundation "+BASELINE+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / "+str(getattr(getattr(self.client,"port",None),"baudrate","unknown"))+" baud / address "+format(getattr(self.client,"address",0xe0),"02X"),"Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
         lines.extend(FIELDS[i]+": "+show(i,v) for i,v in sorted(self.full.items()))
         if self.cached:
             lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"])))

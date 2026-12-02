@@ -237,6 +237,28 @@ class Test(unittest.TestCase):
         cancel=threading.Event();cancel.set()
         with self.assertRaises(ValueError):c.release_inhibit(cancel)
         self.assertEqual(len(c.writes),1)
+    def test_echo_discovery_and_nondefault_address(self):
+        class Port:
+            timeout=.5
+            def __init__(self,echo):self.echo=echo;self.buffer=b"";self.writes=[]
+            def reset_input_buffer(self):self.buffer=b""
+            def write(self,frame):
+                self.writes.append(frame)
+                value={0xfe:0x4f533432,0xfd:0x10004,0:1,2:0xe4}[frame[2]]
+                body=bytes((0xe4,))+value.to_bytes(4,"big")
+                self.buffer=(frame if self.echo else b"")+body+bytes((sum(body)&255,))
+                return len(frame)
+            def flush(self):pass
+            def read(self,n):
+                data,self.buffer=self.buffer[:n],self.buffer[n:]
+                return data
+        for echo in (True,False):
+            p=Port(echo);c=FactoryClient(p,address=0xe4,echo=None)
+            self.assertEqual(c.identify(),1)
+            self.assertEqual(c.abi,0x10004)
+            self.assertIs(c.echo,echo)
+            self.assertEqual(len(p.writes),4)
+            self.assertTrue(all(frame[0]==0xe4 and frame[1]==0x8d for frame in p.writes))
     def test_native_slow_write_timeout_not_retried(self):
         class Port:
             timeout=.5

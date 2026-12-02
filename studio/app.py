@@ -71,7 +71,7 @@ class Studio:
         self.config_vars = []
         self.settings_review=SettingsReview();self.settings_notes={};self.settings_inline={}
         self.start = time.monotonic()
-        root.title("OpenSERVO42C Studio — "+STUDIO_BUILD)
+        root.title("OpenSERVO42C Studio")
         root.geometry("{}x{}".format(min(1160, max(700, root.winfo_screenwidth()-40)), min(800, max(480, root.winfo_screenheight()-100))))
         style = ttk.Style(root)
         style.theme_use("clam")
@@ -115,6 +115,9 @@ class Studio:
         self.factory_window=None
         self.native=None
         self.native_opener=native_opener
+        self.native_baud=tk.StringVar(value="115200")
+        self.native_address=tk.StringVar(value="E0")
+        ttk.Button(bar,text="UART settings",command=self.native_uart_settings).pack(side="left",padx=4)
         ttk.Button(bar, text="Connect controller", command=self.connect_native, style="Primary.TButton").pack(side="left")
         ttk.Button(bar, text="Disconnect", command=self.disconnect).pack(side="left", padx=4)
         ttk.Button(bar, text="Archived MOTOR", command=self.connect).pack(side="left", padx=4)
@@ -751,6 +754,17 @@ class Studio:
         except Exception as exc:
             self.message.set("Port enumeration failed: "+str(exc)+". Enter the port manually.")
 
+    def native_uart_settings(self):
+        if self.native is not None or self.connected or self.client is not None:
+            self.message.set("Disconnect before changing UART connection settings.");return
+        win=tk.Toplevel(self.root);win.title("UART connection");win.transient(self.root)
+        frame=ttk.Frame(win,padding=12);frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="Match the controller's UartBaud and UartAddr menu values. Factory default UART is off.",wraplength=360).pack(anchor="w",pady=4)
+        ttk.Label(frame,text="Baud").pack(anchor="w")
+        ttk.Combobox(frame,textvariable=self.native_baud,values=("9600","19200","25000","38400","57600","115200"),state="readonly").pack(fill="x")
+        ttk.Label(frame,text="Address").pack(anchor="w",pady=(8,0))
+        ttk.Combobox(frame,textvariable=self.native_address,values=tuple("{:02X}".format(i) for i in range(0xe0,0xea)),state="readonly").pack(fill="x")
+        ttk.Button(frame,text="OK",command=win.destroy).pack(anchor="e",pady=(8,0))
     def connect_native(self):
         if self.native is not None:
             self.native.reconnect();return
@@ -758,7 +772,11 @@ class Studio:
             self.message.set("Disconnect the other session first.");return
         device=self.port.get().strip()
         if not device:self.message.set("Select a serial port first.");return
-        self.native=NativeDashboard(self,device,self.native_opener)
+        opener=self.native_opener
+        if opener is open_r02:
+            baud=int(self.native_baud.get());address=int(self.native_address.get(),16)
+            opener=lambda port:open_r02(port,baud,address)
+        self.native=NativeDashboard(self,device,opener)
         self.native.start()
 
     def open_factory_core(self):
