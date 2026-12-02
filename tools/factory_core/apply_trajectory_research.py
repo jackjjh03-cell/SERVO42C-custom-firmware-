@@ -508,13 +508,6 @@ uint32_t calibration_run(uint32_t unused) {""")
  refresh_real();verify_off()
  print('PASS: calibration preflight accepts complete cyclic sweeps in both directions, rejects duplicates/out-of-range data, and blocks EN Hold after calibration failure.')
 """)
-        # Flash helpers execute outside the real-time control loops. Share
-        # the repeated native keyed-write and bounded wait sequences rather
-        # than cloning them at each erase/program call site.
-        for name,ret in (("key","void"),("wait_idle","int"),("set_operation","int")):
-            replace(root,src+"flash_driver.c",
-                "static inline __attribute__((always_inline)) "+ret+" "+name+"(",
-                "static __attribute__((noinline)) "+ret+" "+name+"(")
         # If the CPU traps, do not leave the motor PWM gate enabled while
         # looping forever. No recovery or automatic restart is attempted.
         replace(root,src+"reset.c","void default_handler(void) {\n    for (;;) {\n    }\n}\nvoid hardfault_handler(void) {\n    for (;;) {\n    }\n}",
@@ -526,6 +519,31 @@ void hardfault_handler(void) {
     for (;;) {}
 }
 void default_handler(void) {hardfault_handler();}""")
+        # Memory and Regs were duplicate "See Studio" placeholders in the
+        # ABI 3 overlay. Remove only those redundant custom categories; all
+        # native menu entries and 45 diagnostic selectors remain available.
+        replace(root,src+"sysinfo.c","#define EXIT_CATEGORY 10u","#define EXIT_CATEGORY 8u")
+        replace(root,src+"sysinfo.c","#define EXIT_CATEGORY 9u","#define EXIT_CATEGORY 7u")
+        replace(root,src+"sysinfo.c",',"Memory","Regs","Faults"',',"Faults"')
+        replace(root,src+"sysinfo.c","static const uint8_t first[]={0,0,0,21,24,33,0,0,39,0};",
+            "static const uint8_t first[]={0,0,0,21,24,33,39,0};")
+        replace(root,src+"sysinfo.c","""static const uint8_t pages[]={2,1,7,1,3,2,
+#ifdef SYSINFO_PROFILE
+1,
+#else
+2,
+#endif
+1,2,""","static const uint8_t pages[]={2,1,7,1,3,2,2,")
+        replace(root,src+"sysinfo.c","""    }else if(category==6||category==7){
+        text(rows[0],"See Studio");
+        text(rows[1],"Build info");
+""","")
+        for old,new in (("category==9","category==7"),("category!=9","category!=7")):
+            p=root/(src+"sysinfo.c")
+            p.write_text(p.read_text().replace(old,new),encoding="utf-8")
+        replace(root,"tools/test_sysinfo.py","catpages=[2,1,7,1,3,2,1 if a.profile else 2,1,2]","catpages=[2,1,7,1,3,2,2]")
+        replace(root,"tools/test_sysinfo.py",",'Memory','Regs','Faults'",",'Faults'")
+        replace(root,"tools/test_sysinfo.py","for _ in range(9):press(0)","for _ in range(7):press(0)")
         # Safe factory-side persistence: close gates before slow flash writes,
         # never trust a partially programmed record, and preserve the last
         # committed record if power was lost during an append.
@@ -658,6 +676,25 @@ __attribute__((noinline)) uint32_t studio_hard_fault(void){
  journal.ram[sf]=0;journal.r[0]=0x7a00;journal.execute(addr('factory_flash_erase'))
  assert journal.ram[sf]==1 and calls[-1]==('erase',0x7c00)
  print('PASS: compiled flash readback, sticky failure, partial erase and reserved-region refusal.')
+ # Exercise the real flash register/key/program paths under the upstream
+ # idealized NOR model, with injected busy timeout and stuck mode.
+ from persistence import FlashVM
+ for failure in ('none','busy','mode','mismatch'):
+  sim=FlashVM(bytes(ff),ins,bytearray(8192),{})
+  sim.busy=failure=='busy';sim.refuse_mode=failure=='mode'
+  sim.r[0]=0x7c00;sim.execute(addr('factory_flash_erase'))
+  if failure in ('busy','mode'):
+   assert sim.ram[sf]==1 and not sim.operations
+   continue
+  assert sim.ram[sf]==0 and sim.operations==[('erase',0x7c00)]
+  sim.r[:2]=[0x7c00,0x1234];sim.execute(addr('factory_flash_halfword'))
+  assert sim.ram[sf]==0 and sim.read(0x7c00,2)==0x1234
+  if failure=='mismatch':
+   sim.r[:2]=[0x7c00,0xffff];sim.execute(addr('factory_flash_halfword'))
+   assert sim.ram[sf]==1 # NOR cannot change zero bits back to one
+  assert bytes(sim.flash[:0x7c00])==bytes(ff[:0x7c00])
+ print('PASS: actual compiled flash primitives under NOR model, busy and mode failures, readback mismatch, preserved reserved prefix.')
+
  parser=VM(flash,ins,bytearray(8192),{})
  def parse(address,op,args,bad=False):
   parser.ram[0x6a8:0x6bc]=bytes(20)
