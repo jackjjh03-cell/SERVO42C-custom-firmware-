@@ -221,4 +221,26 @@ def apply(root):
  w.ram[:]=saved_ram
  print('PASS: PC-owned native firmware refuses legacy persistent/endpoint/motion bypasses in every operating mode.')""")
 
+ # Finite position admission must independently require the same native
+ # protection, calibration and enable conditions as leased motion.
+ r('factory/src/commands.c','''            if(studio_owned){
+                uint32_t count=((uint32_t)UART->rx[3]<<24)''',
+   '''            if(studio_owned){
+                if(LIVE->protection!=1 || !read_enable_state() ||
+                   LIVE->motion_saved_raw!=65535u)break;
+                uint32_t count=((uint32_t)UART->rx[3]<<24)''')
+ # Existing compiled finite motion tests use a model drive flag. Exercise
+ # a stale drive flag with actual failed native readiness, then restore it.
+ r('tools/test_sysinfo.py',' assert finite(True,17)==1\n w.ram[0x649]=1',
+   ''' saved=bytes(w.ram)
+ for offset,value in ((0x737,0),(0x607,0),(0xb,0),(0x649,1),(0x648,2),(0x620,4)):
+  w.ram[:]=saved;w.ram[offset]=value
+  assert finite(True,17)==0 and w.ram[0x13]==0,(offset,value)
+ w.ram[:]=saved;put(w.ram,0x742,123,2)
+ assert finite(True,17)==0 and w.ram[0x13]==0
+ w.ram[:]=saved
+ print('PASS: native finite moves independently require protection, enable, calibration, idle and no saved motion.')
+ assert finite(True,17)==1
+ w.ram[0x649]=1''')
+
 if __name__=='__main__':apply(Path(sys.argv[1]))
