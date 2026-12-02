@@ -7,6 +7,10 @@ def read_extension(c,exchange=None):
     # synchronous motion/calibration callers retain the native client.
     exchange=exchange or c.exchange
     if exchange(0x8d,[0xed],4)!=SIGNATURE:return None
+    # Record the capability as soon as the signature is confirmed. A
+    # timeout in a subsequent status field must not permit legacy fallback
+    # on the first snapshot of an ABI-identified native controller.
+    c.rework=True
     state=exchange(0x8d,[0xf1],4)
     progress=exchange(0x8d,[0xf5],4)
     gates=exchange(0x8d,[0xf6],4)
