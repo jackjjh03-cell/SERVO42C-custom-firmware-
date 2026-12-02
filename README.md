@@ -35,7 +35,7 @@ System, OPEN, FOC and UART settings tabs separate global settings from PC-stored
 - [Bench Tester](tools/SERVO42C_Bench_Tester/): optional Arduino Uno signal generator and logging application.
 - [Hardware reference](docs/hardware.md), [bench qualification](docs/factory-candidate-validation.md), [scope guide](docs/bringup-scope.md).
 
-The `main` branch is now the only active development and publication branch. The previous hardware-rework project was merged into main, retaining both histories. The [pre-consolidation archive](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/archive/pre-consolidation) retains obsolete MOTOR/BRINGUP sources, firmware and historical audits. The [calibrated baseline](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/blob/41fb67ea5d99c4db4c120f606cdfae265eb1f674/firmware/factory-core/FACTORY-CORE-R02-application.hex) remains pinned separately for recovery. Neither archive is a current update.
+The `main` branch is now the only active development and publication branch. The previous hardware-rework project was merged into main, retaining both histories. The [pre-consolidation commit](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/229472629d0000b08b6689df932932479263b9b4) retains obsolete MOTOR/BRINGUP sources, firmware and historical audits. The [calibrated baseline](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/blob/41fb67ea5d99c4db4c120f606cdfae265eb1f674/firmware/factory-core/FACTORY-CORE-R02-application.hex) remains pinned separately for recovery. Neither historical snapshot is a current update.
 
 ## Development
 

@@ -27,4 +27,4 @@ Calibration uses the original factory sweep. Initial calibration is local; a sub
 
 The offline recovery action requires two matching full independent reads of the same board and a verified application/manifest; it preserves the reserved region and never programs hardware. Keep backups private.
 
-See [firmware guide](../firmware/README.md) and [bench qualification](../docs/factory-candidate-validation.md). Obsolete MOTOR/BRINGUP interfaces are not offered as a connection option; shared older UI modules remain temporarily because the current native workspace depends on them. Historical source is in the [archive](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/archive/pre-consolidation).
+See [firmware guide](../firmware/README.md) and [bench qualification](../docs/factory-candidate-validation.md). Obsolete MOTOR/BRINGUP interfaces are not offered as a connection option; shared older UI modules remain temporarily because the current native workspace depends on them. Historical source is in the [archive](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/229472629d0000b08b6689df932932479263b9b4).

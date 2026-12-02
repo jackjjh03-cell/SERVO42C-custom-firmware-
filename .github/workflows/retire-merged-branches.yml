@@ -1,0 +1,25 @@
+name: Retire merged development branches
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/retire-merged-branches.yml']
+permissions:
+  contents: write
+jobs:
+  retire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify and remove only the two merged branch refs
+        run: |
+          set -eu
+          git fetch origin main
+          git merge-base --is-ancestor 673b12c5c61c2d2924dda85cc32bfda22412f925 origin/main
+          git merge-base --is-ancestor 229472629d0000b08b6689df932932479263b9b4 origin/main
+          test "$(git ls-remote origin refs/heads/hardware-rework | cut -f1)" = 673b12c5c61c2d2924dda85cc32bfda22412f925
+          test "$(git ls-remote origin refs/heads/archive/pre-consolidation | cut -f1)" = 229472629d0000b08b6689df932932479263b9b4
+          git push --atomic --force-with-lease=refs/heads/hardware-rework:673b12c5c61c2d2924dda85cc32bfda22412f925 --force-with-lease=refs/heads/archive/pre-consolidation:229472629d0000b08b6689df932932479263b9b4 origin :refs/heads/hardware-rework :refs/heads/archive/pre-consolidation
+          test -z "$(git ls-remote origin refs/heads/hardware-rework refs/heads/archive/pre-consolidation)"
+          git ls-remote origin refs/heads/main refs/heads/r02-calibrated-baseline

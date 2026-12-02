@@ -6,4 +6,4 @@ The [factory-core workflow](../../.github/workflows/factory-core.yml) reconstruc
 
 The normal desktop interface is [Studio](../../studio/README.md). The native protocol client and tuning/motion modules here are required by Studio. No independent MOTOR/BRINGUP firmware is built or published. The experimental travel-limit source remains in the research overlay because the generator supports historical variants, but the active build explicitly excludes travel limits.
 
-See [firmware](../../firmware/README.md), [qualification](../../docs/factory-candidate-validation.md), [integration status](../../docs/r02-integration-status.md) and the [historical archive](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/archive/pre-consolidation).
+See [firmware](../../firmware/README.md), [qualification](../../docs/factory-candidate-validation.md), [integration status](../../docs/r02-integration-status.md) and the [historical archive](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/229472629d0000b08b6689df932932479263b9b4).

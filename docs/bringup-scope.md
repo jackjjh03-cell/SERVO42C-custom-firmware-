@@ -8,4 +8,4 @@ Verify the measurement point, ground and equipment rating before connecting a pr
 
 For each capture record board revision, firmware commit, supply, motor, identified signal, reference, coupling, probe attenuation, time/div and volts/div. Export the native Studio diagnostic report and available telemetry from the same session. Host-rate readings are not synchronized PWM-rate measurements or calibrated amperes. Stop at unexpected movement, noise, heating or current.
 
-The obsolete BRINGUP capture instructions and previous failure investigations remain in the [pre-consolidation archive](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/archive/pre-consolidation/docs).
+The obsolete BRINGUP capture instructions and previous failure investigations remain in the [pre-consolidation archive](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/229472629d0000b08b6689df932932479263b9b4/docs).
