@@ -22,6 +22,7 @@ class NativePages:
         self.phase_info=tk.StringVar(value="No native phase feedback")
         self.trial_info=tk.StringVar(value="No native tuning trial")
         self.details=tk.StringVar(value="Waiting for native data")
+        self.diagnostic_result=tk.StringVar(value="No manual read requested.")
         a=self.a
         self.mode_file=a.preferences_path.with_name("native-mode-profiles.json")
         self.mode_error=""
@@ -238,7 +239,7 @@ class NativePages:
         ttk.Label(box,text="Diagnostic reads: 8D + hex selector (e.g. 8D 21). Use normal controls for writes.",wraplength=680).pack(anchor="w")
         row=ttk.Frame(box);row.pack(fill="x",pady=4)
         command=tk.StringVar(value="8D 21");entry=ttk.Entry(row,textvariable=command,width=15);entry.pack(side="left")
-        status=tk.StringVar(value="");all_frames=tk.BooleanVar(value=False)
+        status=self.diagnostic_result;all_frames=tk.BooleanVar(value=False)
         log=tk.Text(box,background="#151a21",foreground="#e0e5ee",wrap="none",height=16)
         def refresh():
             c=self.s.client
@@ -256,7 +257,7 @@ class NativePages:
         def read_command():
             request=command.get()
             if self.s.diagnostic_read(request):
-                status.set("Read requested; refresh log for response.")
+                status.set("Read requested…")
         ttk.Button(row,text="Read",command=read_command).pack(side="left",padx=4)
         ttk.Button(row,text="Refresh",command=refresh).pack(side="left")
         ttk.Checkbutton(row,text="Include polling",variable=all_frames,command=refresh).pack(side="left",padx=4)

@@ -54,8 +54,8 @@ def main():
         assert a.native.diagnostic_read("8D 07")
         assert a.native.pending_action[0]=="manual-read"
         release.set()
-        wait(lambda:a.native.kind=="manual-read" and a.native.future is None)
-        assert not c.writes and "8D 07" in a.message.get()
+        wait(lambda:"8D 07 ->" in a.native.pages.diagnostic_result.get())
+        assert not c.writes and a.native.pages.diagnostic_result.get()=="8D 07 -> 0x00000001 (1)"
         c.query=query
         a.native.pages.open_console();root.update()
         assert a.native.pages.console_window.winfo_exists() and not c.writes

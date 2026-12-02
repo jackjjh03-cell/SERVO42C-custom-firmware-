@@ -573,8 +573,9 @@ class NativeDashboard:
                         self.close_pending=False;self.reopen=False;self.start();return
                     self.finish();return
                 if kind=="manual-read":
-                    self.app.message.set(result);self.controls()
-                    if self.live is None:self.failures=0;self.first=True;self.next_poll=0
+                    self.app.message.set(result);self.pages.diagnostic_result.set(result);self.controls()
+                    if self.live is None:self.failures=0;self.first=True
+                    self.next_poll=time.monotonic()+.5
                 else:self.render(result)
                 if kind=="open" and not result.get("warnings"):self.app.message.set("Connected to controller. No writes sent.")
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
@@ -593,6 +594,7 @@ class NativeDashboard:
                 was_owned=bool(self.cached and self.cached.get("owner")==1)
                 motion_failed=(kind in ("Velocity","Jog","Raw torque","Move","Enable") or self.velocity is not None)
                 self.unknown(exc)
+                if kind=="manual-read":self.pages.diagnostic_result.set("Read failed: "+str(exc))
                 if was_owned and motion_failed and not self.close_pending:
                     self.disable_pending=True
                 if kind=="close":
