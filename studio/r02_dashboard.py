@@ -11,9 +11,12 @@ from collections import deque
 from tkinter import filedialog, messagebox
 from tools.factory_core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
 from . import units
+from .r02_pages import NativePages
+from decimal import Decimal
+from threading import Event
 
 BASELINE = "5bbc5fc39a96fe07eeede938b9c59022ec342dda"
-LIVE_FIELDS = (0,4,7,19,24,25,26,27,31,32,33,34,35,36,37,39,42,43,44)
+LIVE_FIELDS = (0,3,4,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
 FLAG_FIELDS = (7,24,26,31,35)
 MODE_LABELS = ("OPEN · Step/Dir","FOC · Step/Dir","UART · Position")
 
@@ -39,12 +42,13 @@ def read_snapshot(client,full=False):
     inhibit=client.exchange(0x8d,[0xfc],4)
     storage=client.exchange(0x8d,[0xf2],4)
     calibration=client.calibration_fault()
-    if data[0] not in (0,1,2) or any(data[i] not in (0,1) for i in FLAG_FIELDS) or inhibit not in (0,1) or storage not in (0,1) or calibration not in (True,False):
+    owner=client.exchange(0x8d,[0xfb],4)
+    if data[0] not in (0,1,2) or any(data[i] not in (0,1) for i in FLAG_FIELDS) or inhibit not in (0,1) or owner not in (0,1) or storage not in (0,1) or calibration not in (True,False):
         raise IOError("Invalid R02 native readback")
     sample=client.encoder_sample(data[0])
     if client.query(0)!=data[0] or client.query(24)!=data[24]:
         raise IOError("Native mode/output changed during snapshot; read again")
-    return {"data":data,"inhibit":inhibit,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic()}
+    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic()}
 
 
 def position_text(count,unit,lead):
@@ -62,15 +66,18 @@ class NativeDashboard:
         self.previous=None;self.position=None;self.speed=None
         self.history=deque(maxlen=1200);self.frozen=[]
         self.start_time=time.monotonic()
+        self.cancel=Event();self.origin=None;self.target=None;self.first=True
+        self.pages=NativePages(self)
     def schedule(self,kind,work):
         assert self.future is None
         self.kind=kind;self.future=self.app.worker.submit(work)
     def start(self):
         a=self.app
         a.snapshot=None;a.clear_history();a.graph_paused.set(False)
-        a.navigate_workspace("Dashboard");self.controls()
+        self.pages.navigate("Dashboard");self.controls()
         a.native_report_button.pack(side="left",padx=4);a.native_save_button.pack(side="left",padx=4)
         a.connection_text.set("CONNECTING R02")
+        self.first=True;self.origin=None;self.target=None;self.cancel.clear()
         a.message.set("Native R02 identification and readback — no motion or setting writes.")
         def work():
             c=self.opener(self.device)
@@ -81,32 +88,112 @@ class NativeDashboard:
             self.client=c
             return result
         self.schedule("open",work)
+    def ready(self):
+        if self.live is None or self.future is not None or self.disable_pending or self.close_pending:return False
+        d=self.live["data"]
+        return not (self.live["storage"] or self.live["calibration"] or d[26] or d[39] or (d[0] and d[34])) and d[7]==1 and d[19]==65535
     def controls(self):
-        a=self.app
-        for b in (a.mode_picker,a.apply_mode_button,a.save_mode_button,a.dashboard_enable,a.dashboard_reverse,a.dashboard_forward,a.zero_button,a.arm_button,a.motor_current_picker):
-            b.configure(state="disabled")
-        for panel in a.motion_panels.values():panel.grid_remove()
-        for buttons in a.motion_buttons.values():
-            for b in buttons:b.configure(state="disabled")
-        a.increment_row.pack_forget()
+        a=self.app;d=self.live["data"] if self.live else {}
+        online=self.live is not None and self.future is None and not self.disable_pending and not self.close_pending
+        disabled=online and self.live["inhibit"]==1 and not d[24] and not d[25]
+        ready=self.ready()
+        selected=MODE_LABELS.index(a.mode_choice.get()) if a.mode_choice.get() in MODE_LABELS else d.get(0,1)
+        calibrated=bool(d.get(35)==d.get(36)==d.get(37)==1 and d.get(34)==0)
+        move=ready and calibrated and selected==2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"]
+        a.mode_picker.configure(values=MODE_LABELS,state="readonly" if disabled else "disabled")
+        a.apply_mode_button.configure(text="Apply & save",state="normal" if disabled and selected!=d[0] else "disabled")
+        a.save_mode_button.configure(state="disabled")
+        a.dashboard_enable.configure(text="Enable motor",state="normal" if ready and disabled and selected==d[0] and (not selected or calibrated) else "disabled")
+        for b in (a.dashboard_forward,a.dashboard_reverse):b.configure(state="normal" if move else "disabled")
+        a.zero_button.configure(state="normal" if disabled and calibrated and self.position is not None else "disabled")
+        for mode,panel in a.motion_panels.items():
+            if selected==2 and mode==1:panel.grid()
+            else:panel.grid_remove()
+        for mode,buttons in a.motion_buttons.items():
+            for b in buttons:b.configure(state="normal" if move and mode==1 else "disabled")
+        if selected==2:
+            if not a.increment_row.winfo_manager():a.increment_row.pack(fill="x",pady=(0,5),before=a.motion_panels[1].master)
+            a.increment_picker.configure(values=("1","5","10","25","50","100","200"),state="readonly" if move else "disabled")
+            if a.step_increment.get()=="Hold":a.step_increment.set("10")
+        else:a.increment_row.pack_forget()
+        a.arm_button.configure(state="disabled");a.motor_current_picker.configure(state="disabled")
         a.dashboard_stop.configure(state="normal" if self.client is not None and not self.close_pending else "disabled")
-        for name,b in a.workspace_buttons.items():
-            b.configure(state="normal" if name=="Dashboard" else "disabled")
-        a.dashboard_hint.set("R02 stage 1: monitoring and explicit Disable. Other Studio functions are retained; native migration pending.")
+        a.dashboard_hint.set("Disable before mode/settings changes. "+("UART: finite moves, native speed/profile. Set zero for absolute moves." if selected==2 else "External STEP/DIR; native output enable follows the configured EN mode."))
+        self.pages.controls(online,disabled,ready)
+    def action(self,kind,fn,confirm=None,full=False):
+        a=self.app
+        if self.client is None or self.live is None or self.future is not None or self.close_pending or self.disable_pending:
+            a.message.set("Controller busy or link unknown. Disable remains available.");return False
+        if confirm and not messagebox.askyesno("Confirm "+kind,confirm,parent=a.root):return False
+        self.cancel.clear()
+        def work():
+            value=fn(self.client)
+            result=read_snapshot(self.client,full)
+            result["action_value"]=value
+            return result
+        self.schedule(kind,work);self.controls();a.message.set(kind+" requested…");return True
+    def apply_mode(self):
+        mode=MODE_LABELS.index(self.app.mode_choice.get())
+        self.action("Mode",lambda c:c.select_mode(mode),"Apply and persist "+MODE_LABELS[mode]+" while output is inhibited?",True)
+    def enable(self):
+        if not self.ready():return
+        mode=MODE_LABELS.index(self.app.mode_choice.get())
+        def work(c):
+            if c.identify()!=mode:raise ValueError("Apply the selected mode first")
+            return c.release_inhibit(self.cancel)
+        self.action("Enable",work,"Confirm safe clearance, appropriate current and an independent power cutoff. Enable motor? External EN may be ignored in Hold.")
+    def ack(self):
+        self.action("Acknowledge fault",lambda c:c.acknowledge_stall())
+    def zero(self):
+        if self.live is None or not self.live["inhibit"] or self.live["data"][24] or self.position is None:return
+        if not messagebox.askyesno("Set local zero","Set Studio's session-relative position zero? This does not change the factory calibration or flash.",parent=self.app.root):return
+        self.origin=self.position;self.target=None;self.units()
+    def move(self,degrees,target=None):
+        try:
+            value=Decimal(str(degrees))
+            if not value.is_finite() or not 0<abs(value)<=360:raise ValueError("Finite increments must be nonzero and no more than one revolution")
+            speed,profile=self.pages.motion_values()
+        except (ValueError,ArithmeticError) as exc:self.app.message.set(str(exc));return
+        def work(c):
+            # Native finite dispatch verifies ownership, calibration, protection, idle and output before writing.
+            count=c.start_increment(value,speed,profile,self.cancel)
+            return (str(value),count,target)
+        self.action("Move",work)
+    def move_steps(self,direction):
+        try:
+            steps=int(self.app.step_increment.get());geom=self.live["data"][11]
+            if geom not in (25,50) or steps<1:raise ValueError("Invalid geometry or step count")
+            degrees=Decimal(direction*steps*360)/Decimal(geom*8)
+        except (ValueError,TypeError,KeyError) as exc:self.app.message.set(str(exc));return
+        self.move(degrees)
+    def absolute_move(self):
+        a=self.app
+        if self.origin is None or self.position is None:
+            a.message.set("Disable and set a local zero first.");return
+        try:
+            target=units.command_counts(a.position.get(),a.motion_unit.get(),a.travel_per_rev.get())
+            delta=target-(self.position-self.origin)
+        except ValueError as exc:a.message.set(str(exc));return
+        if not delta:a.message.set("Already at the requested local coordinate.");return
+        self.move(Decimal(delta)*360/65536,target)
     def units(self):
         a=self.app
         for var in a.metric_vars:var.set("—")
         if self.live is None:return
         if self.position is not None:
-            try:a.metric_vars[0].set(position_text(self.position,a.display_unit.get(),a.travel_per_rev.get()))
+            try:a.metric_vars[0].set(position_text(self.position-(self.origin or 0),a.display_unit.get(),a.travel_per_rev.get()))
             except ValueError as exc:a.unit_text.set(str(exc))
+        if self.target is not None:
+            try:a.metric_vars[1].set(position_text(self.target,a.display_unit.get(),a.travel_per_rev.get()))
+            except ValueError:pass
         if self.speed is not None:a.metric_vars[3].set("{:.1f} RPM".format(self.speed*60/65536))
         if self.position is not None:a.metric_vars[2].set(position_text(signed32(self.live["data"][27]),"Counts",""))
     def render(self,result):
         a=self.app;data=result["data"];self.full.update(data);self.live=result;self.cached=result
         self.failures=0;self.next_poll=time.monotonic()+.5
         a.connection_text.set("CONNECTED · R02 ABI 4")
-        a.mode_choice.set(MODE_LABELS[data[0]]);a.active_mode.set("Controller mode: "+MODE_LABELS[data[0]])
+        if self.first or self.kind=="Mode":a.mode_choice.set(MODE_LABELS[data[0]]);self.first=False
+        a.active_mode.set("Controller mode: "+MODE_LABELS[data[0]])
         faults=[]
         if data[26]:faults.append("Stall")
         if data[34]:faults.append("Encoder status "+str(data[34]))
@@ -134,7 +221,10 @@ class NativeDashboard:
             angle=(self.position%65536)*2*math.pi/65536
             a.encoder_dial.create_line(39,39,39+25*math.sin(angle),39-25*math.cos(angle),fill="#66bdf7",width=3)
         a.unit_text.set("Native encoder position. Speed estimated from host sample timing; unavailable values are blank.")
-        self.units();self.controls();self.graph()
+        if self.kind=="Move":
+            angle,count,self.target=result["action_value"]
+            a.message.set("Native move accepted: "+str(count)+" pulses; physical position still monitored.")
+        self.pages.render(result,self.kind);self.units();self.controls();self.graph()
     def unknown(self,exc):
         a=self.app;self.last_error=str(exc);self.live=None;self.previous=None;self.position=self.speed=None
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
@@ -147,7 +237,7 @@ class NativeDashboard:
     def disable(self):
         if self.client is None or self.close_pending:
             self.app.message.set("No active R02 serial session. Use independent hardware stop.");return
-        self.disable_pending=True
+        self.cancel.set();self.disable_pending=True
         self.app.message.set("Disable queued after current serial transaction. Use independent stop for immediate cutoff.")
     def reconnect(self):
         if self.future is not None and self.kind=="open":return
@@ -171,6 +261,7 @@ class NativeDashboard:
                 self.render(result)
                 if kind=="open":self.app.message.set("Connected to pinned native R02. No writes sent.")
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
+                elif kind not in ("open","poll","Move"):self.app.message.set(kind+" completed; native readback refreshed.")
             except Exception as exc:
                 self.unknown(exc)
                 if kind=="close":
@@ -194,7 +285,10 @@ class NativeDashboard:
         if time.monotonic()>=self.next_poll and self.failures<3:
             self.schedule("poll",lambda:read_snapshot(self.client))
     def finish(self):
-        a=self.app;a.native=None
+        a=self.app;self.pages.close();a.native=None
+        a.mode_picker.configure(values=__import__("studio.presentation",fromlist=["MODE_LABELS"]).MODE_LABELS)
+        a.apply_mode_button.configure(text="Apply")
+        a.increment_picker.configure(values=("Hold","1","5","10","25","50","100","200"))
         a.native_report_button.pack_forget();a.native_save_button.pack_forget()
         a.on_disconnected(None);a.message.set("Disconnected from R02; motor state not inferred.")
         if self.exit_app:a.close()

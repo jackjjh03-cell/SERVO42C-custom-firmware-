@@ -593,8 +593,8 @@ class Studio:
         self.refresh_ports()
 
     def navigate_workspace(self,name):
-        if self.native is not None and name!="Dashboard":
-            self.message.set(name+" is retained in Studio but not yet migrated to the pinned R02 protocol.");return
+        if self.native is not None:
+            self.native.pages.navigate(name);return
         self.cancel_dashboard_press()
         if self.recovery=="Diagnostic firmware" and name!="Diagnostics":return
         book,page,subbook,subpage=self.workspace_routes[name]
@@ -1115,6 +1115,9 @@ class Studio:
         self.message.set("Profile loaded into editors only. Review drive, EN polarity and travel limits for this machine before applying each group.")
 
     def command(self, opcode, *values):
+        if getattr(self,'native',None) is not None:
+            if opcode==p.ACK:self.native.ack();return True
+            self.message.set('Use the native R02 controls for this command. No independent MOTOR packet sent.');return False
         # Validate locally before queueing; malformed edits must not invalidate
         # a healthy monitor snapshot or send a partial configuration.
         try:
@@ -1154,6 +1157,7 @@ class Studio:
         self.command(opcode,*parsed)
 
     def motion_command(self, opcode, value, lease=None):
+        if self.native is not None:self.native.absolute_move();return
         unit=self.motion_unit.get();lead=self.travel_per_rev.get();raw=value.get()
         try:
             if opcode==p.MOVE_ABS:
@@ -1175,6 +1179,7 @@ class Studio:
         self.command(opcode,*args)
 
     def choose_mode(self,_=None):
+        if self.native is not None:self.native.controls();return
         family,submode=mode_selection(MODE_LABELS.index(self.mode_choice.get()))
         self.mode_family.set(family);self.uart_mode.set(submode)
         self.refresh_mode_controls()
@@ -1245,6 +1250,7 @@ class Studio:
         self.dashboard_hint.set(hint)
 
     def enable_pc_control(self):
+        if self.native is not None:self.native.enable();return
         needs_zero=bool(self.snapshot and (self.snapshot[0]["position_lost"] or not self.snapshot[1]["flags"]&32))
         extra="\n\nConfirm the motor is stationary and uncoupled and its present shaft position may be set to local zero. This is not allowed with travel limits." if needs_zero else ""
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())
@@ -1258,6 +1264,7 @@ class Studio:
         self.submit(lambda c:commissioning.enable_pc_control(c,needs_zero,mode=mode),done)
 
     def dashboard_jog(self,direction):
+        if self.native is not None:self.native.move_steps(direction);return
         if not self.snapshot:return
         mode=self.snapshot[0]["mode"]
         if mode in (2,3):self.quick_motion(mode,direction);return
@@ -1267,6 +1274,7 @@ class Studio:
         self.submit(lambda c:commissioning.step_increment(c,steps,direction),lambda result:self.message.set(result))
 
     def start_dashboard_press(self,event,direction):
+        if self.native is not None:return None
         if not self.snapshot or self.snapshot[0]["mode"]!=1 or self.step_increment.get()!="Hold":return None # normal ttk click
         if str(event.widget.cget("state"))=="disabled" or self.jog_press is not None:return "break"
         if not self.device_version or self.device_version[:3]<(0,1,17):
@@ -1289,6 +1297,7 @@ class Studio:
         self.jog_timer=self.root.after(150,self.renew_dashboard_jog)
 
     def end_dashboard_press(self,event=None):
+        if self.native is not None:return None
         if self.jog_press is not None:
             self.cancel_dashboard_press();return "break"
         if self.snapshot and self.snapshot[0]["mode"]==1 and self.step_increment.get()=="Hold":return "break"
@@ -1323,6 +1332,7 @@ class Studio:
         self.submit(lambda c:c.write(opcode,0,0),urgent=True)
 
     def apply_operating_mode(self,save=False):
+        if self.native is not None:self.native.apply_mode();return
         selected=mode_id(self.mode_family.get(),self.uart_mode.get())
         if save and (not self.device_version or self.device_version[:3]<(0,1,4)):
             self.message.set("Persistent mode selection requires matching 0.1.4 or newer firmware.");return
@@ -1340,6 +1350,7 @@ class Studio:
         self.submit(work,done)
 
     def arm(self):
+        if self.native is not None:self.native.enable();return
         if not self.snapshot or mode_id(self.mode_family.get(),self.uart_mode.get())!=self.snapshot[0]["mode"]:
             self.message.set("Apply the selected mode and verify readback before enabling.");return
         extra="\n\nOPEN without calibration: the shaft can move to align with the commanded field. No measured position, following or travel protection is available. Use an uncoupled motor, Monitor policy and independent stop." if self.snapshot[0]["mode"]==5 and not self.snapshot[1]["flags"]&8 else ""
@@ -1574,6 +1585,7 @@ class Studio:
         self.submit(move,lambda target:self.message.set("Relative move accepted. Target: {} counts.".format(target)))
 
     def zero_position(self):
+        if self.native is not None:self.native.zero();return
         if not self.snapshot or self.snapshot[0]["state"]!=0 or self.snapshot[1]["flags"]&1:
             self.message.set("Disable motor output and resolve faults before setting zero.");return
         if messagebox.askyesno("Set reference","Set the present shaft position to zero? Studio will inhibit EN while setting the reference. Previously configured absolute travel limits must still match the physical reference."):
@@ -1765,11 +1777,13 @@ class Studio:
         self.submit(read,show,quiet=quiet,internal=bool(recovery) and not self.link_uncertain)
 
     def open_calibration(self):
+        if self.native is not None:self.native.pages.navigate('Calibration');return
         tabs,advanced,book,page=self.calibration_page
         tabs.select(advanced);book.select(page)
         if self.connected:self.check_calibration()
 
     def open_phases(self):
+        if self.native is not None:self.native.pages.navigate('Phase feedback');return
         tabs,tuning,book,page=self.phase_page
         tabs.select(tuning);book.select(page)
         if self.connected:self.read_phases()

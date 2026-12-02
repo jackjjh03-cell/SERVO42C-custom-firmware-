@@ -24,10 +24,10 @@ jobs:
           git show 41fb67ea5d99c4db4c120f606cdfae265eb1f674:firmware/factory-core/FACTORY-CORE-BUILD.json > package/firmware/factory-core/FACTORY-CORE-BUILD.json
           echo '91ae9970a67820764909e11d063db1ef0b079f250103ef67c78f777991425086  package/firmware/factory-core/FACTORY-CORE-R02-application.hex' | sha256sum -c -
           test "$(find package -iname '*.hex' | wc -l)" -eq 1
-          printf '%s\n' 'R02 stage 1 — existing full Studio shell with native readback, graph and Disable.' 'Firmware is byte-for-byte the calibrated baseline, not a new firmware.' 'If switching from MOTOR, restore the complete same-board calibrated backup first. Do not mass erase.' 'Run setup_studio.cmd, then Start Studio.vbs. Click Connect controller. Native UART: 115200/E0.' 'Other advanced R02 features are still being migrated; independent MOTOR source and Studio code are retained.' > package/START-HERE.txt
+          printf '%s\n' 'R02 native Studio — dashboard motor control, native settings, profiles, tuning, diagnostics.' 'Firmware is byte-for-byte the calibrated baseline, not a new firmware.' 'If switching from MOTOR, restore the complete same-board calibrated backup first. Do not mass erase.' 'Run setup_studio.cmd, then Start Studio.vbs. Click Connect controller. Native UART: 115200/E0.' 'Initial calibration remains local; advanced velocity, timed jog and torque are not yet migrated. Travel limits excluded.' > package/START-HERE.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: R02-Studio-stage1-${{ github.sha }}
+          name: R02-Studio-native-${{ github.sha }}
           path: package/
           if-no-files-found: error
   windows:

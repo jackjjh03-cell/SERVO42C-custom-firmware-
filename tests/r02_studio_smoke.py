@@ -44,6 +44,10 @@ def main():
         assert not c.writes
         assert a.metric_vars[0].get()=="1.000 rev" or a.metric_vars[0].get()=="1.000 rev"
         assert a.metric_vars[1].get()=="—" and a.metric_vars[4].get()=="—"
+        assert not a.workspace_buttons["Travel limits"].winfo_manager()
+        a.native.pages.navigate("Motor setup");root.update()
+        assert a.native.pages.frames["Motor setup"].winfo_ismapped()
+        a.native.pages.navigate("Dashboard");root.update()
         assert not a.submit(lambda _:c.writes.append("wrong protocol"))
         a.disable()
         wait(lambda:c.inhibited and "confirmed" in a.message.get())
