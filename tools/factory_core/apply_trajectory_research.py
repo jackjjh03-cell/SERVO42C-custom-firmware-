@@ -429,6 +429,32 @@ void factory_refresh_mode(void) {
   v.ram[latch]=1
  vm2.callbacks[addr('reset_position_state')]=('reset',interrupted_reset)
  refresh_real();verify_off()
+ # Execute the real factory reset, not the mock used for the interruption
+ # case. The native controller must hold the newly sampled shaft angle,
+ # rather than command a return to its pre-release motor position.
+ del vm2.callbacks[addr('reset_position_state')]
+ vm2.callbacks[addr('encoder_trimmed_mean')]=('trimmed',lambda v:v.r.__setitem__(0,1234))
+ sampled=[12000]
+ vm2.callbacks[addr('encoder_lut_read')]=('lut',lambda v:v.r.__setitem__(0,sampled[0]))
+ vm2.ram[0x735]=2;vm2.ram[0x734]=2
+ put(vm2.ram,0x5e8,25,2);put(vm2.ram,0x654,512,4)
+ def read_rebase(o,n=4):return int.from_bytes(vm2.ram[o:o+n],'little')
+ for angle in (12000,55000,900):
+  sampled[0]=angle
+  vm2.ram[latch]=1;refresh_real();verify_off()
+  # Model the separate foreground multi-turn coordinate, including a
+  # nonzero high word. Enabling must not reset that host-facing reference.
+  put(vm2.ram,0x638,(7<<16)|angle,4);put(vm2.ram,0x63c,1,4)
+  put(vm2.ram,0x680,0x12345678,4)
+  put(vm2.ram,0x690,0x76543210,4)
+  vm2.ram[latch]=0;vm2.ram[0x607]=1
+  refresh_real()
+  assert vm2.ram[0x5e2]==1 and all(vm2.mmio[a]&0x1000 for a in gates)
+  assert read_rebase(0x64c,2)==angle and read_rebase(0x64e,2)==angle
+  assert read_rebase(0x690)==angle and read_rebase(0x694)==0
+  assert read_rebase(0x680)==(angle*25+256)//512
+  assert read_rebase(0x638)==((7<<16)|angle) and read_rebase(0x63c)==1
+ print('PASS: real factory hold reference resets to newly sampled shaft angle while independent multi-turn coordinate is retained.')
  print('PASS: actual native EN Hold refresh enables, inhibits, re-enables, blocks a pending stall and reconciles interrupted UART enable.')
 
 """)

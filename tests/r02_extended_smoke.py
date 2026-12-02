@@ -264,6 +264,21 @@ def main():
         a.dashboard_enable.invoke();wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         assert a.dashboard_enable.cget("text")=="Hold motor" and not c.gates
         assert str(a.dashboard_forward.cget("state"))=="disabled"
+        # Encoder coordinates are independent of the native hold rebase.
+        # Simulate manual shaft displacement while inhibited and ensure
+        # zero is retained, while the cancelled move target is cleared.
+        a.native.zero()
+        zero=a.native.origin;assert zero is not None
+        old_encoder=c.encoder_sample
+        c.encoder_sample=lambda mode:(time.monotonic(),zero+8192) if mode else None
+        wait(lambda:a.native.live and a.native.position==zero+8192 and a.native.future is None)
+        a.native.enable()
+        wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
+        assert a.native.origin==zero and a.native.target is None
+        assert a.native.position==zero+8192
+        a.native.disable()
+        wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
+        c.encoder_sample=old_encoder
         pages.jog_kind.set("Timed lease");a.rate.set("1");a.choose_mode();root.update()
         assert not a.increment_row.winfo_manager() and not a.native.pages.curve_picker.winfo_manager()
         assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()

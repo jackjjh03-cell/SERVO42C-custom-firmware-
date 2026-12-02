@@ -359,7 +359,7 @@ class NativeDashboard:
         def work(c):
             if c.identify()!=mode:raise ValueError("Apply the selected mode first")
             return c.release_inhibit(self.cancel)
-        self.action("Enable",work,"Confirm safe clearance, appropriate current and an independent power cutoff. "+("Energize UART position hold at the native reference? No movement command will be sent." if mode==2 else "Enable motor output?")+" External EN may be ignored in Hold.")
+        self.action("Enable",work,"Confirm safe clearance, appropriate current and an independent power cutoff. "+("Energize UART position hold at the current shaft angle? The native controller samples a new hold reference; no movement command will be sent. Keep the shaft stationary during enable." if mode==2 else "Enable motor output?")+" External EN may be ignored in Hold.")
     def ack(self):
         self.action("Acknowledge fault",lambda c:c.acknowledge_stall())
     def zero(self):
@@ -473,7 +473,15 @@ class NativeDashboard:
         was_cal=self.cal_busy;self.cal_busy=False
         data=result["data"]
         previous_mode=self.cached["data"][0] if self.cached else None
+        previous_drive=self.cached["data"][24] if self.cached else None
         changed=previous_mode is not None and previous_mode!=data[0]
+        drive_changed=previous_drive is not None and previous_drive!=data[24]
+        if drive_changed:
+            # Native internal command reference is rebuilt on enable; the
+            # separate 0x30 multi-turn encoder accumulator is not reset.
+            # Keep the local zero, but never estimate speed across this edge.
+            self.previous=None;self.target=None
+            self.timing.end_segment()
         self.full.update(data);self.live=result;self.cached=result
         if was_cal or changed or self.kind=="Mode":
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
@@ -535,6 +543,11 @@ class NativeDashboard:
             a.message.set("Native move accepted: "+str(count)+" pulses; physical position still monitored.")
         elif self.kind in ("Jog","Velocity","Raw torque"):self.target=None
         sample=result["sample"];self.position=None;self.speed=None
+        if data[0] and (data[34] or not all(data[i]==1 for i in (35,36,37)) or result["calibration"] or result["storage"]):
+            # Invalid encoder/calibration makes a previously captured local
+            # origin unsuitable for a subsequent absolute move.
+            self.origin=self.target=None;self.previous=None
+            sample=None
         stamp=result["received"]
         if sample is not None:
             stamp,raw=sample
