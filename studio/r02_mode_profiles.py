@@ -107,13 +107,32 @@ def save_library(path,library,expected=_UNCHECKED):
     finally:
         if temp.exists():temp.unlink()
 
+def read_active_mode(client,cancel):
+    """Only the six editable mode values plus mode identity are needed.
+    Do not wait for unrelated diagnostics before a disabled settings write.
+    """
+    fields=(0,SETTINGS[MODE_KEYS[0]][3])+tuple(v[1] for v in TUNING.values())
+    data={}
+    for field in fields:
+        if cancel.is_set():raise ValueError("Mode profile read cancelled")
+        data[field]=client.query(field)
+    if cancel.is_set():raise ValueError("Mode profile read cancelled")
+    mode=client.query(0)
+    if mode!=data[0] or mode not in range(3):
+        raise ValueError("Active controller mode changed during read")
+    if cancel.is_set():raise ValueError("Mode profile read cancelled")
+    current=data[SETTINGS[MODE_KEYS[0]][3]]
+    if not 0<=current<=2400 or current%200:raise ValueError("Invalid factory Ma readback")
+    values={MODE_KEYS[0]:current//200}
+    values.update({key:data[v[1]] for key,v in TUNING.items()})
+    return mode,validate_mode(values)
+
 def apply_mode(client,target,values,baseline,cancel,progress=None):
     """Only write mode-specific values; never change system protection/EN."""
     values=validate_mode(values)
     client.disabled()
-    before=client.report()
-    if before[0]!=target:raise ValueError("Active controller mode changed")
-    current=capture(configuration_values(before))
+    active,current=read_active_mode(client,cancel)
+    if active!=target:raise ValueError("Active controller mode changed")
     if current!=baseline:raise ValueError("Mode settings changed; reload")
     changed=[(key,value) for key,value in values.items() if current[key]!=value]
     for i,(key,value) in enumerate(changed):
@@ -127,8 +146,8 @@ def apply_mode(client,target,values,baseline,cancel,progress=None):
     if progress:progress("Reading complete profile")
     if cancel.is_set():raise ValueError("Mode profile cancelled after write; reload settings")
     client.disabled()
-    after=client.report()
-    if after[0]!=target or capture(configuration_values(after))!=values:
+    active,after=read_active_mode(client,cancel)
+    if active!=target or after!=values:
         raise IOError("Mode profile readback differs; output remains disabled")
     return values
 
@@ -139,10 +158,7 @@ def switch(client,target,profiles,cancel,location,progress=None):
     if target not in range(3):raise ValueError("Invalid controller mode")
     if cancel.is_set():raise ValueError("Mode change cancelled")
     client.disabled()
-    before=client.report();source=before[0]
-    if source not in range(3):raise ValueError("Unknown active mode")
-    config=configuration_values(before)
-    captured=capture(config)
+    source,captured=read_active_mode(client,cancel)
     local={key:validate_mode(value) for key,value in profiles.items()}
     # Check the disk snapshot even when nothing needs to be saved, before
     # changing controller mode or applying potentially stale restore values.
@@ -159,9 +175,8 @@ def switch(client,target,profiles,cancel,location,progress=None):
     client.select_mode(target)
     if cancel.is_set():raise ValueError("Mode selected; profile application cancelled; output remains disabled")
     if desired is not None:
-        fresh=client.report()
-        if fresh[0]!=target:raise IOError("Mode readback differs")
-        baseline=capture(configuration_values(fresh))
+        active,baseline=read_active_mode(client,cancel)
+        if active!=target:raise IOError("Mode readback differs")
         apply_mode(client,target,desired,baseline,cancel,progress)
     client.disabled()
     return local

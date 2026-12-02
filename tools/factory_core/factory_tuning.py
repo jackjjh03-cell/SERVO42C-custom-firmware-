@@ -17,8 +17,23 @@ def signed32(n):
 def delta48(value,origin):
     return ((value-origin+(1<<47))&((1<<48)-1))-(1<<47)
 
-def encoder_position(c):
-    sample=c.encoder_sample(2)
+def check_cancel(cancel):
+    if cancel.is_set():raise RuntimeError("Tuning cancelled")
+
+def read_fields(c,fields,cancel):
+    result={}
+    for i in fields:
+        check_cancel(cancel)
+        result[i]=c.query(i)
+    check_cancel(cancel)
+    return result
+
+def encoder_position(c,cancel=None):
+    def check():
+        if cancel is not None:check_cancel(cancel)
+    check()
+    sample=(c.encoder_sample_checked(2,check) if hasattr(c,"encoder_sample_checked") else c.encoder_sample(2))
+    check()
     if sample is None:raise RuntimeError("No valid native multi-turn encoder feedback")
     return sample[1]
 
@@ -90,18 +105,19 @@ def combined_candidate(trials,baseline,profile):
 def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
     if cancel.is_set():raise RuntimeError("Tuning cancelled")
     if c.query(25)!=0:raise RuntimeError("Native motion not idle")
-    count,target=expected_increment(degrees,c.query(11),c.query(3))
-    origin=encoder_position(c)
+    geometry=read_fields(c,(11,3),cancel)
+    count,target=expected_increment(degrees,geometry[11],geometry[3])
+    origin=encoder_position(c,cancel)
     if c.start_increment(degrees,1,(1,6),cancel)!=count:
         raise RuntimeError("Trial pulse count differs from verified geometry")
     start=clock();last=start;rows=[];stable_since=None;idle_since=None
     while True:
         if cancel.is_set():raise RuntimeError("Tuning cancelled")
         if clock()-start>15:raise RuntimeError("Trial timed out; no additional motion")
-        state=c.query(25)
-        enabled=c.query(24);fault=c.query(26)
-        error=signed32(c.query(27));demand=signed32(c.query(32))
-        relative=delta48(encoder_position(c),origin)
+        data=read_fields(c,(25,24,26,27,32),cancel)
+        state=data[25];enabled=data[24];fault=data[26]
+        error=signed32(data[27]);demand=signed32(data[32])
+        relative=delta48(encoder_position(c,cancel),origin)
         now=clock()
         if not enabled or fault or state not in (0,2):
             raise RuntimeError("Native motor or calibration fault during trial")
@@ -132,7 +148,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
     c.disabled()
     if c.identify()!=2 or not c.trial_supported():
         raise ValueError("Select UART with RAM-only tuning support and disable output")
-    data=c.report()
+    data=read_fields(c,sorted(set(CONTEXT_FIELDS)|{24,25,26,39}),cancel)
     if any(data[i]!=v for i,v in ((7,1),(19,65535),(24,0),(25,0),(26,0),(34,0),(35,1),(36,1),(37,1),(39,0))):
         raise ValueError("Need an idle, protected and calibrated motor with no fault")
     if not 0<=data[4]<=2400 or not 0<data[13]<=1200:
@@ -150,9 +166,9 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
         if progress:progress("PID trial "+str(index+1),index,max_trials)
         if cancel.is_set():raise RuntimeError("Tuning cancelled")
         try:
-            if tuning_context(c.report())!=context:
+            if tuning_context(read_fields(c,CONTEXT_FIELDS,cancel))!=context:
                 raise RuntimeError("Native tuning configuration changed; no additional enable or movement")
-            before=encoder_position(c)
+            before=encoder_position(c,cancel)
             if reference is None:reference=before
             if abs(delta48(before,reference))>364:
                 raise RuntimeError("Starting position drifted while released; no additional enable or movement")
@@ -160,7 +176,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             if not c.release_inhibit(cancel):raise RuntimeError("Trial enable not confirmed")
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
-            origin=encoder_position(c)
+            origin=encoder_position(c,cancel)
             if reference is None:reference=origin
             if abs(delta48(origin,reference))>364:
                 raise RuntimeError("Starting position drifted; no additional test movement")
@@ -168,7 +184,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             reverse=measure_move(c,-10,cancel)
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
-            if abs(delta48(encoder_position(c),origin))>364:
+            if abs(delta48(encoder_position(c,cancel),origin))>364:
                 raise RuntimeError("Trial did not return to its starting position")
             if tuple(c.query(i) for i in (21,22,23))!=gains:
                 raise RuntimeError("PID gains changed during trial")
@@ -180,7 +196,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
             c.inhibit()
             if c.trial_active() or tuple(c.query(i) for i in (21,22,23))!=baseline:
                 raise IOError("Original gain rollback not confirmed; inspect controller")
-        if tuning_context(c.report())!=context:
+        if tuning_context(read_fields(c,CONTEXT_FIELDS,cancel))!=context:
             raise RuntimeError("Native tuning configuration changed; discard trial results")
         if progress:progress("PID trial restored",len(trials),max_trials)
         return trial

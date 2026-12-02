@@ -257,7 +257,7 @@ class NativePages:
         ttk.Button(trace,text="Back to dashboard",command=lambda:self.navigate("Dashboard")).pack(anchor="w")
         tune=self.frames["PID tuning"]
         ttk.Label(tune,text="Native PID tuning (Q9)",style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(tune,text="Compare small individual Kp/Ki/Kd changes with repeated forward/reverse trials. The baseline and any promising candidate are repeated. Temporary gains roll back on Disable; nothing is saved automatically. Quiet is an effort proxy.",wraplength=650).pack(anchor="w",pady=8)
+        ttk.Label(tune,text="Compare individual and combined Kp/Ki/Kd changes with repeated forward/reverse trials. The baseline and best candidate are repeated. Temporary gains roll back on Disable; nothing is saved automatically. Quiet is an effort proxy.",wraplength=650).pack(anchor="w",pady=8)
         self.objective=tk.StringVar(value=PROFILES[1]);ttk.Combobox(tune,textvariable=self.objective,values=PROFILES,state="readonly").pack(anchor="w")
         self.tune=self.button(tune,"Run bounded trials",self.start_tune,True)
         self.button(tune,"Cancel / Disable",session.disable)

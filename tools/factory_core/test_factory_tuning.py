@@ -1,6 +1,6 @@
 import threading
 import unittest
-from factory_tuning import candidates,choose,run_trials,measure,expected_increment,delta48,tuning_context
+from factory_tuning import candidates,choose,run_trials,measure,expected_increment,delta48,tuning_context,read_fields
 
 class Fake:
     def __init__(self):
@@ -159,6 +159,17 @@ class Tuning(unittest.TestCase):
         self.assertEqual(c.moves,[10,-10])
         self.assertEqual(c.gains,c.saved)
         self.assertFalse(c.enabled or c.active)
+    def test_cancel_configuration_read(self):
+        c=Fake();cancel=threading.Event();reads=[];query=c.query
+        def read(i):
+            reads.append(i)
+            if len(reads)==2:cancel.set()
+            return query(i)
+        c.query=read
+        with self.assertRaisesRegex(RuntimeError,"cancelled"):
+            read_fields(c,(0,3,4,5,6,7),cancel)
+        self.assertEqual(reads,[0,3])
+        self.assertEqual(c.moves,[])
     def test_context_missing_or_changed(self):
         c=Fake();before=tuning_context(c.report())
         c.data[3]=16

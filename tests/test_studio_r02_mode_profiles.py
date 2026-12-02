@@ -103,6 +103,26 @@ class TestModes(unittest.TestCase):
             self.assertEqual(c.data[7],0)
             self.assertEqual(c.data[21],1900)
             self.assertEqual(p["FOC"],original)
+    def test_mode_read_is_minimal_and_cancelable(self):
+        c=Fake();reads=[];query=c.query;cancel=Event()
+        def read(i):
+            reads.append(i)
+            return query(i)
+        c.query=read
+        mode,values=m.read_active_mode(c,cancel)
+        self.assertEqual(mode,1)
+        self.assertEqual(values,m.capture(configuration_values(c.data)))
+        self.assertEqual(reads,[0,4,21,22,23,12,13,0])
+        reads.clear()
+        def interrupted(i):
+            value=read(i)
+            if len(reads)==3:cancel.set()
+            return value
+        c.query=interrupted
+        with self.assertRaisesRegex(ValueError,"cancelled"):
+            m.read_active_mode(c,cancel)
+        self.assertEqual(len(reads),3)
+        self.assertEqual(c.calls,[])
     def test_cancel_before_mode_write(self):
         c=Fake();cancel=Event();cancel.set()
         with tempfile.TemporaryDirectory() as folder:
