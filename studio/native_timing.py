@@ -2,6 +2,8 @@
 from collections import deque
 from statistics import median
 import math
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR
+from tools.factory_core.factory_motion import pulses_per_revolution
 
 class TimingObservation:
     def __init__(self):
@@ -51,3 +53,25 @@ def physical_summary(plan,hz):
     if plan.get("kind")!="native" or not math.isfinite(hz) or not 0<hz<=20000:
         raise ValueError("A native plan and positive observed tick rate are required")
     return {"seconds":plan["ticks"]/hz,"peak_rpm":60*hz*plan["peak"]/plan["ppr"]}
+
+
+def rpm_to_native(requested,geometry,microsteps,confirmed_hz):
+    """Convert a physical-unit draft using independently confirmed timing.
+    
+    Never round upward or silently clamp an out-of-range request. Result is
+    a native peak rate ceiling, not a measured or guaranteed shaft speed.
+    """
+    ppr=pulses_per_revolution(geometry,microsteps)
+    try:
+        rpm=Decimal(str(requested))
+        hz=Decimal(str(confirmed_hz))
+    except (InvalidOperation,ValueError) as exc:raise ValueError("Enter valid RPM and confirmed tick frequency") from exc
+    if not hz.is_finite() or not 0<hz<=20000:raise ValueError("Enter independently verified native tick frequency (Hz)")
+    if not rpm.is_finite() or not 0<rpm<=1000:raise ValueError("Requested speed must be positive and at most 1000 RPM")
+    step=60*hz/ppr
+    maximum=min(Decimal(1000),127*step)
+    if rpm<step or rpm>maximum:
+        raise ValueError("Representable requested range: {:.4g}–{:.4g} RPM at this timing and geometry".format(step,maximum))
+    rate=int((rpm/step).to_integral_value(rounding=ROUND_FLOOR))
+    if not 1<=rate<=127:raise ValueError("Requested rate outside native range")
+    return {"rate":rate,"rpm":float(step*rate),"rpm_per_step":float(step)}

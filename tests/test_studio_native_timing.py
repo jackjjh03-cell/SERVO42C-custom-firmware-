@@ -1,5 +1,5 @@
 import unittest
-from studio.native_timing import TimingObservation,physical_summary
+from studio.native_timing import TimingObservation,physical_summary,rpm_to_native
 from studio.motion_plan import native_plan
 
 class TimingTests(unittest.TestCase):
@@ -31,3 +31,16 @@ class TimingTests(unittest.TestCase):
         for i,c in enumerate((0,250,500,1500,1750,2000)):o.observe(i*.5,c,1,1)
         self.assertIsNone(o.estimate)
         with self.assertRaises(ValueError):physical_summary({"kind":"design"},500)
+
+    def test_confirmed_rpm_conversion(self):
+        # 3200 pulses/rev, 500 Hz => 9.375 RPM per rate unit.
+        result=rpm_to_native(50,25,16,500)
+        self.assertEqual(result["rate"],5)
+        self.assertAlmostEqual(result["rpm"],46.875)
+        self.assertEqual(rpm_to_native(9.375,25,16,500)["rate"],1)
+        for speed in (0,9,1001,"nan","inf","bad"):
+            with self.assertRaises(ValueError):rpm_to_native(speed,25,16,500)
+        with self.assertRaises(ValueError):rpm_to_native(1000,50,256,500)
+        for hz in (0,None,float("nan"),20001):
+            with self.assertRaises(ValueError):rpm_to_native(50,25,16,hz)
+        self.assertEqual(rpm_to_native(127*60*100/3200,25,16,100)["rate"],127)

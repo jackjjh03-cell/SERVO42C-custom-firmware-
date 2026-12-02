@@ -200,6 +200,8 @@ class NativeDashboard:
         a.demand_label.configure(text="Drive demand")
         self.history.clear();self.frozen=[]
         self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.cancel.clear()
+        self.timing.clear()
+        self.pages.planner.clear_confirmed_timing()
         self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None # Never transfer previous-session readings.
         a.message.set("Reading controller settings — no writes or motion.")
         def work():
@@ -454,6 +456,7 @@ class NativeDashboard:
     def render(self,result):
         a=self.app
         if result.get('cal_busy'):
+            self.timing.clear();self.pages.planner.clear_confirmed_timing()
             self.cal_busy=True;self.pages.knots=[];self.pages.draw_knots();self.live=None;self.previous=None;self.position=self.speed=None;self.origin=self.target=None
             self.failures=0;self.next_poll=time.monotonic()+.4
             ext=result['extension'];a.connection_text.set('CALIBRATING');a.setup_state.set('Native calibration in progress')
@@ -466,7 +469,7 @@ class NativeDashboard:
         changed=previous_mode is not None and previous_mode!=data[0]
         self.full.update(data);self.live=result;self.cached=result
         if was_cal or changed or self.kind=="Mode":
-            self.timing.clear()
+            self.timing.clear();self.pages.planner.clear_confirmed_timing()
             self.origin=self.target=None;self.previous=None
             self.history.clear();self.frozen=[];a.graph_paused.set(False)
         # An onboard mode change can reset the native reference and settings.
@@ -556,7 +559,7 @@ class NativeDashboard:
         # baseline, not just the previous values plus live telemetry.
         self.first=True;self.pages.baseline=None;self.pages.system_baseline=None
         self.pending_action=None
-        self.timing.clear()
+        self.timing.clear();self.pages.planner.clear_confirmed_timing()
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
         a.connection_text.set("SERIAL LINK UNKNOWN");a.setup_state.set("Controller state unknown")
         self.hold_active=False

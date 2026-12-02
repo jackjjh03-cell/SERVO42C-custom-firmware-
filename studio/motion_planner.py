@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from . import motion_presets
-from .native_timing import physical_summary
+from .native_timing import physical_summary,rpm_to_native
 from .motion_plan import CURVES,DESIGN_CURVES,native_plan,design_plan,parse_control,export_preview
 
 class MotionPlanner:
@@ -47,6 +47,15 @@ class MotionPlanner:
         self.slider(self.native_box,"Distance (deg)",self.native_distance,.001,360,1)
         self.slider(self.native_box,"Rate (pulses/tick)",self.native_rate,1,127,1)
         self.slider(self.native_box,"Ramp exponent",self.native_ramp,0,12,1)
+        physical=ttk.LabelFrame(self.native_box,text="RPM conversion (bench-confirmed timing)",padding=4);physical.pack(fill="x",pady=3)
+        self.confirmed_hz=None;self.confirmed_geometry=None
+        self.confirmed_note=tk.StringVar(value="No confirmed timing; native controls remain available.")
+        self.request_rpm=tk.StringVar(value="")
+        ttk.Button(physical,text="Confirm timing",command=self.confirm_timing).pack(side="left",padx=3)
+        ttk.Label(physical,text="Max RPM").pack(side="left")
+        ttk.Entry(physical,textvariable=self.request_rpm,width=8).pack(side="left",padx=3)
+        self.convert_button=ttk.Button(physical,text="Convert to native",command=self.convert_rpm,state="disabled");self.convert_button.pack(side="left")
+        ttk.Label(self.native_box,textvariable=self.confirmed_note,wraplength=560).pack(anchor="w")
         self.design_curve=tk.StringVar(value="Trapezoid")
         row=ttk.Frame(self.design_box);row.pack(fill="x")
         ttk.Label(row,text="Curve").pack(side="left")
@@ -156,7 +165,31 @@ class MotionPlanner:
         live=self.pages.s.live
         if not live or not live.get("verified"):return None
         return (live["data"].get(11),self.pages.s.full.get(3))
+    def clear_confirmed_timing(self):
+        self.confirmed_hz=None;self.confirmed_geometry=None
+        self.confirmed_note.set("No confirmed timing; native controls remain available.")
+        self.convert_button.configure(state="disabled")
+    def confirm_timing(self):
+        if not self.can_apply() or self.geometry() is None:return
+        estimate=self.pages.s.timing.estimate
+        observed="" if estimate is None else "\\nPassive estimate: {:.2f} Hz (not independently verified).".format(estimate["hz"])
+        hz=simpledialog.askfloat("Confirm native timer frequency","Enter independently measured auxiliary timer frequency in Hz."+observed,parent=self.frame,minvalue=.001,maxvalue=20000)
+        if hz is None:return
+        if estimate and abs(hz-estimate["hz"])>.1*estimate["hz"]:
+            self.confirmed_note.set("Measurement differs from passive estimate by more than 10%; investigate timing first.");return
+        self.confirmed_hz=hz;self.confirmed_geometry=self.geometry()
+        self.confirmed_note.set("Operator-confirmed {:.4g} Hz for this session. Conversion is command-only.".format(hz))
+        self.refresh_timing()
+    def convert_rpm(self):
+        if not self.can_apply() or self.confirmed_hz is None or self.geometry()!=self.confirmed_geometry:return
+        try:result=rpm_to_native(self.request_rpm.get(),*self.confirmed_geometry,self.confirmed_hz)
+        except ValueError as exc:self.confirmed_note.set(str(exc));return
+        self.native_rate.set(result["rate"])
+        self.confirmed_note.set("Native rate {} (~{:.4g} RPM ceiling). Review graph and Apply; no command sent.".format(result["rate"],result["rpm"]))
+        self.refresh()
     def refresh_timing(self):
+        if self.confirmed_hz is not None and self.geometry()!=self.confirmed_geometry:self.clear_confirmed_timing()
+        self.convert_button.configure(state="normal" if self.confirmed_hz is not None and self.can_apply() else "disabled")
         estimate=self.pages.s.timing.estimate
         if not estimate:
             self.timing_note.set("Timing not measured. A stable, operator-started UART Velocity run can provide a passive tick-rate estimate.")
