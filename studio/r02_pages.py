@@ -450,7 +450,7 @@ class NativePages:
         if key.startswith("EN "):choices={"Active low":0,"Active high":1,"Hold (ignore EN pin)":2}
         elif key.startswith("Direction"):choices={"CW":0,"CCW":1}
         elif key.startswith("Protection"):choices={"Disabled (factory)":0,"Enabled":1}
-        elif key.startswith("Interpolation"):choices={"Off":0,"On":1}
+        elif key.startswith(("Interpolation","Display sleep")):choices={"Off":0,"On":1}
         if choices:
             shown=tk.StringVar(value="");self.system_displays[key]=(shown,choices)
             w=ttk.Combobox(parent,textvariable=shown,values=tuple(choices),width=22,state="readonly")
@@ -923,6 +923,7 @@ class NativePages:
         # Studio must not turn off protection; retain the live setting.
         values={"Microsteps (1–256)":16,"EN (0=L, 1=H, 2=Hold)":0,
                 "Direction (0=CW, 1=CCW)":0,"Interpolation (0=off, 1=on)":1,
+                "Display sleep (0=off, 1=on)":0,
                 "Protection (1=on)":self.system_baseline["Protection (1=on)"]}
         self.system_undo_target=self.system_editor_values()
         self.system_redo=None

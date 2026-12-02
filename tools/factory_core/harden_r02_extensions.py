@@ -288,7 +288,8 @@ def apply(root):
    v.mmio[0x40000010]=2;v.execute(addr('uart0_irq'))
    reply.append(v.mmio[0x40000000]&255)
   v.mmio[0x40000010]=2;v.execute(addr('uart0_irq'))
-  assert reply[0]==address and reply[2]==(sum(reply[:2])&255),reply
+  # Factory reply follows the current (possibly newly committed) address.
+  assert reply[0]==v.read(BASE+0x740,2) and reply[2]==(sum(reply[:2])&255),reply
   return reply[1]
  for mode in (0,1,2):
   for owned in (0,1):
@@ -297,7 +298,7 @@ def apply(root):
    # Choose values different from factory defaults.
    for op,args,offset,width,want in (
     (0x83,[3],0x5e4,2,600),(0x85,[2],0x734,1,2),
-    (0x84,[32],0x72c,2,32),(0xa1,[7,208],0x5ea,2,2000)):
+    (0x84,[32],0x72c,2,32),(0x87,[1],0x736,1,1),(0xa1,[7,208],0x5ea,2,2000)):
     before=bytes(board.flash);initial=board.read(BASE+offset,width)
     assert setting_packet(board,op,args,True) is None
     assert bytes(board.flash)==before and board.read(BASE+offset,width)==initial
@@ -309,6 +310,19 @@ def apply(root):
     assert reload.ram[0x735]==mode
     assert not board.ram[0x5e2]
     assert board.flash[:0x7c00]==before[:0x7c00] and board.flash[0x7e00:]==before[0x7e00:]
+   # Check changed native transport values through actual dispatch/commit
+   # and reload, not just the no-change acknowledgement test.
+   board.callbacks[addr('peripheral_clock_frequency')]=('clock',lambda v:v.r.__setitem__(0,48000000))
+   for op,arg,offset,width,want in ((0x8a,2,0x73c,4,19200),(0x8b,9,0x740,2,0xe9)):
+    before=bytes(board.flash)
+    assert setting_packet(board,op,[arg])==1,(mode,owned,op)
+    assert board.read(BASE+offset,width)==want
+    reload=FlashVM(board.flash,ins,bytearray(8192),{})
+    reload.execute(addr('load_or_initialize_settings'))
+    assert reload.read(BASE+offset,width)==want and reload.ram[0x735]==mode
+    assert not board.ram[0x5e2] and board.ram[latch]==owned
+    assert board.flash[:0x7c00]==before[:0x7c00] and board.flash[0x7e00:]==before[0x7e00:]
+   assert board.mmio[0x40000018]==48000000//(19200*8)
    if owned:
     assert setting_packet(board,0x84,[37])==1
     # Onboard selection retains the alternate custom value.

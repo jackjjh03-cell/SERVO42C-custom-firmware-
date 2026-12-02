@@ -32,6 +32,7 @@ SETTINGS={
     "Microsteps (1–256)":(0x84,1,256,3,lambda x:x),
     "EN (0=L, 1=H, 2=Hold)":(0x85,0,2,6,lambda x:x),
     "Direction (0=CW, 1=CCW)":(0x86,0,1,5,lambda x:x),
+    "Display sleep (0=off, 1=on)":(0x87,0,1,9,lambda x:x),
     "Protection (1=on)":(0x88,1,1,7,lambda x:x),
     "Interpolation (0=off, 1=on)":(0x89,0,1,8,lambda x:x),
 }
@@ -137,7 +138,7 @@ class FactoryClient:
         self.port.flush()
         # Native menu changes can include a 1.2 s OLED delay.
         # Allow one bounded response window; never retransmit a write.
-        slow=(op==0x8e and args and args[0] in (1,2,3)) or op in (0x83,0x84,0x85,0x86,0x88,0x89,0x8a,0x8b,0xa1,0xa2,0xa3,0xa4,0xa5)
+        slow=(op==0x8e and args and args[0] in (1,2,3)) or op in (0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8a,0x8b,0xa1,0xa2,0xa3,0xa4,0xa5)
         timeout=self.port.timeout
         try:
             if slow and timeout is not None and timeout<3:self.port.timeout=3
@@ -502,7 +503,7 @@ class FactoryClient:
         raise IOError("UART change outcome unknown; check OLED baud/address and reconnect. No setter retried.")
     def write_setting(self,name,value):
         op,lo,hi,field,expected=SETTINGS[name]
-        if not lo<=value<=hi:raise ValueError("Value outside menu range")
+        if type(value) is not int or not lo<=value<=hi:raise ValueError("Value outside menu range")
         self.disabled()
         if self.query(field)==expected(value):return expected(value)
         if self.exchange(op,[value&255],1)!=1:raise IOError("Factory write rejected; no retry")
@@ -512,7 +513,7 @@ class FactoryClient:
         return actual
     def write_tuning(self,name,value):
         op,field=TUNING[name]
-        if not 0<=value<=(1200 if op==0xa5 else 65535):raise ValueError("Raw range exceeded")
+        if type(value) is not int or not 0<=value<=(1200 if op==0xa5 else 65535):raise ValueError("Raw range exceeded")
         self.disabled()
         if self.query(field)==value:return value
         if self.exchange(op,[value>>8,value&255],1)!=1:raise IOError("Factory tuning rejected")
