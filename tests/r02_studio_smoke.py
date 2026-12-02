@@ -50,6 +50,17 @@ def main():
         wait(lambda:a.native is not None and a.native.live is not None)
         assert a.factory_window is None and a.connection_text.get()=="CONNECTED"
         assert a.dashboard_motion.winfo_ismapped()
+        # Actual FOC mode: no UART jog panel or direction controls.
+        assert not a.native.motion_selector.winfo_manager()
+        assert not a.dashboard_forward.winfo_manager() and not a.dashboard_reverse.winfo_manager()
+        assert not a.increment_row.winfo_manager()
+        assert a.dashboard_stop.winfo_ismapped()
+        # A local selection alone cannot expose or dispatch UART motion.
+        a.mode_choice.set("UART");a.native.controls();root.update()
+        assert not a.native.motion_selector.winfo_manager()
+        assert not a.dashboard_forward.winfo_manager()
+        a.native.move_steps(1)
+        a.mode_choice.set("FOC");a.native.controls()
         assert not c.writes
         assert a.metric_vars[0].get()=="1.000 rev" or a.metric_vars[0].get()=="1.000 rev"
         assert a.metric_vars[1].get()=="—" and a.metric_vars[4].get()=="0 raw"
@@ -70,6 +81,9 @@ def main():
         assert a.native.origin is None and a.native.target is None
         assert a.mode_choice.get()=="UART" and not c.writes
         a.native.pages.navigate("Dashboard");root.update()
+        assert a.native.motion_selector.winfo_manager()
+        assert a.dashboard_forward.winfo_ismapped() and a.dashboard_reverse.winfo_ismapped()
+        assert a.dashboard_stop.winfo_ismapped()
         assert not a.submit(lambda _:c.writes.append("wrong protocol"))
         a.disable()
         wait(lambda:c.inhibited and "confirmed" in a.message.get())
