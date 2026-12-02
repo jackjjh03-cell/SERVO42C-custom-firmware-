@@ -83,6 +83,48 @@ void render_telemetry(void){
 }
 """
     file.write_text(s)
+    # The factory main and first-calibration menus already dispatch to
+    # factory_calibrate. Keep their exact descriptor tables and callbacks.
+    # Display the full nine-letter label and give every 10-glyph row its
+    # own NUL byte; the old ten-byte stride could concatenate adjacent rows.
+    path=root/"factory/src/remaining_helpers.c"
+    body=path.read_text()
+    at=body.index("void render_menu_rows(void) {")
+    menu=body[at:]
+    assert menu.count("char rows[32];")==1
+    menu=menu.replace("char rows[32];","char rows[33];")
+    menu=menu.replace("rows, 32, 0","rows, 33, 0")
+    menu=menu.replace("i*10","i*11").replace("selected*10","selected*11")
+    menu=menu.replace("rows[20]","rows[22]").replace("rows+10","rows+11").replace("rows+20","rows+22")
+    old="string_copy((uint32_t)(uintptr_t)(rows+i*11+1), entry);"
+    assert menu.count(old)==1
+    menu=menu.replace(old,'''string_copy((uint32_t)(uintptr_t)(rows+i*11+1),
+                (entry==WORK_RAM(0x358u)||entry==WORK_RAM(0x4fcu))?TEXT_ADDR("Calibrate"):entry);''')
+    path.write_text(body[:at]+menu)
+    # Exercise the actual menu renderer and Enter dispatcher on both native
+    # tables. Stub only the lengthy, physical calibration routine itself.
+    replace(root,"tools/test_sysinfo.py"," press(0);assert vm.ram[0x628]==20",
+        """ saved_menu_callbacks=vm.callbacks.copy()
+ cal_menu_calls=[]
+ def native_cal_menu(v):
+  cal_menu_calls.append(v.r[0]);v.r[0]=1
+ vm.callbacks[addr('factory_calibrate')]=('native calibration',native_cal_menu)
+ for table in (0x358,0x4fc):
+  put(vm.ram,0x62c,BASE+table,4);put(vm.ram,0x628,0,1)
+  put(vm.ram,0x630,0,4);poll()
+  assert display[-1]==['*Calibrate',' MotType',' Mode'],display[-1]
+  press(1)
+  assert cal_menu_calls[-1]==255
+  assert vm.ram[0x628]==0
+ assert len(cal_menu_calls)==2
+ # All native rows must have a separate NUL and fit the original display.
+ for index in range(20):
+  put(vm.ram,0x62c,BASE+0x358,4);put(vm.ram,0x628,index,1);poll()
+  assert len(display[-1])==3 and all(len(row)<=10 for row in display[-1])
+ vm.callbacks=saved_menu_callbacks
+ put(vm.ram,0x628,19,1);put(vm.ram,0x5dd,0,1)
+ print('PASS: full Calibrate label in normal and initial-calibration menus, native Enter dispatch and bounded OLED rows.')
+ press(0);assert vm.ram[0x628]==20""")
     # Actual compiled display text through the existing native rendering
     # boundary. No writes to configuration/drive state.
     anchor=" print('PASS: remote calibration queues the native foreground sweep, blocks conflicting commands, cancels before start and never releases ordinary output inhibit.')"
