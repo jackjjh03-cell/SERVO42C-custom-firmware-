@@ -1,10 +1,7 @@
-"""Stage 1: native R02 telemetry in the existing full Studio dashboard.
-
-No independent MOTOR requests, automatic output writes, or invented monitor
-fields. Worker owns the serial handle; Tk owns presentation. Keep the pinned
-application unmodified until the native communication path is tested.
-"""
+"""Native SERVO42C dashboard. Serial work stays off the Tk thread."""
 import csv
+import json
+from pathlib import Path
 import time
 import math
 from collections import deque
@@ -17,8 +14,18 @@ from decimal import Decimal
 from threading import Event
 from . import r02_native as native
 
-STUDIO_BUILD = "Rework 2026.12.02-b"
-BASELINE = "5bbc5fc39a96fe07eeede938b9c59022ec342dda"
+def package_build_info(path=None):
+    """Identify the local matched package, not the controller's flashed image."""
+    if path is None:
+        path=Path(__file__).resolve().parent.parent/"firmware"/"r02-development"/"R02-BUILD.json"
+    try:
+        doc=json.loads(path.read_text(encoding="utf-8"))
+        value=doc["integration_commit"]
+        if isinstance(value,str) and len(value)==40 and all(c in "0123456789abcdef" for c in value):
+            return value
+    except (OSError,ValueError,TypeError,KeyError):
+        pass
+    return "not available"
 # Missing optional telemetry is not evidence that the controller is offline.
 OPTIONAL_FIELDS = (1,2,4,5,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,32,33,38,40,41,42,43,44)
 LIVE_FIELDS = (0,3,4,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
@@ -415,7 +422,7 @@ class NativeDashboard:
                         self.close_pending=False;self.reopen=False;self.start();return
                     self.finish();return
                 self.render(result)
-                if kind=="open" and not result.get("warnings"):self.app.message.set("Connected to "+STUDIO_BUILD+". No writes sent.")
+                if kind=="open" and not result.get("warnings"):self.app.message.set("Connected to controller. No writes sent.")
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
@@ -499,7 +506,7 @@ class NativeDashboard:
         self.history.clear();self.frozen=[];self.previous=None;self.graph()
     def report(self,save=False):
         a=self.app
-        lines=["Studio "+STUDIO_BUILD+" | hardware-rework", "Native R02 / pinned foundation "+BASELINE+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / "+str(getattr(getattr(self.client,"port",None),"baudrate","unknown"))+" baud / address "+format(getattr(self.client,"address",0xe0),"02X"),"Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
+        lines=["OpenSERVO42C Studio", "Local firmware package build: "+package_build_info(), "Controller protocol: "+str(getattr(self.client,"interface","not identified"))+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / "+str(getattr(getattr(self.client,"port",None),"baudrate","unknown"))+" baud / address "+format(getattr(self.client,"address",0xe0),"02X"),"Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
         lines.extend(FIELDS[i]+": "+show(i,v) for i,v in sorted(self.full.items()))
         if self.cached:
             lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"])))

@@ -8,7 +8,7 @@ assignees: ''
 
 ## Build and setup
 
-- R02 application build commit (from R02-BUILD.json):
+- Firmware build commit (from R02-BUILD.json):
 - Studio build/commit and operating system:
 - Controller model, PCB revision and MCU:
 - Motor model, supply voltage and current limit:

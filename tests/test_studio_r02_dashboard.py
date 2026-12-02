@@ -1,5 +1,7 @@
 import unittest
-from studio.r02_dashboard import read_snapshot, signed32
+from studio.r02_dashboard import read_snapshot, signed32, package_build_info
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 class Fake:
     abi=0x00010004
@@ -81,6 +83,16 @@ class R02Tests(unittest.TestCase):
         self.assertFalse(read_snapshot(c)["verified"])
         c.exchange=lambda op,args,n:0x52303232 if args==[0xed] else 0
         self.assertTrue(read_snapshot(c)["verified"])
+    def test_package_build_info(self):
+        with TemporaryDirectory() as folder:
+            path=Path(folder)/"manifest.json"
+            self.assertEqual(package_build_info(path),"not available")
+            path.write_text('{"integration_commit":"bad"}',encoding="utf-8")
+            self.assertEqual(package_build_info(path),"not available")
+            path.write_text('{"integration_commit":"'+'a'*40+'"}',encoding="utf-8")
+            self.assertEqual(package_build_info(path),'a'*40)
+            path.write_text('broken',encoding="utf-8")
+            self.assertEqual(package_build_info(path),"not available")
     def test_signed(self):
         self.assertEqual(signed32(0xffffffff),-1)
 

@@ -1,4 +1,4 @@
-name: R02 foundation and regression verification
+name: Firmware and Studio verification
 on:
   push:
     branches: [main]
@@ -148,14 +148,13 @@ jobs:
           cmp studio/app.py package/studio/app.py
           cmp studio/r02_dashboard.py package/studio/r02_dashboard.py
           cmp tools/factory_core/factory_studio.py package/tools/factory_core/factory_studio.py
-          (cd package && python3 -c 'from studio.r02_dashboard import STUDIO_BUILD; print(STUDIO_BUILD)' ) || grep -F 'STUDIO_BUILD = "Rework ' package/studio/r02_dashboard.py
           cp factory-core-artifacts/FACTORY-CORE-R02-application.hex package/firmware/r02-development/R02-application.hex
           cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/r02-development/R02-BUILD.json
           cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log package/firmware/r02-development/
           cp factory-core-artifacts/r02-generated-source.tar.gz package/firmware/r02-development/
           test "$(git ls-files '*.hex' | wc -l)" -eq 1
           test "$(find package -iname '*.hex' | wc -l)" -eq 1
-          printf '%s\n' 'OpenSERVO42C R02 integration candidate — physical validation required.' 'Use only the included R02-application.hex and Studio. Never erase reserved pages.' 'Restore the verified same-board R02 backup first if returning from MOTOR.' 'Use the native R02 connection, 115200 / E0. Initial calibration before UART startup is local.' 'Torque is experimental raw demand, not calibrated N·m. Independent hardware power cutoff is required.' 'Travel limits intentionally omitted.' > package/START-HERE.txt
+          printf '%s\n' 'OpenSERVO42C firmware and Studio' 'Read README.md and firmware/README.md before flashing.' 'Use the included HEX and Studio. Do not mass erase or overwrite reserved pages.' 'Set UART baud/address to match the controller (normally 115200 / E0).' 'Initial calibration is performed onboard.' 'Run setup_studio.cmd, then Start Studio.vbs.' 'Use an independent hardware power cutoff during motor tests.' > package/START-HERE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: R02-matched-development-${{ github.sha }}
@@ -195,6 +194,6 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if ! git diff --cached --quiet; then
-            git commit -m 'Publish incremental R02 candidate without replacing calibrated baseline'
+            git commit -m 'Publish matching firmware build'
             git push origin HEAD:refs/heads/main
           fi

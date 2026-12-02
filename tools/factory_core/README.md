@@ -8,7 +8,7 @@ The scripts here apply the changes for Studio communication, mode selection, mot
 
 See [factory-core.yml](../../.github/workflows/factory-core.yml) for the complete build steps and LLVM toolchain. The workflow builds the original reference and the modified application, using boundary LTO for the latter.
 
-Each build checks the original assembly hash, changes to factory source, UART commands, calibration, motion and protection. It also runs 192 comparisons of the compiled current and position interrupt routines against the stock reference. Studio tests run on Linux and Windows.
+Each build checks the original assembly hash, changes to factory source, UART commands, packet handling, receive/transmit interrupts, calibration, motion and protection. It also runs 192 comparisons of the compiled current and position interrupt routines against the stock reference. Studio tests run on Linux and Windows.
 
 Once the checks pass, the HEX and manifest are published in [firmware/r02-development](../../firmware/r02-development/). The Actions package also includes generated source, the linker map and test logs.
 

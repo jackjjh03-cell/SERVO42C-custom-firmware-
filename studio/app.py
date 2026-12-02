@@ -10,7 +10,7 @@ from tkinter import ttk, messagebox, filedialog, simpledialog
 from . import protocol as p
 from .client import ControllerClient, MODE_NAMES, LinkError, DeviceRejected, WRITE_FORMATS, NO_PAYLOAD
 from .session import probe
-from .r02_dashboard import NativeDashboard, open_r02, STUDIO_BUILD
+from .r02_dashboard import NativeDashboard, open_r02
 from . import preferences
 from .tuning import analyze
 from .tuning_trials import PROFILES, rank_trials

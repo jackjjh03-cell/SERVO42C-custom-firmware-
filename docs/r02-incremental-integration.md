@@ -1,13 +1,9 @@
-# R02 incremental integration
+# Development approach
 
-The exact working application and source are frozen at 41fb67ea5d99c4db4c120f606cdfae265eb1f674. This is a tested boot/calibration baseline, not a qualified production release.
+The current firmware is based on the original SERVO42C factory implementation. Development takes place on `main`.
 
-1. Establish native UART identification and telemetry in the original full Studio dashboard. No firmware edits for this stage.
-2. Native mode selection, inhibited configuration/readback, and finite position commands on the existing protocol.
-3. Native calibration from Studio, using the existing factory sweep and flash routines; add asynchronous admission/status only after stage 2.
-4. Add motion features incrementally (velocity, timed jog, torque, motion profiles), then tuning, full diagnostics and OLED changes. Every addition must reuse native hardware/ISR paths. Preserve all original Studio pages and feature code; explicitly mark capabilities not yet implemented on R02.
-5. Travel limits are the only optional removal if flash is exhausted. Existing reference build does not include them.
+Keep the factory motor-control and encoder calibration routines intact. Add communications, configuration and control features at the existing integration boundaries. Every change must pass the compiled regression tests, original control comparison, flash bounds and Studio tests before publishing the matching firmware and application.
 
-For each firmware change: compare source against the pinned baseline, build with pinned compiler, execute startup and control-loop parity tests, check reserved boundaries, publish a separate candidate, and require a physical checkpoint before treating that candidate as the new baseline. Do not replace the known-good binary or switch the controller to the independent MOTOR runtime.
+Prioritize reliable UART communication and configuration across OPEN, FOC and UART, followed by motor enable/disable, finite moves, jogging, mode profile restoration and tuning. Use the [bench procedure](factory-candidate-validation.md) when checking the controller itself.
 
-Known evidence: R02 boots and calibrates; independent MOTOR 0.1.32 connects briefly then loses link. Cause of independent failure is unconfirmed; no further runtime patches to that architecture.
+See [current integration status](r02-integration-status.md) and [UART audit](uart-audit.md) for implementation details.

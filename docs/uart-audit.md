@@ -1,7 +1,5 @@
 # UART audit
 
-The Arduino bench utility is no longer included in the active project. Its previous source remains in Git history.
-
 The UART setup routine in the pinned factory source does not depend on the motor-control mode. The factory's blocking startup/calibration sequence starts UART only after normal startup; its magnet-lock path deliberately disables UART and keeps the motor disabled. That path is not changed by this audit.
 
 The new transport checks retain the original hardware initialization and serial format. Valid saved baud rates (9600, 19200, 25000, 38400, 57600 and 115200) and E0-E9 addresses are retained. Invalid stored values fall back to 115200 and E0. Baud changes made locally during startup remain deferred until normal startup; a normal running controller may reconfigure baud even if its runtime feedback state is nonzero.
