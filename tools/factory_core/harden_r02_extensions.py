@@ -87,4 +87,64 @@ def apply(root):
  assert not int.from_bytes(cutoff.ram[syms['studio_lease_ticks']-BASE:syms['studio_lease_ticks']-BASE+2],'little')
  assert not int.from_bytes(cutoff.ram[0x6dc:0x6e0],'little')
  print('PASS: native leased velocity/jog, bounded raw torque admission, conflicting-write rejection, calibration knot read and actual gate shutdown.')''')
+ # Retain two existing native callback boundaries for complete sweep tests.
+ r('tools/test_sysinfo.py'," print('PASS: remote calibration queues the native foreground sweep, blocks conflicting commands, cancels before start and never releases ordinary output inhibit.')", """ print('PASS: remote calibration queues the native foreground sweep, blocks conflicting commands, cancels before start and never releases ordinary output inhibit.')
+ # Execute the actual compiled calibration entry, native phase stepping,
+ # averaging and restoration. Script only the encoder mean at the
+ # original sampling boundary and intercept the flash commit boundary.
+ # The native generator/flash primitives have their own compiled checks.
+ def sweep_case(geometry,direction,offset,remote,cancel_at=None,duplicate=False):
+  ram=bytearray(8192)
+  put(ram,0x5e8,geometry,2);put(ram,0x72c,32,2);put(ram,0x5f0,538,2)
+  ram[0x735]=1;ram[0x737]=1
+  ram[owner]=ram[latch]=int(remote);ram[cs]=2 if remote else 0
+  ram[busy]=1
+  forward=[(offset+direction*(i*16384//200))%16384 for i in range(200)]
+  reverse=[(forward[i]+2)%16384 for i in range(199,-1,-1)]
+  if duplicate:forward[1]=forward[0];reverse[-2]=reverse[-1]
+  samples=forward+reverse
+  phase=[];commits=[];sample_count=[0]
+  def mean(v):
+   assert v.r[0]==102 and sample_count[0]<400
+   assert v.ram[0x72c:0x72e]==bytes((16,0))
+   v.r[0]=samples[sample_count[0]];sample_count[0]+=1
+   if sample_count[0]==cancel_at:
+    v.ram[cs]=3;v.ram[latch]=1
+    for a0 in gates:v.mmio[a0]=0
+  def delay(v):
+   if v.r[0]==50:
+    phase.append(int.from_bytes(v.ram[0x600:0x604],'little'))
+    assert int.from_bytes(v.ram[0x6c2:0x6c4],'little')==phase[-1]&1023
+    assert int.from_bytes(v.ram[0x6d8:0x6dc],'little')==3000
+  def commit(v):
+   assert all(not(v.mmio.get(a0,0)&0x1000) for a0 in gates)
+   commits.append([int.from_bytes(v.ram[0x748+2*i:0x74a+2*i],'little') for i in range(200)])
+  cb={addr('encoder_trimmed_mean'):('encoder mean',mean),
+      addr('factory_delay_ms'):('delay',delay),
+      addr('calibration_record_bounds'):('commit',commit),
+      addr('display_three_lines'):('display',lambda v:None),
+      addr('fault_indicator_write'):('fault',lambda v:None),
+      addr('factory_resume_control'):('resume',lambda v:None)}
+  vm=FaultVM(flash,ins,ram,{},callbacks=cb)
+  vm.r[0]=255;vm.execute(addr('factory_calibrate'),limit=500000)
+  assert vm.ram[0x72c:0x72e]==bytes((32,0)) and vm.ram[0x5f0:0x5f2]==bytes((26,2))
+  assert not vm.ram[0x5e2] and all(not(vm.mmio.get(a0,0)&0x1000) for a0 in gates)
+  if cancel_at is not None or duplicate:
+   assert vm.r[0]==0 and not commits
+   assert vm.ram[syms['studio_cal_fault']-BASE]==1
+   if cancel_at is not None:assert sample_count[0]==cancel_at
+  else:
+   assert vm.r[0]==1 and sample_count[0]==400
+   assert commits==[[(x+1)%16384 for x in forward]]
+   steps=200*(4 if geometry==50 else 2)
+   assert phase==[i*128 for i in range(1,steps+1)]+[i*128 for i in range(steps-1,-1,-1)]
+   assert int.from_bytes(vm.ram[syms['studio_cal_progress']-BASE:syms['studio_cal_progress']-BASE+2],'little')==400
+  assert vm.ram[latch]==int(remote)
+ for geometry in (25,50):
+  for direction in (-1,1):
+   for remote in (False,True):sweep_case(geometry,direction,16380,remote)
+ sweep_case(50,1,16380,True,cancel_at=17)
+ sweep_case(25,-1,1234,True,cancel_at=217)
+ sweep_case(50,1,1234,True,duplicate=True)
+ print('PASS: complete native local/remote calibration phase order, 400 scripted samples, wrap averaging, settings restoration and precommit cancellation.')""")
 if __name__=='__main__':apply(Path(sys.argv[1]))
