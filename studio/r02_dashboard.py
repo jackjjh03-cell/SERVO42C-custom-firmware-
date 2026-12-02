@@ -34,10 +34,9 @@ def open_r02(device):
 
 
 def read_snapshot(client,full=False):
+    if getattr(client,"abi",None) is None:client.identify()
     if getattr(client,"abi",None)!=0x00010004:
-        client.identify()
-        if getattr(client,"abi",None)!=0x00010004:
-            raise IOError("Native R02 ABI 4 required; reported {}".format(getattr(client,"abi",None)))
+        raise IOError("Native R02 ABI 4 required; reported {}".format(getattr(client,"abi",None)))
     ext=native.read_extension(client)
     # During the original blocking foreground calibration, never present the
     # temporary gains/mode or ordinary enable state as a synchronized report.
