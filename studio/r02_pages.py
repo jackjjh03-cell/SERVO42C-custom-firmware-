@@ -239,7 +239,7 @@ class NativePages:
         ttk.Button(trace,text="Back to dashboard",command=lambda:self.navigate("Dashboard")).pack(anchor="w")
         tune=self.frames["PID tuning"]
         ttk.Label(tune,text="Native PID tuning (Q9)",style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(tune,text="Bounded forward/reverse trials of the factory position loop. Temporary gains roll back on Disable. Recommended gains are not saved automatically.",wraplength=650).pack(anchor="w",pady=8)
+        ttk.Label(tune,text="Compare small individual Kp/Ki/Kd changes with repeated forward/reverse trials. The baseline and any promising candidate are repeated. Temporary gains roll back on Disable; nothing is saved automatically. Quiet is an effort proxy.",wraplength=650).pack(anchor="w",pady=8)
         self.objective=tk.StringVar(value=PROFILES[1]);ttk.Combobox(tune,textvariable=self.objective,values=PROFILES,state="readonly").pack(anchor="w")
         self.tune=self.button(tune,"Run bounded trials",self.start_tune,True)
         self.button(tune,"Cancel / Disable",session.disable)
@@ -511,7 +511,8 @@ class NativePages:
         self.details.set("PC inhibit: {} | Storage fault: {} | Calibration fault: {}".format(result["inhibit"],result["storage"],result["calibration"]))
         if kind=="PID trial":
             report=result["action_value"];self.recommendation=report["recommended"]["gains"]
-            self.trial_info.set("Baseline: {}\nRecommended native gains: {}\nTrials: {}".format(report["baseline"],self.recommendation,report["trials"]))
+            rows=["{}  |  score {:.4g}".format(tuple(t["gains"]),t["score"]) for t in report["trials"]]
+            self.trial_info.set("{}\nOriginal gains restored.\nBaseline: {}\nRecommended: {}\n{} trial pairs; lower score is better.\n{}".format(report["reason"],report["baseline"],self.recommendation,len(rows),"\n".join(rows)))
     def planned_jog_values(self):
         from decimal import Decimal,InvalidOperation
         try:distance=Decimal(self.jog_distance.get())
@@ -839,7 +840,10 @@ class NativePages:
         except OSError as exc:self.a.message.set(str(exc))
     def start_tune(self):
         objective=self.objective.get()
-        self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress),"Run bounded 10-degree forward/reverse trials? Confirm unloaded motor, appropriate current, clearance and independent cutoff. Disable cancels.",True)
+        if self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress),"Run up to nine pairs of 10-degree forward/reverse trials (18 moves)? Confirm unloaded and secured motor, appropriate current-limited supply, clearance and independent cutoff. Disable cancels. Gains are restored, not saved.",True):
+            self.recommendation=None
+            self.trial_info.set("Running bounded tuning trials; original gains will be restored.")
+            self.s.controls()
     def use_gains(self):
         if self.recommendation and self.s.live and self.s.live["data"][0]==2 and self.baseline is not None:
             # The completed tuning operation already supplies a full

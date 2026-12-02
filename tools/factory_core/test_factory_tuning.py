@@ -27,9 +27,44 @@ def response(c,angle,cancel):
 class Tuning(unittest.TestCase):
     def test_bounded_trials_and_rollback(self):
         c=Fake();r=run_trials(c,"Balanced",threading.Event(),response)
-        self.assertEqual(c.moves,[10,-10]*3)
-        self.assertEqual(r["recommended"]["gains"],candidates(c.saved)[2])
+        self.assertEqual(len(candidates(c.saved)),7)
+        self.assertEqual(c.moves,[10,-10]*9)
+        self.assertEqual(r["recommended"]["gains"],(1842,1,1638))
+        self.assertIn("confirmed",r["reason"])
+        self.assertEqual(r["trials"][-1]["gains"],r["recommended"]["gains"])
         self.assertEqual(c.gains,c.saved);self.assertFalse(c.enabled or c.active)
+    def test_independent_candidates_and_zero_terms(self):
+        base=(1638,1,1638)
+        for item in candidates(base)[1:]:
+            self.assertEqual(sum(a!=b for a,b in zip(base,item)),1)
+        self.assertEqual(candidates((1,0,0)),((1,0,0),(2,0,0)))
+        self.assertEqual(candidates((65535,0,0))[-1],(57344,0,0))
+    def test_worst_direction_and_repeat_guard(self):
+        c=Fake()
+        def unbalanced(c,angle,event):
+            m=response(c,angle,event)
+            if c.gains!=c.saved and angle<0:m["rms_error"]=500
+            return m
+        r=run_trials(c,"Balanced",threading.Event(),unbalanced)
+        self.assertEqual(r["recommended"]["gains"],c.saved)
+        self.assertEqual(len(r["trials"]),8)
+        c=Fake()
+        def changing(c,angle,event):
+            m=response(c,angle,event)
+            if c.gains==c.saved and len(c.moves)>14:m["rms_error"]=500
+            return m
+        r=run_trials(c,"Balanced",threading.Event(),changing)
+        self.assertEqual(r["recommended"]["gains"],c.saved)
+        self.assertIn("Baseline response changed",r["reason"])
+    def test_return_drift_aborts(self):
+        c=Fake()
+        def drift(c,angle,event):
+            m=response(c,angle,event)
+            if angle<0:c.data[38]=500
+            return m
+        with self.assertRaisesRegex(RuntimeError,"starting position"):
+            run_trials(c,"Balanced",threading.Event(),drift)
+        self.assertEqual(c.moves,[10,-10]);self.assertFalse(c.enabled or c.active)
     def test_fault_never_reverses_or_retries(self):
         c=Fake()
         def fail(c,angle,cancel):

@@ -555,14 +555,14 @@ def gui(c, parent=None, on_close=None):
     tune_profile=tk.StringVar(value="Balanced")
     tune_result=tk.StringVar(value="Awaiting controller capability and disabled output.")
     ttk.Label(tune_tab,text="Automatic PID trials",font=("TkDefaultFont",14,"bold")).pack(anchor="w",pady=4)
-    ttk.Label(tune_tab,text="Compares up to three bounded gain sets around the existing PID. Each trial rotates 10° forward and back at low native speed. Temporary gains revert on Disable; no automatic flash writes. Ki is unchanged.",wraplength=690).pack(anchor="w",pady=6)
+    ttk.Label(tune_tab,text="Compares one gain at a time around the existing PID, repeats the baseline and a promising candidate. Up to nine forward/reverse pairs of 10° at low native speed. Temporary gains revert on Disable; no automatic flash writes.",wraplength=690).pack(anchor="w",pady=6)
     ttk.Combobox(tune_tab,textvariable=tune_profile,values=PROFILES,state="readonly",width=25).pack(anchor="w")
     ttk.Label(tune_tab,textvariable=tune_result,wraplength=690).pack(anchor="w",pady=8)
     recommendation=None
     def start_tune():
         nonlocal recommendation
         if not healthy or not tune_ready or pending is not None:return
-        if not messagebox.askyesno("Automatic PID trial","Uncouple and secure the motor, leave clearance, use current-limited power and an independent cutoff. Run up to six short movements? This does not save gains."):return
+        if not messagebox.askyesno("Automatic PID trial","Uncouple and secure the motor, leave clearance, use current-limited power and an independent cutoff. Run up to eighteen short movements? This does not save gains."):return
         tune_cancel.clear();recommendation=None
         objective=tune_profile.get()
         tune_result.set("Running bounded temporary trials. Disable cancels; use independent cutoff for immediate stop.")
@@ -573,7 +573,7 @@ def gui(c, parent=None, on_close=None):
             nonlocal recommendation
             value,full=result;display_full(full)
             recommendation=value["recommended"]["gains"]
-            tune_result.set("Trials complete; original gains restored. Recommended Kp/Ki/Kd: {}. Review and explicitly apply via Motor setup.".format(recommendation))
+            tune_result.set("{}; original gains restored. Recommended Kp/Ki/Kd: {}. Review and explicitly apply via Motor setup.".format(value["reason"],recommendation))
         submit(work,done,"Running PID trials…")
     def use_recommendation():
         if recommendation is None:return

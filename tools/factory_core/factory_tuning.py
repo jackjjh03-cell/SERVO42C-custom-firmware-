@@ -14,19 +14,36 @@ def candidates(gains):
     if len(gains)!=3 or any(type(v) is not int or not 0<=v<=65535 for v in gains) or not gains[0]:
         raise ValueError("Need valid nonzero factory Kp and native PID gains")
     kp,ki,kd=gains
-    # Small perturbations from known gains. Leave integral gain unchanged.
-    return tuple(dict.fromkeys((tuple(gains),
-        (max(1,kp-kp//8),ki,max(0,kd-kd//8)),
-        (min(65535,kp+kp//8),ki,min(65535,kd+kd//8)))))
+    # One axis at a time; a zero gain remains disabled.
+    options=[tuple(gains)]
+    for axis,value in enumerate(gains):
+        if not value:continue
+        step=max(1,value//8)
+        for direction in (-1,1):
+            draft=list(gains)
+            draft[axis]=min(65535,max(1 if axis==0 else 0,value+direction*step))
+            if tuple(draft) not in options:options.append(tuple(draft))
+    return tuple(options)
+
+def score(metrics,profile):
+    if profile not in PROFILES:raise ValueError("Unknown tuning objective")
+    values=[metrics[k] for k in ("rms_error","overshoot","settle_s","rms_demand")]
+    if any(not math.isfinite(x) or x<0 for x in values):
+        raise ValueError("Invalid measured trial metrics")
+    return sum(w*x for w,x in zip(WEIGHTS[PROFILES.index(profile)],
+        (values[0]/256,values[1]/256,values[2],values[3]/4000)))
+
+def trial_score(t,profile):
+    return max(score(t.get("forward",t["metrics"]),profile),
+               score(t.get("reverse",t["metrics"]),profile))
 
 def choose(trials,profile):
     if profile not in PROFILES or not trials:raise ValueError("No eligible PID trials")
-    weights=WEIGHTS[PROFILES.index(profile)]
-    def score(t):
-        m=t["metrics"]
-        return sum(w*x for w,x in zip(weights,(m["rms_error"]/256,m["overshoot"]/256,
-            m["settle_s"],m["rms_demand"]/4000)))
-    return min(trials,key=score)
+    return min(trials,key=lambda t:trial_score(t,profile))
+
+def consistent(a,b,profile):
+    x,y=trial_score(a,profile),trial_score(b,profile)
+    return abs(x-y)<=max(.02,.20*max(x,y))
 
 def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
     if cancel.is_set():raise RuntimeError("Tuning cancelled")
@@ -76,30 +93,62 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
     data=c.report()
     if any(data[i]!=v for i,v in ((7,1),(19,65535),(24,0),(25,0),(26,0),(34,0),(35,1),(36,1),(37,1),(39,0))):
         raise ValueError("Need an idle, protected and calibrated motor with no fault")
-    if not 0<data[4]<=2400 or not 0<data[13]<=1200:
-        raise ValueError("Need a verified nonzero current and PWM command")
+    if not 0<=data[4]<=2400 or not 0<data[13]<=1200:
+        raise ValueError("Need a valid stored OPEN Ma setting and nonzero PWM command")
     baseline=tuple(data[i] for i in (21,22,23))
     trials=[]
     options=list(candidates(baseline))
-    for index,gains in enumerate(options):
-        if progress:progress("PID trial "+str(index+1),index,len(options))
+    max_trials=len(options)+2
+    reference=None
+    def run_one(gains):
+        nonlocal reference
+        index=len(trials)
+        if progress:progress("PID trial "+str(index+1),index,max_trials)
         if cancel.is_set():raise RuntimeError("Tuning cancelled")
         try:
             c.stage_trial_gains(gains)
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             if not c.release_inhibit(cancel):raise RuntimeError("Trial enable not confirmed")
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
+            origin=c.query(38)
+            if reference is None:reference=origin
+            if abs(signed32(origin-reference))>364:
+                raise RuntimeError("Starting position drifted; no additional test movement")
             forward=measure_move(c,10,cancel)
             if cancel.is_set():raise RuntimeError("Tuning cancelled")
             reverse=measure_move(c,-10,cancel)
+            if cancel.is_set():raise RuntimeError("Tuning cancelled")
+            if abs(signed32(c.query(38)-origin))>364:
+                raise RuntimeError("Trial did not return to its starting position")
             if tuple(c.query(i) for i in (21,22,23))!=gains:
                 raise RuntimeError("PID gains changed during trial")
-            trials.append({"gains":gains,"metrics":{k:(forward[k]+reverse[k])/2 for k in forward}})
+            trial={"gains":gains,"metrics":{k:(forward[k]+reverse[k])/2 for k in forward},
+                   "forward":forward,"reverse":reverse}
+            trial["score"]=trial_score(trial,profile)
+            trials.append(trial)
         finally:
-            # Never return to origin or retry a failed motion. Disable and
-            # restore original gains even after a failed or cancelled trial.
             c.inhibit()
             if c.trial_active() or tuple(c.query(i) for i in (21,22,23))!=baseline:
                 raise IOError("Original gain rollback not confirmed; inspect controller")
-        if progress:progress("PID trial restored",index+1,len(options))
-    return {"baseline":baseline,"trials":trials,"recommended":choose(trials,profile)}
+        if progress:progress("PID trial restored",len(trials),max_trials)
+        return trial
+    for gains in options:run_one(gains)
+    initial=trials[0]
+    baseline_repeat=run_one(baseline)
+    recommendation=initial
+    reason="No repeatable improvement over the existing gains"
+    best=choose(trials[1:len(options)] or [initial],profile)
+    if not consistent(initial,baseline_repeat,profile):
+        reason="Baseline response changed; keep original gains and investigate"
+    elif best["gains"]!=baseline:
+        baseline_score=min(initial["score"],baseline_repeat["score"])
+        margin=max(.02,.05*baseline_score)
+        if best["score"]<=baseline_score-margin:
+            repeated=run_one(best["gains"])
+            if consistent(best,repeated,profile) and repeated["score"]<=baseline_score-margin:
+                recommendation=best
+                reason="Improvement confirmed on repeat forward/reverse trials"
+            else:reason="Candidate improvement did not repeat; keep original gains"
+    if progress:progress("PID trials complete",max_trials,max_trials)
+    return {"baseline":baseline,"trials":trials,"recommended":recommendation,
+            "reason":reason,"objective":profile}
