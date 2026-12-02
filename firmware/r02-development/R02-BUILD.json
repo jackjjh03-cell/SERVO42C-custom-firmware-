@@ -1,0 +1,15 @@
+{
+  "source_repository": "jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation",
+  "upstream_commit": "8b8e51611a0a497b6cec638fbcdfb0de16a47391",
+  "integration_commit": "3241a6e9ff42f43422a2dc6fe36f66fc0c77be85",
+  "application_sha256": "d8a4c499ad4cb4bd2e4fba3cb0c7eee4dcdc29ec7c57cad881c8181620a7d209",
+  "hex_sha256": "91e727bae4beb8684cfb58c183621a993f6ab7803e530c5dcbb9c635fd86900f",
+  "application_extent": 31060,
+  "application_limit": 31232,
+  "reserved_start": 31232,
+  "status": "Factory-derived R02 candidate; physical motor operation unverified",
+  "trajectory_profiles": true,
+  "travel_limits": false,
+  "compiler_configuration": "boundary-lto",
+  "control_model_parity": true
+}
