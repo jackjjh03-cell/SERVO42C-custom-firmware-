@@ -1,7 +1,7 @@
 {
   "source_repository": "jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation",
   "upstream_commit": "8b8e51611a0a497b6cec638fbcdfb0de16a47391",
-  "integration_commit": "e1a853ce93b47b160bfd3a6f7196b8f0cd277ed5",
+  "integration_commit": "de6c4f01c6f75c714ac6858305d96c7ec8d28fca",
   "application_sha256": "e0d6022c81a340c1f810b1881931d4048c87b055df53a9ec5231744bdbb89c0a",
   "hex_sha256": "ff7277664886b349f3267e0b827e31126cc23fe1262c9747bdd4dd7f1ed08b06",
   "application_extent": 31036,
@@ -13,5 +13,15 @@
   "compiler_configuration": "boundary-lto",
   "control_model_parity": true,
   "independent_ramps": true,
+  "resources": {
+    "flash_free_bytes": 196,
+    "stack_reserved_bytes": 2880,
+    "legacy_workspace_bytes": 2644,
+    "extra_data_bytes": 0,
+    "extra_bss_bytes": 100,
+    "sine_table_ram_bytes": 2560,
+    "ram_after_globals_bytes": 8,
+    "stack_high_water_measured": false
+  },
   "factory_application_sha256": "1a64209c9cb46679f78628b8eb82cddcb5ef78972b9f6699a9b41aeb12610595"
 }
