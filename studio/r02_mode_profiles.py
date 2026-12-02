@@ -135,13 +135,17 @@ def apply_mode(client,target,values,baseline,cancel,progress=None):
     if active!=target:raise ValueError("Active controller mode changed")
     if current!=baseline:raise ValueError("Mode settings changed; reload")
     changed=[(key,value) for key,value in values.items() if current[key]!=value]
+    expected=dict(current)
     for i,(key,value) in enumerate(changed):
         if cancel.is_set():raise ValueError("Mode profile cancelled; output remains disabled")
         if progress:progress("Writing "+key,i,len(changed))
-        if client.query(0)!=target:raise ValueError("Active controller mode changed during profile apply")
+        active,actual=read_active_mode(client,cancel)
+        if active!=target:raise ValueError("Active controller mode changed during profile apply")
+        if actual!=expected:raise ValueError("Native profile settings changed during apply; reload")
         if cancel.is_set():raise ValueError("Mode profile cancelled; output remains disabled")
         if key in SETTINGS:client.write_setting(key,value)
         else:client.write_tuning(key,value)
+        expected[key]=value
         if progress:progress("Verified "+key,i+1,len(changed))
     if progress:progress("Reading complete profile")
     if cancel.is_set():raise ValueError("Mode profile cancelled after write; reload settings")

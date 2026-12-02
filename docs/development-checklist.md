@@ -52,3 +52,5 @@ Reduced mode profile verification to only the active mode and its six settings, 
 Motion admission checks cancel between serial requests before transmitting a profile/lease/move. Optional readback failures during a known active owned finite move request inhibit, just like leased motion. Automatic inhibit is one attempt per active episode; independent cutoff remains required when unconfirmed. Regression pending.
 
 Absolute positioning now calculates the nearest representable pulse count using the factory integer scale, fresh encoder readback and wrap-safe local coordinates. It rechecks geometry at dispatch and sends no movement when the target is within pulse resolution. Relative factory command encoding is unchanged (regression pending).
+
+System and mode profile applies check the complete relevant settings group before each persistent write, reject concurrent controller-side changes instead of overwriting them, and report verified system writes after a partial failure. No firmware command or callback changed. Regression pending.

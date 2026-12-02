@@ -215,6 +215,31 @@ class Test(unittest.TestCase):
         c.data[7]=1;baseline=system_values(c.data);draft=dict(baseline);draft["Protection (1=on)"]=0
         with self.assertRaises(ValueError):c.apply_system_settings(draft,baseline)
         self.assertEqual(c.writes,[(0x85,[2])])
+    def test_system_batch_external_change_and_cancellation(self):
+        class Change(Fake):
+            def write_setting(self,name,value):
+                result=super().write_setting(name,value)
+                self.data[5]=1
+                return result
+        c=Change();c.data[7]=1
+        base=system_values(c.data);draft=dict(base)
+        draft["Microsteps (1–256)"]=32
+        draft["EN (0=L, 1=H, 2=Hold)"]=2
+        with self.assertRaisesRegex(IOError,"Verified before failure: Microsteps"):
+            c.apply_system_settings(draft,base)
+        self.assertEqual(c.writes,[(0x84,[32])])
+        self.assertEqual(c.data[6],0)
+        c=Fake();c.data[7]=1;base=system_values(c.data);draft=dict(base)
+        draft["Microsteps (1–256)"]=32
+        cancel=threading.Event();original=c.query
+        def interrupted(i):
+            value=original(i)
+            if i==3:cancel.set()
+            return value
+        c.query=interrupted
+        with self.assertRaisesRegex(ValueError,"cancelled"):
+            c.apply_system_settings(draft,base,cancel)
+        self.assertEqual(c.writes,[])
     def test_configuration_cancel_between_writes(self):
         cancel=threading.Event()
         class Cancelling(Fake):

@@ -65,7 +65,7 @@ def validate_system(values,baseline):
         lo,hi=SETTINGS[key][1:3]
         # Keep an already-disabled factory setting unchanged; do not permit
         # Studio to turn protection off or silently enable it during edits.
-        if key.startswith("Protection") and value==0 and baseline.get(key)==0:continue
+        if type(value) is int and key.startswith("Protection") and value==0 and baseline.get(key)==0:continue
         if type(value) is not int or not lo<=value<=hi:raise ValueError("Invalid value for "+key)
     return dict(values)
 
@@ -429,20 +429,36 @@ class FactoryClient:
         raise IOError("Drive disable not confirmed; use independent hardware stop.")
     def apply_system_settings(self,draft,baseline,cancel=None,progress=None):
         draft=validate_system(draft,baseline)
+        def check():
+            if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled; reload")
         def read():
-            return system_values({SETTINGS[key][3]:self.query(SETTINGS[key][3]) for key in SYSTEM_SETTINGS})
-        if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled")
+            raw={}
+            for key in SYSTEM_SETTINGS:
+                check();field=SETTINGS[key][3];raw[field]=self.query(field)
+            check()
+            return system_values(raw)
+        check()
         self.disabled()
+        mode=self.query(0)
         if read()!=baseline:raise ValueError("System settings changed on controller; read current values")
         changed=[(key,value) for key,value in draft.items() if value!=baseline[key]]
-        for i,(key,value) in enumerate(changed):
-            if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled; reload")
-            if progress:progress("Writing "+key,i,len(changed))
-            self.write_setting(key,value)
-            if progress:progress("Verified "+key,i+1,len(changed))
-        if progress:progress("Reading system settings")
-        self.disabled()
-        if read()!=draft:raise IOError("System settings readback differs; reload")
+        expected=dict(baseline);verified=[]
+        try:
+            for i,(key,value) in enumerate(changed):
+                check()
+                if self.query(0)!=mode or read()!=expected:
+                    raise ValueError("Controller settings changed during apply")
+                check()
+                if progress:progress("Writing "+key,i,len(changed))
+                self.write_setting(key,value)
+                verified.append(key);expected[key]=value
+                if progress:progress("Verified "+key,i+1,len(changed))
+            check()
+            if progress:progress("Reading system settings")
+            self.disabled()
+            if self.query(0)!=mode or read()!=draft:raise IOError("System settings readback differs; reload")
+        except (ValueError,OSError) as exc:
+            raise IOError("Verified before failure: {}. Reload controller settings; no automatic retry. {}".format(", ".join(verified) or "none",exc)) from exc
         return draft
 
     def apply_configuration(self,draft,baseline,cancel=None):

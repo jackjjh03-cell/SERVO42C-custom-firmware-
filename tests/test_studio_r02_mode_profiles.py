@@ -139,3 +139,16 @@ class TestModes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"mode changed"):
             m.apply_mode(c,1,desired,original,Event())
         self.assertEqual(c.data[22],1)
+
+    def test_profile_stops_if_another_value_changes_between_writes(self):
+        c=Fake();original=m.capture(configuration_values(c.data))
+        desired=dict(original);desired["Kp raw"]=2000;desired["Ki raw"]=10
+        write=c.write_tuning
+        def changed(key,val):
+            write(key,val);c.data[23]=1234
+        c.write_tuning=changed
+        with self.assertRaisesRegex(ValueError,"settings changed"):
+            m.apply_mode(c,1,desired,original,Event())
+        self.assertEqual(c.data[22],1)
+        self.assertEqual(c.data[23],1234)
+        self.assertEqual([call for call in c.calls if isinstance(call,tuple)],[("tuning","Kp raw",2000)])
