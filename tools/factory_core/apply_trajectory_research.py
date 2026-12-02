@@ -718,6 +718,13 @@ __attribute__((noinline)) uint32_t studio_hard_fault(void){
  print('PASS: compiled UART address/argument/checksum collision coverage for Studio commands.')
 
 """)
+        # Every SPI read uses the same transaction; do not duplicate the
+        # entire polling sequence in the status and angle callers.
+        replace(root,src+"encoder_io.c","static inline __attribute__((always_inline)) int read_pair(",
+            "static __attribute__((noinline)) int read_pair(")
+        # A slot is blank only if all 64 bytes are erased.
+        replace(root,src+"settings.c","for (unsigned i=0;i<22;i++)if",
+            "for (unsigned i=0;i<32;i++)if")
         # Timeout is not angle zero. Always release CS and inhibit closed-loop
         # output before returning to a caller that expects a numerical angle.
         p=root/(src+"encoder_io.c")
@@ -771,6 +778,27 @@ uint32_t factory_read_encoder(void) {
  assert all((spi.mmio[a0]&65535)==1200 for a0 in compares)
  spi.execute(addr('read_enable_state'));assert spi.r[0]==0
  print('PASS: actual SPI timeout deasserts CS and disables closed-loop gates, preserving OPEN operation.')
+ # The chip's two returned bytes encode a 14-bit angle. Check all
+ # byte boundary patterns, including a legitimate zero angle.
+ class EncoderVM(VM):
+  def __init__(self,*args,**kwargs):
+   super().__init__(*args,**kwargs);self.rx=[];self.tx=[]
+  def read(self,a,n):
+   if a==0x40000808:return 6
+   if a==0x4000080c:return self.rx.pop(0)
+   return super().read(a,n)
+  def write(self,a,n,v):
+   if a==0x4000080c:self.tx.append(v)
+   return super().write(a,n,v)
+ for angle in (0,1,63,64,8191,8192,16382,16383):
+  good=EncoderVM(flash,ins,bytearray(8192),{})
+  good.ram[0x735]=1
+  good.rx=[0,angle>>6,0,(angle&63)<<2]
+  good.execute(addr('factory_read_encoder'))
+  assert good.r[0]==angle and good.ram[0x620]==0 and not good.rx
+  assert good.tx==[0x83,0x55,0x84,0xa0] and good.mmio[0x40000804]==1
+ print('PASS: compiled encoder SPI success path preserves transaction order and 14-bit angle, including zero.')
+
 """)
         return
     # Calibrated travel-limit research, same volatile ownership as trajectories.
