@@ -51,8 +51,10 @@ def open_workflow(app):
         except (OSError,ValueError) as exc:status.set(str(exc));return
         status.set("External programmer opened. All programming remains manual.")
     def copy():
-        if session.backup is None:return
-        win.clipboard_clear();win.clipboard_append(str(session.hex_path.resolve()))
+        try:path=session.application_path()
+        except (OSError,ValueError) as exc:
+            status.set(str(exc));return
+        win.clipboard_clear();win.clipboard_append(str(path))
         status.set("Matched application path copied. No programming command sent.")
     bar=ttk.Frame(middle);bar.pack(fill="x",pady=3)
     ttk.Button(bar,text="Open HDSC ISP",command=launch).pack(side="left")

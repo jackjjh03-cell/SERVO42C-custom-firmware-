@@ -108,7 +108,12 @@ def read_snapshot(client,full=False,cancel=None):
         except (IOError,ValueError) as exc:calibration=None;warnings.append("Calibration fault: "+str(exc))
     else:calibration=None
     # Unknown control state remains read-only, not a lost serial connection.
-    verified=guarded and all(v in (0,1) for v in (inhibit,owner,storage,calibration))
+    # Once this controller advertised the primary native extensions, a missing
+    # extension response is an incomplete control snapshot, not a downgrade
+    # to a legacy ABI. Keep diagnostics usable without admitting movement.
+    extension_missing=bool(getattr(client,"rework",False) and ext is None)
+    if extension_missing:warnings.append("Native extension status unavailable")
+    verified=guarded and not extension_missing and all(v in (0,1) for v in (inhibit,owner,storage,calibration))
     if not verified:warnings.append("Native control status incomplete; motion and writes unavailable")
     invalid={FIELDS[i]:data[i] for i in FLAG_FIELDS if data[i] not in (0,1)}
     if data[0] not in (0,1,2):invalid["Control mode"]=data[0]
@@ -389,6 +394,14 @@ class NativeDashboard:
     def zero(self):
         if self.live is None or not self.live["inhibit"] or self.live["data"][24] or self.position is None:return
         if not messagebox.askyesno("Set local zero","Set Studio's session-relative position zero? This does not change the factory calibration or flash.",parent=self.app.root):return
+        # The confirmation dialog permits polling and fault/mode changes.
+        # Never capture a zero from an invalidated or newly enabled sample.
+        if not (self.live and self.live.get("verified") and self.live["inhibit"] and
+                not self.live["data"][24] and not self.live["data"][25] and self.position is not None and
+                self.live["data"][0] in (1,2) and not self.live["data"][34] and
+                all(self.live["data"][i]==1 for i in (35,36,37)) and not self.live["calibration"] and
+                not self.live["storage"] and self.available()):
+            self.app.message.set("Controller state changed; release and verify encoder before setting zero.");return
         self.origin=self.position;self.target=None;self.clear();self.units()
     def move(self,degrees,target=None):
         try:

@@ -87,6 +87,25 @@ class R02Tests(unittest.TestCase):
         self.assertEqual(snap["sample"][1],65536)
         self.assertIsNone(c.abi)
         self.assertTrue(all(frame[1] in (0x8d,0x30) for frame in p.writes))
+    def test_recognized_extension_loss_is_read_only(self):
+        from test_studio_r02_extensions import Client
+        c=Client()
+        self.assertTrue(read_snapshot(c)["verified"])
+        original=c.exchange
+        for failure in ("timeout","invalid signature"):
+            def changed(op,args,n):
+                if op==0x8d and args==[0xed]:
+                    if failure=="timeout":raise IOError("extension timeout")
+                    return 0xffffffff
+                return original(op,args,n)
+            c.exchange=changed
+            snap=read_snapshot(c)
+            self.assertFalse(snap["verified"])
+            self.assertIsNone(snap["extension"])
+            self.assertIn("Native extension status unavailable",snap["warnings"])
+            self.assertFalse(c.writes)
+        c.exchange=original
+        self.assertTrue(read_snapshot(c)["verified"])
     def test_bad_readback(self):
         c=Fake();c.bad=True
         self.assertFalse(read_snapshot(c)["verified"])
