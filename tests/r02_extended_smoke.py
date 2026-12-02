@@ -286,6 +286,7 @@ def main():
         c.query=interrupted
         wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         c.query=read
+        assert a.native.motion_choice.get()=="Jog", "Transient link loss discarded selected Jog mode"
         assert c.events.count("disable")==stops+1 and c.writes==before
         assert not c.motion and not c.gates
         a.dashboard_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
@@ -295,6 +296,7 @@ def main():
         c.query=lambda i:(_ for _ in ()).throw(IOError("finite optional timeout")) if i==42 else read(i)
         wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         c.query=read
+        assert a.native.motion_choice.get()=="Jog", "Partial telemetry discarded selected Jog mode"
         assert c.events.count("disable")==stops+1 and not c.motion and not c.gates
         assert a.dashboard_enable.cget("text")=="Hold motor" and not c.gates
         assert str(a.dashboard_forward.cget("state"))=="disabled"

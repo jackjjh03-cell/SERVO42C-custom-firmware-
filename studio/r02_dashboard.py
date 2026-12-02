@@ -250,7 +250,11 @@ class NativeDashboard:
         extended=bool(self.live and self.live.get("extension"))
         move=ready and calibrated and selected>=2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"] and (not extended or self.live["extension"]["gates"]==3)
         a.mode_picker.configure(values=MODE_LABELS,state="readonly" if disabled else "disabled")
-        if not extended and self.motion_choice.get()!="Position":self.motion_choice.set("Position");selected=self.selected_motion()
+        # A failed/partial read is not proof that trajectory support is absent.
+        # Retain the user\'s motion selection across link recovery; controls
+        # remain blocked until fresh native readiness is verified.
+        if self.live and self.live.get("verified") and not self.live.get("warnings") and not extended and self.motion_choice.get()!="Position":
+            self.motion_choice.set("Position");selected=self.selected_motion()
         if selected>=2:
             if not self.motion_selector.winfo_manager():self.motion_selector.pack(fill="x",pady=3,before=a.dashboard_stop.master)
             self.motion_picker.configure(values=MOTION_LABELS if extended else MOTION_LABELS[:1],state="readonly" if online and not self.hold_active and not d.get(25) else "disabled")
