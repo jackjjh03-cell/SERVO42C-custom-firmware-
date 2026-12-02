@@ -274,7 +274,11 @@ class NativeDashboard:
         # remain blocked until fresh native readiness is verified.
         if self.live and self.live.get("verified") and not self.live.get("warnings") and not extended and self.motion_choice.get()!="Position":
             self.motion_choice.set("Position");selected=self.selected_motion()
-        if selected>=2:
+        # Visibility is separate from mode selection: selecting UART does not
+        # make the physical controller a UART controller until readback agrees.
+        uart_visible=bool(self.live and self.live.get("verified") and d.get(0)==2 and selected>=2)
+        visible_motion=selected if uart_visible else -1
+        if uart_visible:
             if not self.motion_selector.winfo_manager():self.motion_selector.pack(fill="x",pady=3,before=a.dashboard_stop.master)
             self.motion_picker.configure(values=MOTION_LABELS if extended else MOTION_LABELS[:1],state="readonly" if online and not self.hold_active and not d.get(25) else "disabled")
         else:self.motion_selector.pack_forget()
@@ -292,14 +296,19 @@ class NativeDashboard:
         else:
             a.dashboard_enable.configure(text="Hold motor" if selected>=2 else "Enable motor",state="normal" if can_hold else "disabled")
         input_error=self.pages.motion_input_error(selected) if move else ""
-        for b in (a.dashboard_forward,a.dashboard_reverse):b.configure(state="normal" if move and not input_error and (selected<3 or extended) else "disabled")
+        for b in (a.dashboard_forward,a.dashboard_reverse):
+            b.configure(state="normal" if uart_visible and move and not input_error and (selected<3 or extended) else "disabled")
+            if uart_visible:b.grid()
+            else:b.grid_remove()
+        # STOP is independent of the UART panel and must remain accessible.
+        a.dashboard_stop.grid_configure(column=2 if uart_visible else 0,columnspan=1 if uart_visible else 3)
         a.zero_button.configure(state="normal" if disabled and calibrated and self.position is not None else "disabled")
         for mode,panel in a.motion_panels.items():
-            if selected==2 and mode==1:panel.grid()
+            if visible_motion==2 and mode==1:panel.grid()
             else:panel.grid_remove()
         for mode,buttons in a.motion_buttons.items():
             for b in buttons:b.configure(state="normal" if move and mode==1 and self.origin is not None and self.position is not None else "disabled")
-        if selected==2:
+        if visible_motion==2:
             if not a.increment_row.winfo_manager():a.increment_row.pack(fill="x",pady=(0,5),before=a.motion_panels[1].master)
             a.increment_picker.configure(values=(("Hold",) if extended else ())+ ("1","5","10","25","50","100","200"),state="readonly" if selected==2 and online and not d.get(25) else "disabled")
             if a.step_increment.get()=="Hold" and not extended:a.step_increment.set("10")
@@ -325,7 +334,9 @@ class NativeDashboard:
         if selected==4 and self.pages.jog_kind.get()=="Planned distance":
             a.dashboard_hint.set(hint+" Planned jog: each direction click runs one finite move using the selected distance, speed and curve.")
         else:a.dashboard_hint.set(hint+" "+hints[selected])
-        self.pages.native_motion_controls(selected,extended,move)
+        if not uart_visible and self.pages.planner.frame.winfo_manager():
+            self.pages.planner.frame.pack_forget();self.pages.planner_button.configure(text="Motion planner")
+        self.pages.native_motion_controls(visible_motion,extended,move and uart_visible)
         self.pages.controls(online,disabled,ready)
     def action(self,kind,fn,confirm=None,full=False):
         a=self.app
@@ -437,7 +448,7 @@ class NativeDashboard:
         self.action("Move",work)
     def move_steps(self,direction):
         selected=self.selected_motion()
-        if selected<2:return
+        if selected<2 or not self.live or not self.live.get("verified") or self.live["data"].get(0)!=2:return
         error=self.pages.motion_input_error(selected)
         if error:self.app.message.set(error);return
         if selected==4 and self.pages.jog_kind.get()=="Planned distance":
@@ -458,7 +469,7 @@ class NativeDashboard:
     def hold_press(self,direction):
         a=self.app
         if a.mode_choice.get()!=MODE_LABELS[2] or self.motion_choice.get()!="Position" or a.step_increment.get()!='Hold':return None
-        if self.hold_active or not self.ready():return 'break'
+        if self.hold_active or not self.ready() or self.live['data'].get(0)!=2:return 'break'
         self.hold_active=True
         if not self.start_leased(3,direction,hold=True):self.hold_active=False
         return 'break'
