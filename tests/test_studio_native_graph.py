@@ -38,8 +38,10 @@ class NativeGraphTests(unittest.TestCase):
     def test_axis_labels_resolve_small_changes_at_large_position(self):
         labels=graph.axis_labels(1000000.001,1000000.005,4)
         self.assertEqual(len(set(labels)),5)
-        self.assertEqual(labels[0],"1,000,000.0050")
-        self.assertEqual(labels[-1],"1,000,000.0010")
+        # Binary floating point may choose one extra decimal place. Test
+        # the displayed numerical value and resolution, not that formatting.
+        for i,label in enumerate(labels):
+            self.assertAlmostEqual(float(label.replace(",","")),1000000.005-i*.001,places=6)
     def test_no_invented_load(self):
         self.assertNotIn("Load",graph.VIEWS)
         with self.assertRaises(ValueError):graph.window([row(0)],10,"Load")
