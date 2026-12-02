@@ -45,3 +45,7 @@ Baseline `0d830e135b2df0add1b6449ec06078403eed02b8`. No firmware source changes.
 ### Motion input admission
 
 Baseline `927a3aea64f6a3175fbcdf8b5c522c05fb497f58`. Local Dashboard validation checks native limits and geometry-dependent pulse quantization before jog dispatch. Invalid inputs disable direction buttons immediately; the serial worker still independently validates the native request before sending it. Regression covers zero-pulse distance and out-of-range speed, with no UART writes. No firmware source changed. Hardware-dependent operating limits remain to be established.
+
+### Named native motion presets
+
+Baseline `5906e5ea9a9a97d0a67147dfd77af6ff0c9f60b7`. PC-only atomic JSON library, validated against native curve/rate/ramp/distance fields; selecting a preset never writes UART. Connected geometry and quantization are rechecked on Apply, and serial admission remains unchanged. Invalid files are not silently overwritten. Added persistence/validation tests and GUI save/load regression. No firmware or native motor-control changes.

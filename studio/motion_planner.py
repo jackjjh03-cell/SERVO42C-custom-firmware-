@@ -1,6 +1,7 @@
 """Inline Dashboard motion planner; calculations remain PC-side."""
 import tkinter as tk
-from tkinter import ttk,filedialog,messagebox
+from tkinter import ttk,filedialog,messagebox,simpledialog
+from . import motion_presets
 from .motion_plan import CURVES,DESIGN_CURVES,native_plan,design_plan,parse_control,export_preview
 
 class MotionPlanner:
@@ -24,6 +25,20 @@ class MotionPlanner:
         self.native_rate=tk.IntVar(value=int(pages.speed.get()))
         self.native_ramp=tk.IntVar(value=int(pages.ramp.get()))
         self.native_curve=tk.StringVar(value=pages.curve.get())
+        self.preset_path=self.a.preferences_path.with_name("motion-presets.json")
+        self.preset_error=None
+        try:self.presets=motion_presets.load(self.preset_path)
+        except (OSError,ValueError) as exc:self.presets={};self.preset_error=str(exc)
+        preset_row=ttk.Frame(self.native_box);preset_row.pack(fill="x",pady=(0,4))
+        ttk.Label(preset_row,text="Motion preset").pack(side="left")
+        self.preset_name=tk.StringVar(value="")
+        self.preset_picker=ttk.Combobox(preset_row,textvariable=self.preset_name,values=tuple(sorted(self.presets)),state="readonly",width=16)
+        self.preset_picker.pack(side="left",padx=4);self.preset_picker.bind("<<ComboboxSelected>>",lambda _:self.load_preset())
+        ttk.Button(preset_row,text="Defaults",command=self.default_preset).pack(side="left")
+        ttk.Button(preset_row,text="Save as",command=self.save_preset).pack(side="left",padx=3)
+        ttk.Button(preset_row,text="Delete",command=self.delete_preset).pack(side="left")
+        self.preset_note=tk.StringVar(value="Saved locally; select then Apply to motion / jog." if not self.preset_error else "Preset file not loaded: "+self.preset_error)
+        ttk.Label(self.native_box,textvariable=self.preset_note,wraplength=560).pack(anchor="w")
         row=ttk.Frame(self.native_box);row.pack(fill="x")
         ttk.Label(row,text="Curve").pack(side="left")
         pick=ttk.Combobox(row,textvariable=self.native_curve,values=CURVES,state="readonly",width=14)
@@ -57,6 +72,42 @@ class MotionPlanner:
         self.export_button.pack(side="left",padx=6)
         ttk.Button(actions,text="Close planner",command=self.pages.hide_planner).pack(side="right")
         self.refresh()
+    def preset_values(self):
+        if any(parent is self.native_box for parent,_ in self.invalid.values()):raise ValueError("Correct invalid native planner fields first")
+        return motion_presets.validate({"distance":self.native_distance.get(),"rate":self.native_rate.get(),"curve":self.native_curve.get(),"ramp":self.native_ramp.get()})
+    def set_preset(self,values):
+        values=motion_presets.validate(values)
+        self.native_distance.set(values["distance"]);self.native_rate.set(values["rate"])
+        self.native_curve.set(values["curve"]);self.native_ramp.set(values["ramp"])
+        self.refresh()
+    def default_preset(self):
+        self.preset_name.set("");self.set_preset(motion_presets.DEFAULT)
+        self.preset_note.set("Default draft loaded; Apply to update Dashboard.")
+    def load_preset(self):
+        name=self.preset_name.get()
+        if name in self.presets:
+            self.set_preset(self.presets[name]);self.preset_note.set("Loaded "+name+"; Apply to update Dashboard.")
+    def save_preset(self):
+        if self.preset_error:self.preset_note.set("Repair or move the unreadable preset file before saving.");return
+        try:
+            values=self.preset_values()
+            name=simpledialog.askstring("Save motion preset","New preset name:",parent=self.frame)
+            if name is None:return
+            name=motion_presets.validate_name(name,self.presets)
+            updated=dict(self.presets);updated[name]=values
+            motion_presets.save(self.preset_path,updated)
+        except (OSError,ValueError) as exc:self.preset_note.set(str(exc));return
+        self.presets=updated;self.preset_picker.configure(values=tuple(sorted(updated)));self.preset_name.set(name)
+        self.preset_note.set("Saved locally: "+name+"; no controller change.")
+    def delete_preset(self):
+        name=self.preset_name.get()
+        if self.preset_error or name not in self.presets:return
+        if not messagebox.askyesno("Delete preset","Delete the local motion preset "+name+"?",parent=self.frame):return
+        updated=dict(self.presets);del updated[name]
+        try:motion_presets.save(self.preset_path,updated)
+        except (OSError,ValueError) as exc:self.preset_note.set(str(exc));return
+        self.presets=updated;self.preset_picker.configure(values=tuple(sorted(updated)));self.preset_name.set("")
+        self.preset_note.set("Deleted local preset; Dashboard unchanged.")
     def schedule_refresh(self):
         if self.pending is not None:self.frame.after_cancel(self.pending)
         self.pending=self.frame.after(45,self.refresh)

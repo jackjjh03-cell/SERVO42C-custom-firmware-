@@ -1,6 +1,6 @@
 """UI smoke with native extension mock; no hardware."""
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox,simpledialog
 import time, pathlib,sys,tempfile
 from threading import Event
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
@@ -171,6 +171,13 @@ def main():
         planner.refresh()
         assert planner.result["pulses"]==800
         assert sum(planner.result["schedule"])==800
+        simpledialog.askstring=lambda *a,**k:"Bench jog"
+        planner.save_preset()
+        assert planner.preset_path.exists() and planner.presets["Bench jog"]["rate"]==5
+        planner.default_preset();assert planner.native_distance.get()==10
+        planner.preset_name.set("Bench jog");planner.load_preset()
+        assert planner.result["pulses"]==800 and planner.native_curve.get()=="S-curve"
+        assert not c.writes
         planner.use_native()
         assert a.rate.get()=="5" and pages.ramp.get()=="4" and pages.curve.get()=="S-curve"
         assert pages.jog_kind.get()=="Planned distance" and float(pages.jog_distance.get())==90
