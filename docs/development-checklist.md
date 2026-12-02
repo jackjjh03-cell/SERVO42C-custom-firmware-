@@ -50,3 +50,5 @@ PID search: combine independently beneficial gain terms, measure the combined ca
 Reduced mode profile verification to only the active mode and its six settings, with a second mode read and cancellation between transactions. PID context and response reads check cancellation at each serial boundary. No factory code or setting encoding changed. Regression pending.
 
 Motion admission checks cancel between serial requests before transmitting a profile/lease/move. Optional readback failures during a known active owned finite move request inhibit, just like leased motion. Automatic inhibit is one attempt per active episode; independent cutoff remains required when unconfirmed. Regression pending.
+
+Absolute positioning now calculates the nearest representable pulse count using the factory integer scale, fresh encoder readback and wrap-safe local coordinates. It rechecks geometry at dispatch and sends no movement when the target is within pulse resolution. Relative factory command encoding is unchanged (regression pending).

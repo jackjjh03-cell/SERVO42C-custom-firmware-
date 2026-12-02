@@ -355,7 +355,7 @@ class FactoryClient:
             raise IOError("Trajectory configuration rejected")
         if self.profile_config()!=(curve,ramp_shift):
             raise IOError("Trajectory configuration readback differs")
-    def start_increment(self,degrees,speed_raw,profile=None,cancel=None):
+    def start_increment(self,degrees,speed_raw,profile=None,cancel=None,expected_geometry=None):
         # No automatic mode change, enable, retry or continuous velocity.
         def check():
             if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before transmission")
@@ -370,7 +370,10 @@ class FactoryClient:
         required={7:1,19:65535,24:1,25:0,26:0,31:1,34:0,35:1,36:1,37:1,39:0}
         if any(query(i)!=v for i,v in required.items()) or self.exchange(0x3a,[],1)!=1:
             raise ValueError("Motor not ready, calibrated, protected, enabled and idle")
-        args,count=plan_increment(degrees,query(11),query(3),speed_raw)
+        geometry=(query(11),query(3))
+        if expected_geometry is not None and geometry!=expected_geometry:
+            raise ValueError("Motor geometry changed; no absolute move sent")
+        args,count=plan_increment(degrees,*geometry,speed_raw)
         if self.abi==0x00010005 and not getattr(self,"rework",False):
             flags,lower,upper,_=self.limit_state()
             if flags&8:raise ValueError("Native travel fault latched")
@@ -389,7 +392,9 @@ class FactoryClient:
             self.configure_profile(*profile,cancel=cancel)
         elif self.profiles_supported():
             self.configure_profile(0,0,cancel=cancel)
-        if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before transmission")
+        if expected_geometry is not None and (query(11),query(3))!=expected_geometry:
+            raise ValueError("Motor geometry changed during admission; no absolute move sent")
+        check()
         if self.exchange(0xfd,list(args),1)!=1:
             raise IOError("Native finite move rejected; no automatic retry")
         return count

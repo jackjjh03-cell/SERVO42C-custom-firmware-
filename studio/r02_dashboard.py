@@ -8,6 +8,7 @@ from collections import deque
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 from tools.factory_core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
+from tools.factory_core.factory_motion import absolute_increment
 from . import units, native_graph
 from .r02_pages import NativePages
 from decimal import Decimal
@@ -448,20 +449,26 @@ class NativeDashboard:
             a.message.set("Disable and set a local zero first.");return
         try:
             target=units.command_counts(a.position.get(),a.motion_unit.get(),a.travel_per_rev.get())
-            delta=target-(self.position-self.origin)
         except ValueError as exc:a.message.set(str(exc));return
-        if not delta:a.message.set("Already at the requested local coordinate.");return
         # Fresh encoder read on the serial worker, rather than moving by a stale GUI sample.
         origin=self.origin
         try:speed,profile=self.pages.motion_values()
         except ValueError as exc:a.message.set(str(exc));return
         def work(c):
-            sample=c.encoder_sample(c.identify())
+            def check():
+                if self.cancel.is_set():raise ValueError("Absolute move cancelled")
+            check()
+            if c.identify()!=2:raise ValueError("Select UART for absolute positioning")
+            check()
+            sample=(c.encoder_sample_checked(2,check) if hasattr(c,"encoder_sample_checked") else c.encoder_sample(2))
             if sample is None:raise IOError('No valid fresh encoder position')
-            angle=Decimal(target-(signed_delta48(sample[1],0)-origin))*360/65536
-            if not angle:return ("0",0,target)
-            if abs(angle)>360:raise ValueError('Absolute move exceeds one revolution; split the command')
-            return (str(angle),c.start_increment(angle,speed,profile,self.cancel),target)
+            check();geometry=c.query(11);check();microsteps=c.query(3);check()
+            delta=target-signed_delta48(sample[1],origin)
+            angle,count,residual=absolute_increment(delta,geometry,microsteps)
+            if not count:return ("0",0,target)
+            actual=c.start_increment(angle,speed,profile,self.cancel,expected_geometry=(geometry,microsteps))
+            if actual!=count:raise IOError("Absolute command pulse count differs")
+            return (str(angle),actual,target)
         self.action("Move",work)
     def units(self):
         a=self.app
@@ -568,7 +575,7 @@ class NativeDashboard:
         a.status_text.set(a.setup_state.get()+"\n"+a.setup_detail.get()+"\n"+a.telemetry_text.get())
         if self.kind=="Move":
             angle,count,self.target=result["action_value"]
-            a.message.set("Native move accepted: "+str(count)+" pulses; physical position still monitored.")
+            a.message.set("Native move accepted: "+str(count)+" pulses; physical position still monitored." if count else "Requested target is within native pulse resolution; no movement command sent.")
         elif self.kind in ("Jog","Velocity","Raw torque"):self.target=None
         sample=result["sample"];self.position=None;self.speed=None
         if data[0] and (data[34] or not all(data[i]==1 for i in (35,36,37)) or result["calibration"] or result["storage"]):

@@ -187,6 +187,11 @@ class Test(unittest.TestCase):
         c.data[25]=2
         with self.assertRaises(ValueError):c.start_increment(90,1)
         self.assertEqual(len(c.writes),1)
+        c.data[25]=0
+        with self.assertRaisesRegex(ValueError,"geometry changed"):
+            c.start_increment(90,1,expected_geometry=(50,16))
+        self.assertEqual(len(c.writes),1)
+        self.assertEqual(c.start_increment(90,1,expected_geometry=(25,16)),800)
     def test_configuration_batch_and_profiles(self):
         c=Fake();c.data[7]=1
         baseline=configuration_values(c.report())

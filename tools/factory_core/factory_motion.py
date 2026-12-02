@@ -45,3 +45,23 @@ def plan_increment(degrees, geometry, microsteps, speed_raw):
         raise ValueError("Increment is smaller than one commanded microstep")
     args = bytes((speed_raw | (0x80 if angle > 0 else 0),)) + count.to_bytes(4, "big")
     return args, count
+
+
+def absolute_increment(delta_counts,geometry,microsteps):
+    """Nearest native pulse count for a fresh encoder-coordinate error.
+
+    Convert using the integer factory pulse scale. Returned angle is a
+    pulse-domain encoding input, not an independently measured shaft angle.
+    A sub-resolution target returns zero pulses, without a motion command.
+    """
+    ppr=pulses_per_revolution(geometry,microsteps)
+    scale=native_pulse_scale(geometry,microsteps)
+    if type(delta_counts) is not int or abs(delta_counts)>65536:
+        raise ValueError("Absolute increment exceeds one revolution; split the command")
+    # Round the exact positive rational to nearest, ties away from zero.
+    count=(2*abs(delta_counts)*geometry+scale)//(2*scale)
+    if count>ppr:
+        raise ValueError("Absolute increment exceeds native commissioning pulse count")
+    signed=count if delta_counts>=0 else -count
+    angle=Decimal(signed)*360/ppr
+    return angle,count,delta_counts-nominal_encoder_delta(signed,geometry,microsteps)
