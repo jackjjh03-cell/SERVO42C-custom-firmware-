@@ -11,6 +11,8 @@ def apply(root):
         "    if(index==0xe7u)return 0x55415231u; /* UAR1 */\n    if(index==0xf9u){")
     replace(root,"tools/test_sysinfo.py","  if idx==0xed:want=0x52303232",
         "  if idx==0xe7:want=0x55415231\n  if idx==0xed:want=0x52303232")
+    # Adjacent startup/stall bytes and calibration halfwords are checked as
+    # aligned native words to conserve flash; no readiness check is removed.
     # A local EN=Hold selection in UART is a deliberate request to hold,
     # even after a standalone legacy F3 Disable. Never let a settings write
     # or local menu selection clear PC ownership or its Stop latch.
@@ -28,12 +30,10 @@ uint32_t menu_enable(uint32_t v) {""")
     if(v==2 && LIVE->control_mode==2 && studio_local_busy && !studio_owned &&
        !studio_inhibit && !RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)) &&
        !RAM8(WORK_RAM(WS_UART_MOTION_STATE)) &&
-       !RAM8(WORK_RAM(WS_MOTION_FEEDBACK)) && !RAM8(WORK_RAM(WS_STALL_FLAG)) &&
+       !RAM16(WORK_RAM(WS_MOTION_FEEDBACK)) &&
        !RAM8(WORK_RAM(WS_ENCODER_STATUS)) && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) &&
-       RAM16(WORK_RAM(WS_CALIBRATION_KNOT_VALID))==1 &&
-       RAM16(WORK_RAM(WS_CALIBRATION_LUT_VALID))==1 && LIVE->motion_saved_raw==65535u){
-        RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=1;
-        factory_refresh_mode();
+       RAM32(WORK_RAM(WS_CALIBRATION_KNOT_VALID))==0x00010001u && LIVE->motion_saved_raw==65535u){
+        menu_control_mode(2);
     }
     return v;
 }""")
