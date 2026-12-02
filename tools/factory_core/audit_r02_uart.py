@@ -151,6 +151,25 @@ __attribute__((used,noinline)) void factory_startup_diagnostics(void) {""")
      transport.mmio[0x40000010]=2;transport.execute(addr('uart0_irq'))
      assert received==[address,1,(address+1)&255],(mode,baud,address,op,received)
      assert transport.ram[latch]==1 and not transport.ram[0x5e2]
+ # Local Hold is an explicit action, not an incidental serial settings
+ # write. Exercise real menu_enable and its native refresh. The fixture
+ # already has the real reference reset and modeled encoder boundaries.
+ local_busy=syms['studio_local_busy']-BASE
+ for owned,inhibited,local in ((0,0,1),(0,0,0),(1,1,1),(1,0,1)):
+  vm2.ram[owner]=owned;vm2.ram[latch]=1
+  refresh_real();verify_off()
+  vm2.ram[latch]=inhibited;vm2.ram[local_busy]=local
+  vm2.ram[0x735]=2;vm2.ram[0x734]=2;vm2.ram[0x737]=1
+  vm2.ram[0x648]=vm2.ram[0x649]=vm2.ram[0x620]=0
+  vm2.ram[0xb]=1;put(vm2.ram,0x8dc,1,2);put(vm2.ram,0x8de,1,2)
+  put(vm2.ram,0x742,65535,2)
+  vm2.r[0]=2;vm2.execute(addr('menu_enable'),limit=100000)
+  want=int(not owned and not inhibited and local)
+  assert vm2.ram[0x607]==vm2.ram[0x5e2]==want,(owned,inhibited,local)
+  assert all(bool(vm2.mmio[a0]&0x1000)==bool(want) for a0 in gates)
+  assert vm2.ram[latch]==inhibited
+ vm2.ram[local_busy]=0;vm2.ram[latch]=1;refresh_real();verify_off()
+ print('PASS: local UART Hold drives the native enable and gate chain, serial settings do not arm it, PC Stop remains latched.')
  # Repair missing or invalid stored transport values without writing flash.
  for baud,address in ((0,0xffff),(12345,0),(0xffffffff,0xe5)):
   transport=VM(flash,ins,bytearray(8192),{})
