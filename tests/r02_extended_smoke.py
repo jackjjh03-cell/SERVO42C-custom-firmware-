@@ -161,6 +161,20 @@ def main():
         planner.kind.set("Design preview");planner.refresh()
         assert planner.result["kind"]=="design"
         assert str(planner.use_button.cget("state"))=="disabled"
+        planner.design_curve.set("S-curve");planner.direction.set("Reverse")
+        planner.inputs["Travel (rev)"][0].set("0.025")
+        planner.refresh()
+        assert planner.result["revolutions"]==-.025
+        planner.inputs["Travel (rev)"][0].set("invalid")
+        planner.refresh()
+        assert planner.result is None and str(planner.export_button.cget("state"))=="disabled"
+        planner.inputs["Travel (rev)"][0].set("0.5")
+        planner.refresh()
+        assert planner.result["revolutions"]==-.5
+        planner.kind.set("Native preview");planner.refresh()
+        assert planner.result["revolutions"]==-.25
+        planner.direction.set("Forward");planner.refresh()
+        assert not c.writes
         # Restore the conservative inputs for the existing motion regression.
         a.rate.set("1");pages.ramp.set("6")
         pages.navigate("Dashboard");root.update()

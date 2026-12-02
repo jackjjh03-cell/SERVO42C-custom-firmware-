@@ -1,11 +1,12 @@
 """Motion planner UI on the UART settings page."""
 import tkinter as tk
-from tkinter import ttk
-from .motion_plan import CURVES,DESIGN_CURVES,native_plan,design_plan
+from tkinter import ttk,filedialog,messagebox
+from .motion_plan import CURVES,DESIGN_CURVES,native_plan,design_plan,parse_control,export_preview
 
 class MotionPlanner:
     def __init__(self,parent,pages):
         self.pages=pages;self.a=pages.a;self.result=None;self.last_geometry=None
+        self.inputs={};self.invalid={};self.pending=None
         self.frame=ttk.LabelFrame(parent,text="Motion planner",padding=8)
         self.frame.pack(fill="x",pady=(12,4))
         top=ttk.Frame(self.frame);top.pack(fill="x")
@@ -15,8 +16,11 @@ class MotionPlanner:
         self.view=tk.StringVar(value="Velocity")
         pick=ttk.Combobox(top,textvariable=self.view,values=("Velocity","Position","Acceleration"),width=15,state="readonly")
         pick.pack(side="left",padx=3);pick.bind("<<ComboboxSelected>>",lambda _:self.draw())
+        self.direction=tk.StringVar(value="Forward")
+        pick=ttk.Combobox(top,textvariable=self.direction,values=("Forward","Reverse"),width=10,state="readonly")
+        pick.pack(side="left",padx=3);pick.bind("<<ComboboxSelected>>",lambda _:self.refresh())
         self.native_box=ttk.Frame(self.frame);self.design_box=ttk.Frame(self.frame)
-        self.native_distance=tk.IntVar(value=90)
+        self.native_distance=tk.DoubleVar(value=90)
         self.native_rate=tk.IntVar(value=1)
         self.native_ramp=tk.IntVar(value=6)
         self.native_curve=tk.StringVar(value="Trapezoid")
@@ -24,7 +28,7 @@ class MotionPlanner:
         ttk.Label(row,text="Curve").pack(side="left")
         pick=ttk.Combobox(row,textvariable=self.native_curve,values=CURVES,state="readonly",width=14)
         pick.pack(side="left",padx=4);pick.bind("<<ComboboxSelected>>",lambda _:self.refresh())
-        self.slider(self.native_box,"Distance (deg)",self.native_distance,1,360,1)
+        self.slider(self.native_box,"Distance (deg)",self.native_distance,.001,360,1)
         self.slider(self.native_box,"Rate (pulses/tick)",self.native_rate,1,127,1)
         self.slider(self.native_box,"Ramp exponent",self.native_ramp,0,12,1)
         self.design_curve=tk.StringVar(value="Trapezoid")
@@ -36,35 +40,63 @@ class MotionPlanner:
         self.rpm=tk.IntVar(value=120)
         self.accel=tk.IntVar(value=240)
         self.decel=tk.IntVar(value=180)
-        self.slider(self.design_box,"Travel (rev)",self.distance,.5,10,.5)
-        self.slider(self.design_box,"Max speed (RPM)",self.rpm,30,600,10)
-        self.slider(self.design_box,"Accel (RPM/s)",self.accel,60,1200,30)
-        self.slider(self.design_box,"Decel (RPM/s)",self.decel,60,1200,30)
+        self.slider(self.design_box,"Travel (rev)",self.distance,.001,10,.5)
+        self.slider(self.design_box,"Max speed (RPM)",self.rpm,1,600,10)
+        self.slider(self.design_box,"Accel (RPM/s)",self.accel,1,1200,30)
+        self.slider(self.design_box,"Decel (RPM/s)",self.decel,1,1200,30)
         self.canvas=tk.Canvas(self.frame,background="#151a21",height=220,highlightthickness=0)
         self.canvas.pack(fill="x",pady=5);self.canvas.bind("<Configure>",lambda _:self.draw())
         self.stats=tk.StringVar(value="")
         ttk.Label(self.frame,textvariable=self.stats,wraplength=570,justify="left").pack(anchor="w")
         self.note=tk.StringVar(value="")
         ttk.Label(self.frame,textvariable=self.note,wraplength=570,justify="left").pack(anchor="w",pady=4)
-        self.use_button=ttk.Button(self.frame,text="Use for next move",command=self.use_native)
-        self.use_button.pack(anchor="w",pady=3)
-        self.pending=None;self.refresh()
+        actions=ttk.Frame(self.frame);actions.pack(fill="x",pady=3)
+        self.use_button=ttk.Button(actions,text="Use for next move",command=self.use_native)
+        self.use_button.pack(side="left")
+        self.export_button=ttk.Button(actions,text="Export preview CSV",command=self.export)
+        self.export_button.pack(side="left",padx=6)
+        self.refresh()
+    def schedule_refresh(self):
+        if self.pending is not None:self.frame.after_cancel(self.pending)
+        self.pending=self.frame.after(45,self.refresh)
     def slider(self,parent,label,var,lo,hi,step):
         row=ttk.Frame(parent);row.pack(fill="x",pady=2)
         ttk.Label(row,text=label,width=19).pack(side="left")
-        # Scale uses a separate floating variable; the actual model inputs
-        # are quantized once, with exact native integer values.
         display=tk.StringVar(value="{:g}".format(var.get()))
         slider_var=tk.DoubleVar(value=var.get())
+        integer=isinstance(var,tk.IntVar)
+        updating=[False]
+        entry=ttk.Entry(row,textvariable=display,width=9)
+        self.inputs[label]=(display,entry)
         def change(value):
-            n=min(hi,max(lo,lo+round((float(value)-lo)/step)*step))
-            var.set(n);display.set("{:g}".format(n))
-            if hasattr(self,"pending"):
-                if self.pending is not None:self.frame.after_cancel(self.pending)
-                self.pending=self.frame.after(45,self.refresh)
+            n=min(hi,max(lo,round(float(value)/step)*step))
+            var.set(int(n) if integer else n)
+        def sync(*_):
+            if updating[0]:return
+            updating[0]=True
+            try:
+                display.set("{:g}".format(var.get()));slider_var.set(var.get())
+                self.invalid.pop(label,None);entry.configure(style="TEntry")
+            finally:updating[0]=False
+            self.schedule_refresh()
+        def typed(*_):
+            if updating[0]:return
+            updating[0]=True
+            try:
+                value=parse_control(display.get(),lo,hi,integer)
+                var.set(value);slider_var.set(value)
+                self.invalid.pop(label,None);entry.configure(style="TEntry")
+            except ValueError as exc:
+                self.invalid[label]=(parent,label+": "+str(exc))
+                entry.configure(style="Invalid.TEntry")
+            finally:updating[0]=False
+            # Disable actions immediately, before the debounced redraw.
+            if hasattr(self,"use_button"):
+                self.use_button.configure(state="disabled");self.export_button.configure(state="disabled")
+            self.schedule_refresh()
         ttk.Scale(row,from_=lo,to=hi,variable=slider_var,command=change).pack(side="left",fill="x",expand=True,padx=5)
-        ttk.Label(row,textvariable=display,width=7).pack(side="right")
-        var.trace_add("write",lambda *_:display.set("{:g}".format(var.get())))
+        entry.pack(side="right")
+        var.trace_add("write",sync);display.trace_add("write",typed)
     def geometry(self):
         live=self.pages.s.live
         if not live or not live.get("verified"):return None
@@ -80,21 +112,25 @@ class MotionPlanner:
         if other.winfo_manager():other.pack_forget()
         if not selected.winfo_manager():selected.pack(fill="x",before=self.canvas,pady=4)
         self.last_geometry=self.geometry();self.result=None
+        sign=1 if self.direction.get()=="Forward" else -1
         try:
+            problems=[message for parent,message in self.invalid.values() if parent is selected]
+            if problems:raise ValueError(problems[0])
             if native:
                 if self.last_geometry is None:raise ValueError("Read controller geometry and microsteps for a native preview.")
-                self.result=native_plan(self.native_distance.get(),*self.last_geometry,
+                self.result=native_plan(sign*self.native_distance.get(),*self.last_geometry,
                     self.native_rate.get(),self.native_curve.get(),self.native_ramp.get())
                 p=self.result
                 self.stats.set("Travel: {:.5g} rev  |  Pulses: {:,}  |  Duration: {:,} ticks  |  Peak: {} pulses/tick".format(p["revolutions"],p["pulses"],p["ticks"],p["peak"]))
                 self.note.set("Exact finite pulse schedule; one revolution maximum. Shared ramp = 2^{} ticks (shaped curves). Timing is in native ticks, not verified seconds. Acceleration shows averaged pulse-rate differences. Use copies rate/curve/ramp only.".format(self.native_ramp.get()))
             else:
-                self.result=design_plan(self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get())
+                self.result=design_plan(sign*self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get())
                 p=self.result
                 self.stats.set("Time: {:.3f} s  |  Peak: {:.1f} RPM  |  Accel: {:.3f} s  |  Cruise: {:.3f} s  |  Decel: {:.3f} s".format(p["seconds"],p["peak"],p["accel_time"],p["cruise_time"],p["decel_time"]))
                 self.note.set("Design only: independent peak acceleration/deceleration. "+("Smooth velocity ramps; acceleration starts and ends at zero. " if p["curve"]=="S-curve" else "Ideal linear velocity ramps. ")+"Not transferable to current firmware.")
         except (ValueError,TypeError,ArithmeticError) as exc:self.stats.set(str(exc));self.note.set("Preview unavailable.")
         self.use_button.configure(state="normal" if native and self.result is not None else "disabled")
+        self.export_button.configure(state="normal" if self.result is not None else "disabled")
         self.draw()
     def use_native(self):
         self.refresh()
@@ -103,6 +139,14 @@ class MotionPlanner:
         self.pages.curve.set(self.native_curve.get());self.pages.ramp.set(str(self.native_ramp.get()))
         self.a.message.set("Motion settings copied to Dashboard. The next explicit finite move verifies and applies the curve; no command sent.")
         self.pages.s.controls()
+    def export(self):
+        self.refresh()
+        if self.result is None:return
+        path=filedialog.asksaveasfilename(parent=self.frame,defaultextension=".csv",filetypes=[("CSV files","*.csv")])
+        if not path:return
+        try:
+            with open(path,"w",encoding="utf-8",newline="") as stream:export_preview(stream,self.result)
+        except (OSError,ValueError) as exc:messagebox.showerror("Export preview",str(exc),parent=self.frame)
     def draw(self):
         cv=self.canvas;cv.delete("all")
         if self.result is None:return

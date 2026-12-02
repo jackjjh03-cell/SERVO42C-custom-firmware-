@@ -1,5 +1,7 @@
 import unittest
-from studio.motion_plan import native_plan,design_plan
+import csv
+import io
+from studio.motion_plan import native_plan,design_plan,parse_control,export_preview
 
 class MotionPlannerTests(unittest.TestCase):
     def test_exact_native_schedule(self):
@@ -45,3 +47,28 @@ class MotionPlannerTests(unittest.TestCase):
             self.assertAlmostEqual(p["accel_time"],1.5*p["peak"]/accel)
             self.assertAlmostEqual(p["decel_time"],1.5*p["peak"]/decel)
         with self.assertRaises(ValueError):design_plan(1,120,240,180,"Unknown")
+
+    def test_typed_controls(self):
+        self.assertEqual(parse_control("0.0125",.001,360),.0125)
+        self.assertEqual(parse_control("127",1,127,True),127)
+        for value in ("","NaN","inf","0","128","3.5"):
+            with self.assertRaises(ValueError):parse_control(value,1,127,True)
+
+    def test_reverse_design_and_csv(self):
+        for curve in ("Trapezoid","S-curve"):
+            p=design_plan(-.25,120,240,180,curve)
+            forward=design_plan(.25,120,240,180,curve)
+            self.assertEqual(p["seconds"],forward["seconds"])
+            self.assertAlmostEqual(p["points"][-1][1],-.25)
+            self.assertTrue(all(b[1]<=a[1]+1e-10 for a,b in zip(p["points"],p["points"][1:])))
+            stream=io.StringIO();export_preview(stream,p)
+            rows=list(csv.reader(io.StringIO(stream.getvalue())))
+            self.assertEqual(rows[0][0],"time_s")
+            self.assertEqual(float(rows[-1][1]),-.25)
+        p=native_plan(-90,25,16,5,"S-curve",4)
+        stream=io.StringIO();export_preview(stream,p)
+        rows=list(csv.reader(io.StringIO(stream.getvalue())))
+        self.assertEqual(rows[0][0],"native_tick")
+        self.assertEqual(len(rows),p["ticks"]+3)
+        self.assertEqual(sum(int(r[2]) for r in rows[1:]),-800)
+        self.assertEqual(float(rows[-1][1]),-.25)

@@ -1,5 +1,6 @@
 """Offline trajectory calculations. Never transmit controller commands."""
 import math
+import csv
 from tools.factory_core.factory_motion import plan_increment,pulses_per_revolution
 
 CURVES=("Constant","Trapezoid","S-curve")
@@ -42,7 +43,7 @@ def native_plan(degrees,geometry,microsteps,rate,curve,shift):
         previous=speed
     points.append((len(schedule)+1,direction*total/ppr,0.,-previous))
     return {"kind":"native","points":points,"pulses":count,"schedule":schedule,"ticks":len(schedule),
-            "peak":max(schedule),"revolutions":direction*count/ppr,"stride":stride}
+            "peak":max(schedule),"revolutions":direction*count/ppr,"stride":stride,"ppr":ppr,"direction":direction}
 
 def design_plan(distance,rpm,accel,decel,curve="Trapezoid"):
     """Ideal symmetric-shape ramps with independent peak accel/decel limits.
@@ -53,8 +54,11 @@ def design_plan(distance,rpm,accel,decel,curve="Trapezoid"):
     """
     if curve not in DESIGN_CURVES:raise ValueError("Invalid design curve")
     values=tuple(float(v) for v in (distance,rpm,accel,decel))
-    if not all(math.isfinite(v) and v>0 for v in values):raise ValueError("Design inputs must be positive and finite")
+    if not all(math.isfinite(v) for v in values) or values[0]==0 or any(v<=0 for v in values[1:]):
+        raise ValueError("Design travel must be nonzero; speed and ramps must be positive and finite")
     distance,rpm,accel,decel=values
+    direction=1 if distance>0 else -1
+    distance=abs(distance)
     if distance>100 or rpm>10000 or accel>100000 or decel>100000:
         raise ValueError("Design input exceeds preview limits")
     a=accel/60;d=decel/60
@@ -84,5 +88,35 @@ def design_plan(distance,rpm,accel,decel,curve="Trapezoid"):
                 acc=-peak/td*6*u*(1-u)
             else:pos=.5*peak*ta+peak*tc+peak*q-.5*d*q*q;v=max(0.,peak-d*q);acc=-d
         else:pos=distance;v=0.;acc=0.
-        points.append((t,pos,v*60,acc*60))
-    return {"kind":"design","points":points,"seconds":end,"peak":peak*60,"accel_time":ta,"decel_time":td,"cruise_time":tc,"revolutions":distance,"curve":curve}
+        points.append((t,direction*pos,direction*v*60,direction*acc*60))
+    return {"kind":"design","points":points,"seconds":end,"peak":peak*60,"accel_time":ta,"decel_time":td,"cruise_time":tc,"revolutions":direction*distance,"curve":curve}
+
+
+def parse_control(text,low,high,integer=False):
+    """Validate typed values without silently rounding or clamping them."""
+    try:value=float(text)
+    except (TypeError,ValueError) as exc:raise ValueError("Enter a number") from exc
+    if not math.isfinite(value) or not low<=value<=high:
+        raise ValueError("Enter a value from {:g} to {:g}".format(low,high))
+    if integer and not value.is_integer():raise ValueError("Enter a whole number")
+    return int(value) if integer else value
+
+
+def export_preview(stream,plan):
+    """Export planned commands, not measured telemetry. Native rows are exact ticks."""
+    writer=csv.writer(stream)
+    if plan["kind"]=="native":
+        writer.writerow(("native_tick","commanded_position_rev","signed_pulses_this_tick","pulse_rate_change_per_tick"))
+        writer.writerow((0,0,0,0))
+        total=previous=0
+        for tick,count in enumerate(plan["schedule"],1):
+            count*=plan["direction"]
+            total+=count
+            writer.writerow((tick,total/plan["ppr"],count,count-previous))
+            previous=count
+        # The terminal zero represents rest after the last scheduled tick.
+        writer.writerow((len(plan["schedule"])+1,total/plan["ppr"],0,-previous))
+    elif plan["kind"]=="design":
+        writer.writerow(("time_s","commanded_position_rev","commanded_velocity_rpm","commanded_acceleration_rpm_per_s"))
+        writer.writerows(plan["points"])
+    else:raise ValueError("Unknown preview model")
