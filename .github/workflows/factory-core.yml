@@ -78,7 +78,8 @@ jobs:
         run: |
           set -eu
           mkdir -p primary-package
-          git archive HEAD studio tools/factory_core 'Start Studio.vbs' setup_studio.cmd start_studio.cmd LICENSE NOTICE.md README.md docs | tar -x -C primary-package
+          git -c safe.directory="$PWD" archive --output=primary-source.tar HEAD studio tools/factory_core 'Start Studio.vbs' setup_studio.cmd start_studio.cmd LICENSE NOTICE.md README.md docs
+          tar -xf primary-source.tar -C primary-package
           cp factory-core-artifacts/FACTORY-CORE-R02-application.hex factory-core-artifacts/FACTORY-CORE-BUILD.json factory-core-artifacts/control-parity.log primary-package/
           python3 - <<'PY'
           import hashlib,json,pathlib,os
