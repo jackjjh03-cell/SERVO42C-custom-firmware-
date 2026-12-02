@@ -191,7 +191,7 @@ def apply(root):
  # calibration to bypass verified inhibit. Standalone factory behavior
  # remains unchanged until an explicit Studio takeover.
  r('factory/src/commands.c','    if(studio_owned && MOTION_MODE==1 &&',
-   '''    if(studio_owned && (op==0x80 || op==0x82 || op==0x8a || op==0x8b ||
+   '''    if(studio_owned && (op==0x80 || op==0x82 || (op==0x8a && !v) ||
        op==0x3f || op==0x91 || op==0x94 ||
        (((op>=0x81 && op<=0x8c) || (op>=0x90 && op<=0x93) || (op>=0xa1 && op<=0xa5)) &&
         (!studio_inhibit || MOTION_MODE || RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)))))){
@@ -216,7 +216,7 @@ def apply(root):
    for op in range(0xa1,0xa6):assert cmd16(op,123)==0,(mode,motion,op)
    assert w.ram[0x735]==mode and w.ram[0x13]==motion
   w.ram[0x13]=0;w.ram[0x5e2]=0;w.ram[latch]=1
-  for op,arg in ((0x80,0),(0x82,0),(0x8a,1),(0x8b,1),(0x3f,0),(0x91,0),(0x94,0)):
+  for op,arg in ((0x80,0),(0x82,0),(0x8a,0),(0x8a,7),(0x8b,10),(0x3f,0),(0x91,0),(0x94,0)):
    assert command(op,arg)==0
  w.ram[:]=saved_ram
  print('PASS: PC-owned native firmware refuses legacy persistent/endpoint/motion bypasses in every operating mode.')""")

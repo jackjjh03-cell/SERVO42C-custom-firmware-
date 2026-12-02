@@ -137,7 +137,7 @@ class FactoryClient:
         self.port.flush()
         # Native menu changes can include a 1.2 s OLED delay.
         # Allow one bounded response window; never retransmit a write.
-        slow=(op==0x8e and args and args[0] in (1,2,3)) or op in (0x83,0x84,0x85,0x86,0x88,0x89,0xa1,0xa2,0xa3,0xa4,0xa5)
+        slow=(op==0x8e and args and args[0] in (1,2,3)) or op in (0x83,0x84,0x85,0x86,0x88,0x89,0x8a,0x8b,0xa1,0xa2,0xa3,0xa4,0xa5)
         timeout=self.port.timeout
         try:
             if slow and timeout is not None and timeout<3:self.port.timeout=3
@@ -445,6 +445,61 @@ class FactoryClient:
             raise IOError("Final readback differs; refresh and inspect, no automatic retry")
         return len(verified),data
 
+    def change_transport(self,baud,address,cancel=None):
+        """One native persistent setter, then read-only endpoint reconciliation.
+
+        Factory replies at the NEW baud/address. Do not interpret the old
+        endpoint's timeout as permission to repeat the setting write.
+        """
+        bauds=(9600,19200,25000,38400,57600,115200)
+        if type(baud) is not int or baud not in bauds or type(address) is not int or not 0xe0<=address<=0xe9:
+            raise ValueError("Invalid factory UART settings")
+        if cancel is not None and cancel.is_set():raise ValueError("Transport change cancelled")
+        mode=self.identify()
+        if self.exchange(0x8d,[0xe7],4)!=0x55415231:
+            raise ValueError("Controller does not advertise guarded UART configuration")
+        self.disabled()
+        if self.exchange(0x8d,[0xfb],4)!=1 or self.exchange(0x8d,[0xf2],4)!=0:
+            raise ValueError("Require Studio ownership and healthy storage")
+        old=(self.query(1),self.query(2))
+        new=(baud,address)
+        if old!=(self.port.baudrate,self.address):
+            raise IOError("Host and controller UART settings differ")
+        if old==new:return new
+        if old[0]!=baud and old[1]!=address:
+            raise ValueError("Change only baud or address at one time")
+        def endpoint(pair):
+            self.port.baudrate=pair[0];self.address=pair[1];self.echo=None
+            self.port.reset_input_buffer()
+        def verify(pair):
+            if self.identify()!=mode or (self.query(1),self.query(2))!=pair:
+                raise IOError("Transport readback differs")
+            self.disabled()
+            if self.exchange(0x8d,[0xfb],4)!=1 or self.exchange(0x8d,[0xf2],4)!=0:
+                raise IOError("Ownership or storage not confirmed after handoff")
+        if old[0]!=baud:
+            # Check that this USB serial driver accepts the baud before
+            # requesting a persistent change on the board.
+            try:self.port.baudrate=baud
+            finally:self.port.baudrate=old[0]
+            self.port.reset_input_buffer()
+            verify(old)
+        if cancel is not None and cancel.is_set():raise ValueError("Transport change cancelled")
+        op,arg=(0x8a,bauds.index(baud)+1) if baud!=old[0] else (0x8b,address-0xe0)
+        try:self.exchange(op,[arg],1)
+        except IOError:pass  # Expected when reply has already moved.
+        # Once the write was attempted, reconcile even after cancellation.
+        # Only read requests may be repeated; never send the setter again.
+        for pair in (new,old):
+            endpoint(pair)
+            for _ in range(2):
+                try:verify(pair)
+                except (IOError,ValueError):time.sleep(.15)
+                else:
+                    if pair==new:return new
+                    raise IOError("Controller retained original UART settings; no retry")
+        endpoint(new)
+        raise IOError("UART change outcome unknown; check OLED baud/address and reconnect. No setter retried.")
     def write_setting(self,name,value):
         op,lo,hi,field,expected=SETTINGS[name]
         if not lo<=value<=hi:raise ValueError("Value outside menu range")

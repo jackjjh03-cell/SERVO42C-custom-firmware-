@@ -120,7 +120,7 @@ class NativePages:
         self.editor_tabs[str(system)]="System"
         self.system_status=tk.StringVar(value="Reading controller…")
         ttk.Label(system,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
-        ttk.Label(system,text="Shared controller settings. Disable output to apply changes; UART baud and address are set on the controller OLED and matched in the connection bar.",wraplength=620).pack(anchor="w",pady=(0,4))
+        ttk.Label(system,text="Shared controller settings. Disable output to apply changes. UART transport changes use the separate controls below; older firmware requires the OLED menu.",wraplength=620).pack(anchor="w",pady=(0,4))
         modebar=ttk.Frame(system);modebar.pack(fill="x",pady=4)
         ttk.Label(modebar,text="Operating mode").pack(side="left")
         self.system_mode=ttk.Combobox(modebar,textvariable=a.mode_choice,values=modes.MODES,width=12,state="readonly")
@@ -138,6 +138,20 @@ class NativePages:
         ttk.Label(motor,text="Edit value").grid(row=0,column=1,sticky="w",padx=5)
         ttk.Label(motor,text="Controller").grid(row=0,column=2,sticky="w",padx=5)
         for row,key in enumerate(modes.SYSTEM_KEYS,1):self.field(motor,row,key,LABELS[key])
+        transport=ttk.LabelFrame(inner,text="Controller UART transport",padding=8);transport.pack(fill="x",pady=4)
+        self.transport_baud=tk.StringVar(value=a.native_baud.get())
+        self.transport_address=tk.StringVar(value=a.native_address.get())
+        ttk.Label(transport,text="Baud").grid(row=0,column=0,sticky="w")
+        self.transport_baud_picker=ttk.Combobox(transport,textvariable=self.transport_baud,values=("9600","19200","25000","38400","57600","115200"),width=10,state="disabled")
+        self.transport_baud_picker.grid(row=0,column=1,padx=5)
+        self.transport_baud_apply=ttk.Button(transport,text="Change baud",command=lambda:self.change_transport("baud"),state="disabled")
+        self.transport_baud_apply.grid(row=0,column=2,padx=4)
+        ttk.Label(transport,text="Address").grid(row=1,column=0,sticky="w")
+        self.transport_address_picker=ttk.Combobox(transport,textvariable=self.transport_address,values=tuple("{:02X}".format(i) for i in range(0xe0,0xea)),width=10,state="disabled")
+        self.transport_address_picker.grid(row=1,column=1,padx=5)
+        self.transport_address_apply=ttk.Button(transport,text="Change address",command=lambda:self.change_transport("address"),state="disabled")
+        self.transport_address_apply.grid(row=1,column=2,padx=4)
+        ttk.Label(transport,text="Change one setting at a time. Output remains inhibited.",wraplength=540).grid(row=2,column=0,columnspan=3,sticky="w",pady=4)
         buttons=ttk.Frame(system);buttons.pack(fill="x",pady=6)
         self.system_apply=self.button(buttons,"Apply system settings",self.apply,True)
         self.refresh_settings=self.button(buttons,"Read current settings",self.reload)
@@ -485,6 +499,11 @@ class NativePages:
         if name=="Dashboard":self.a.workspace_book.select(self.a.workspace_routes[name][1])
         elif name in self.frames:self.a.workspace_book.select(self.frames[name])
         else:self.a.message.set("Travel limits are excluded from native R02.")
+    def change_transport(self,which):
+        live=self.s.live
+        if not live or not live.get("verified") or not (live.get("extension") or {}).get("transport_config") or not live["inhibit"]:return
+        if which=="baud":self.s.change_transport(int(self.transport_baud.get()),int(self.a.native_address.get(),16))
+        elif which=="address":self.s.change_transport(int(self.a.native_baud.get()),int(self.transport_address.get(),16))
     def controls(self,online,disabled,ready):
         for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name=="Travel limits" else "normal")
         for b in self.writes:b.configure(state="normal" if disabled and self.system_baseline is not None else "disabled")
@@ -494,6 +513,10 @@ class NativePages:
         self.update_system_note()
         self.system_mode.configure(state="readonly" if disabled else "disabled")
         self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
+        ext=(self.s.live.get("extension") or {}) if self.s.live else {}
+        transport_ok=bool(disabled and ext.get("transport_config") and self.s.live["owner"]==1 and not self.s.live["storage"])
+        for picker,button in ((self.transport_baud_picker,self.transport_baud_apply),(self.transport_address_picker,self.transport_address_apply)):
+            picker.configure(state="readonly" if transport_ok else "disabled");button.configure(state="normal" if transport_ok else "disabled")
         for name in modes.MODES:
             active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
             self.mode_switch[name].configure(state="normal" if disabled and not active else "disabled")
@@ -538,6 +561,8 @@ class NativePages:
                 if name not in self.mode_profiles and not any(self.editor_values(name).values()):
                     self.set_editor(name,initial,checkpoint=True)
                 self.mode_seeded.add(name)
+        if kind in ("open","UART transport"):
+            self.transport_baud.set(self.a.native_baud.get());self.transport_address.set(self.a.native_address.get())
         self.system_status.set("Active mode: {} | Motor geometry: {} | UART: {} / {}".format(modes.MODES[data[0]],data[11],show(1,self.s.full.get(1)),show(2,self.s.full.get(2))))
         if kind.startswith("Capture "):
             name=kind[len("Capture "):]

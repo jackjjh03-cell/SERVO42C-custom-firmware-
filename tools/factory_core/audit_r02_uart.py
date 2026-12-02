@@ -7,6 +7,11 @@ import sys
 from apply_trajectory_research import replace
 
 def apply(root):
+    replace(root,"factory/src/sysinfo.c","    if(index==0xf9u){",
+        "    if(index==0xe7u)return 0x55415231u; /* UAR1 */\
+    if(index==0xf9u){")
+    replace(root,"tools/test_sysinfo.py","  if idx==0xed:want=0x52303232",
+        "  if idx==0xe7:want=0x55415231\\n  if idx==0xed:want=0x52303232")
     # Use the exact supported baud list. Invalid persisted data must not
     # configure a nonsensical divisor or leave the board at an unreachable
     # address. Preserve every valid non-default serial setting.
@@ -91,7 +96,7 @@ __attribute__((used,noinline)) void factory_startup_diagnostics(void) {""")
     assert transport.mmio.get(0x40000004,0)&1
     assert transport.mmio.get(0xe000e100,0)&64
     assert transport.mmio.get(0x40000018,0)==48000000//(baud*8)
-    for selector,value in ((0,mode),(1,baud),(2,address),(0xfe,0x4f533432)):
+    for selector,value in ((0,mode),(1,baud),(2,address),(0xfe,0x4f533432),(0xe7,0x55415231)):
      body=bytes((address,0x8d,selector))
      frame=body+bytes((sum(body)&255,))
      for byte in frame:
@@ -106,6 +111,21 @@ __attribute__((used,noinline)) void factory_startup_diagnostics(void) {""")
      assert bytes(received)==expected+bytes((sum(expected)&255,)),(mode,baud,address,selector,received)
      assert not transport.ram[0x6a8] and not transport.ram[0x6a9]
      assert transport.ram[0x735]==mode and not transport.ram[0x5e2]
+    # Exercise actual factory menu dispatcher with same live setting;
+    # it must acknowledge without writing flash or energizing output.
+    transport.ram[owner]=transport.ram[latch]=1
+    for op,arg in ((0x8a,(9600,19200,25000,38400,57600,115200).index(baud)+1),(0x8b,address-0xe0)):
+     body=bytes((address,op,arg))
+     for byte in body+bytes((sum(body)&255,)):
+      transport.mmio[0x40000010]=1;transport.mmio[0x40000000]=byte
+      transport.execute(addr('uart0_irq'))
+     received=[transport.mmio[0x40000000]&255]
+     for _ in range(2):
+      transport.mmio[0x40000010]=2;transport.execute(addr('uart0_irq'))
+      received.append(transport.mmio[0x40000000]&255)
+     transport.mmio[0x40000010]=2;transport.execute(addr('uart0_irq'))
+     assert received==[address,1,(address+1)&255],(mode,baud,address,op,received)
+     assert transport.ram[latch]==1 and not transport.ram[0x5e2]
  # Repair missing or invalid stored transport values without writing flash.
  for baud,address in ((0,0xffff),(12345,0),(0xffffffff,0xe5)):
   transport=VM(flash,ins,bytearray(8192),{})

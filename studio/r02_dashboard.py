@@ -77,6 +77,10 @@ def read_snapshot(client,full=False,cancel=None):
             try:client.independent_ramps=exchange(0x8d,[0xec],4)==0x41535931
             except (IOError,ValueError):client.independent_ramps=False
         ext['independent_ramps']=bool(client.independent_ramps)
+        if full or not hasattr(client,'transport_config'):
+            try:client.transport_config=exchange(0x8d,[0xe7],4)==0x55415231
+            except (IOError,ValueError):client.transport_config=False
+        ext['transport_config']=bool(client.transport_config)
     guarded=bool(ext is not None or getattr(client,"abi",None) in (0x00010002,0x00010003,0x00010004,0x00010005))
     # During the original blocking foreground calibration, never present the
     # temporary gains/mode or ordinary enable state as a synchronized report.
@@ -348,6 +352,16 @@ class NativeDashboard:
         target=MODE_LABELS[mode]
         detail=" Restore its saved PC profile." if target in profiles else " No saved target profile; existing shared values will remain."
         self.action("Mode",lambda c:self.pages.switch_mode(c,mode,profiles,location,self.cancel),"Switch to "+target+" while output is inhibited?"+detail+" The current mode is captured if not already saved.",True)
+    def sync_transport(self):
+        c=self.client
+        if c is None:return
+        baud,address=c.port.baudrate,c.address
+        self.app.native_baud.set(str(baud));self.app.native_address.set("{:02X}".format(address))
+        self.opener=lambda port:open_r02(port,baud,address)
+        self.pages.transport_baud.set(str(baud));self.pages.transport_address.set("{:02X}".format(address))
+    def change_transport(self,baud,address):
+        self.action("UART transport",lambda c:c.change_transport(baud,address,self.cancel),
+                    "Change the controller's stored UART setting while output is inhibited? Studio will reconnect at the requested setting. If communication is lost, check the OLED and reconnect manually.",True)
     def toggle_motor(self):
         if not self.live or not self.live.get("verified"):
             self.app.message.set("Motor state unknown; use STOP / Disable or independent cutoff.");return
@@ -649,7 +663,9 @@ class NativeDashboard:
                     self.app.message.set(result);self.pages.diagnostic_result.set(result);self.controls()
                     if self.live is None:self.failures=0;self.first=True
                     self.next_poll=time.monotonic()+.5
-                else:self.render(result)
+                else:
+                    if kind=="UART transport":self.sync_transport()
+                    self.render(result)
                 if kind=="open" and not result.get("warnings"):self.app.message.set("Connected to controller. No writes sent.")
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
@@ -666,6 +682,7 @@ class NativeDashboard:
                 # standalone operation. A failed Disable is not retried.
                 was_owned=bool(self.cached and self.cached.get("owner")==1)
                 motion_failed=(kind in ("Velocity","Jog","Raw torque","Move","Enable") or self.velocity is not None)
+                if kind=="UART transport":self.sync_transport()
                 self.unknown(exc)
                 if kind=="manual-read":self.pages.diagnostic_result.set("Read failed: "+str(exc))
                 if was_owned and motion_failed and not self.close_pending:
