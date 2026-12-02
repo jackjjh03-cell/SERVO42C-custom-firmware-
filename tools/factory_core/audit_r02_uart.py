@@ -11,6 +11,32 @@ def apply(root):
         "    if(index==0xe7u)return 0x55415231u; /* UAR1 */\n    if(index==0xf9u){")
     replace(root,"tools/test_sysinfo.py","  if idx==0xed:want=0x52303232",
         "  if idx==0xe7:want=0x55415231\n  if idx==0xed:want=0x52303232")
+    # A local EN=Hold selection in UART is a deliberate request to hold,
+    # even after a standalone legacy F3 Disable. Never let a settings write
+    # or local menu selection clear PC ownership or its Stop latch.
+    replace(root,"factory/src/menu.c","uint32_t menu_enable(uint32_t v) {",
+        """extern volatile uint8_t studio_local_busy,studio_owned,studio_inhibit;
+extern void factory_refresh_mode(void);
+uint32_t menu_enable(uint32_t v) {""")
+    replace(root,"factory/src/menu.c","""        RECORD->runtime.enable_mode=(uint8_t)v;
+        factory_commit();
+    }
+    return v;
+}""","""        RECORD->runtime.enable_mode=(uint8_t)v;
+        factory_commit();
+    }
+    if(v==2 && LIVE->control_mode==2 && studio_local_busy && !studio_owned &&
+       !studio_inhibit && !RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)) &&
+       !RAM8(WORK_RAM(WS_UART_MOTION_STATE)) &&
+       !RAM8(WORK_RAM(WS_MOTION_FEEDBACK)) && !RAM8(WORK_RAM(WS_STALL_FLAG)) &&
+       !RAM8(WORK_RAM(WS_ENCODER_STATUS)) && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) &&
+       RAM16(WORK_RAM(WS_CALIBRATION_KNOT_VALID))==1 &&
+       RAM16(WORK_RAM(WS_CALIBRATION_LUT_VALID))==1 && LIVE->motion_saved_raw==65535u){
+        RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=1;
+        factory_refresh_mode();
+    }
+    return v;
+}""")
     # Use the exact supported baud list. Invalid persisted data must not
     # configure a nonsensical divisor or leave the board at an unreachable
     # address. Preserve every valid non-default serial setting.
