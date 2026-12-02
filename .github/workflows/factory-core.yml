@@ -6,6 +6,8 @@ on:
       - '.github/workflows/factory-core.yml'
       - 'tools/factory_core/**'
       - 'docs/factory-candidate-validation.md'
+      - 'studio/**'
+      - 'tests/**'
   workflow_dispatch:
 jobs:
   build:
@@ -52,6 +54,9 @@ jobs:
           python3 tools/factory_core/apply_r02_calibration.py "$src"
           python3 tools/factory_core/apply_r02_oled.py "$src"
           python3 tools/factory_core/research_lto.py "$src" boundary-lto
+          python3 tools/factory_core/apply_r02_ram_sine.py "$src"
+          python3 tools/factory_core/apply_r02_extensions.py "$src"
+          python3 tools/factory_core/harden_r02_extensions.py "$src"
           test ! -f "$src/factory/src/factory_limits.c"
           cmake -S "$src" -B "$src/build/custom" -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/arm-clang.cmake -DCMAKE_C_FLAGS=-flto
           cmake --build "$src/build/custom"
@@ -79,8 +84,25 @@ jobs:
           path: factory-core-artifacts/
           if-no-files-found: error
           retention-days: 30
+  studio-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb xauth
+      - run: python3 -m unittest discover -s tests -p 'test_studio*.py'
+      - run: xvfb-run -a /usr/bin/python3 tests/r02_studio_smoke.py
+      - run: xvfb-run -a /usr/bin/python3 tests/r02_extended_smoke.py
+  studio-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
+      - run: python -m pip install -r studio/requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_studio*.py'
   publish:
-    needs: build
+    needs: [build, studio-tests, studio-windows]
     if: github.ref == 'refs/heads/hardware-rework'
     runs-on: ubuntu-latest
     permissions:
@@ -93,6 +115,22 @@ jobs:
         with:
           name: factory-core-${{ github.sha }}
           path: factory-core-artifacts
+      - name: Assemble matched development package
+        run: |
+          set -eu
+          mkdir -p package/firmware/r02-development
+          git archive HEAD studio tools docs README.md LICENSE NOTICE.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
+          cp factory-core-artifacts/FACTORY-CORE-R02-application.hex package/firmware/r02-development/R02-application.hex
+          cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/r02-development/R02-BUILD.json
+          cp factory-core-artifacts/control-parity.log package/firmware/r02-development/
+          cp factory-core-artifacts/r02-generated-source.tar.gz package/firmware/r02-development/
+          test "$(find package -iname '*.hex' | wc -l)" -eq 1
+          printf '%s\n' 'OpenSERVO42C R02 integration candidate — physical validation required.' 'Use only the included R02-application.hex and Studio. Never erase reserved pages.' 'Restore the verified same-board R02 backup first if returning from MOTOR.' 'Use the native R02 connection, 115200 / E0. Initial calibration before UART startup is local.' 'Torque is experimental raw demand, not calibrated N·m. Independent hardware power cutoff is required.' 'Travel limits intentionally omitted.' > package/START-HERE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: R02-matched-development-${{ github.sha }}
+          path: package/
+          if-no-files-found: error
       - name: Verify R02 application and publish only after regression checks
         run: |
           set -eu
@@ -114,7 +152,7 @@ jobs:
           # this builds. Accept only publication/unrelated changes: the
           # exact factory workflow and source must still match the build.
           git fetch origin hardware-rework
-          if ! git diff --quiet "$GITHUB_SHA" origin/hardware-rework -- .github/workflows/factory-core.yml tools/factory_core; then
+          if ! git diff --quiet "$GITHUB_SHA" origin/hardware-rework -- .github/workflows/factory-core.yml tools/factory_core studio tests; then
             echo "Factory source changed; refusing stale factory-core output."
             exit 0
           fi

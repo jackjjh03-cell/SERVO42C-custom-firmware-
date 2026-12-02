@@ -3,6 +3,7 @@
 Native factory settings persist immediately. Never translate Q9 gains into the
 archived MOTOR Q12 configuration or manufacture unsupported fault data.
 """
+import csv
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,validate_configuration,profile_text,parse_profile,FIELDS,show
@@ -12,7 +13,7 @@ class NativePages:
     def __init__(self,session):
         self.s=session;self.a=session.app
         self.frames={};self.fields={};self.editors=[];self.writes=[];self.baseline=None;self.recommendation=None
-        self.speed=tk.StringVar(value="1");self.curve=tk.StringVar(value="Trapezoid");self.ramp=tk.StringVar(value="6")
+        self.speed=self.a.rate;self.speed.set("1");self.curve=tk.StringVar(value="Trapezoid");self.ramp=tk.StringVar(value="6")
         self.profile_info=tk.StringVar(value="Motion uses native pulses per auxiliary tick; RPM depends on microsteps and actual timing.")
         self.cal_info=tk.StringVar(value="Calibration not inspected")
         self.phase_info=tk.StringVar(value="No native phase feedback")
@@ -20,6 +21,19 @@ class NativePages:
         self.details=tk.StringVar(value="Waiting for native data")
         a=self.a
         self.original_graph_caption=a.graph_caption.get()
+        # Native labels in the existing dashboard, restoring the archived UI
+        # unchanged when the R02 session closes.
+        self.old_labels=[]
+        for child in a.increment_row.winfo_children():
+            if isinstance(child,ttk.Label) and child.cget('text') in ('Hold speed (RPM)','Hold: press and release   Steps: click once'):
+                self.old_labels.append((child,child.cget('text')))
+                child.configure(text='Speed (pulses/tick)' if child.cget('text')=='Hold speed (RPM)' else '')
+        self.motion_row=ttk.Frame(a.dashboard_motion)
+        self.motion_label=ttk.Label(self.motion_row,text='Lease (native ticks)');self.motion_label.pack(side='left')
+        self.lease_entry=ttk.Entry(self.motion_row,textvariable=a.lease,width=7);self.lease_entry.pack(side='left',padx=4)
+        self.torque_label=ttk.Label(self.motion_row,text='Raw demand (1–1000)')
+        self.torque_entry=ttk.Entry(self.motion_row,textvariable=a.torque,width=7)
+        a.lease.set('100');a.torque.set('100')
         # Put the native controls in the same sidebar and main notebook,
         # not an overlay replacing the original Studio.
         for name in ("Motor setup","PID tuning","Calibration","Response trace","Phase feedback","Diagnostics"):
@@ -66,6 +80,14 @@ class NativePages:
         ttk.Label(cal,text="Factory encoder calibration",style="Heading.TLabel").pack(anchor="w")
         ttk.Label(cal,textvariable=self.cal_info,wraplength=650).pack(anchor="w",pady=8)
         ttk.Label(cal,text="The successful R02 sweep and board-specific LUT remain unchanged. Initial calibration is performed using the controller menu before UART startup. Do not import another board's LUT.",wraplength=650).pack(anchor="w")
+        self.cal_progress=tk.IntVar(value=0)
+        ttk.Progressbar(cal,maximum=400,variable=self.cal_progress,length=350).pack(anchor='w',pady=4)
+        self.cal_start=self.button(cal,'Start native calibration',session.start_calibration,True)
+        self.cal_read=self.button(cal,'Read calibration table',session.read_knots,True)
+        self.cal_export=self.button(cal,'Export calibration CSV',self.export_knots)
+        self.knots=[]
+        self.cal_canvas=tk.Canvas(cal,height=155,background='#151a21',highlightthickness=0);self.cal_canvas.pack(fill='x',pady=6)
+        self.cal_canvas.bind('<Configure>',lambda _:self.draw_knots())
         self.button(cal,"Refresh native calibration status",self.reload)
         self.button(cal,"Disable output",session.disable)
         self.button(cal,"Save calibration/status report",lambda:session.report(True))
@@ -86,6 +108,28 @@ class NativePages:
         ttk.Label(diag,textvariable=self.details,wraplength=650).pack(anchor="w")
         # Travel limits deliberately excluded from the R02 scope.
         a.workspace_buttons["Travel limits"].pack_forget()
+    def native_motion_controls(self,selected,extended,move):
+        if selected in (4,5) and extended:
+            if not self.motion_row.winfo_manager():self.motion_row.pack(fill='x',pady=(0,5),before=self.a.motion_panels[1].master)
+            if selected==5:
+                self.torque_label.pack(side='left',padx=4);self.torque_entry.pack(side='left')
+            else:self.torque_label.pack_forget();self.torque_entry.pack_forget()
+            self.lease_entry.configure(state='normal' if move else 'disabled')
+            self.torque_entry.configure(state='normal' if move else 'disabled')
+        else:self.motion_row.pack_forget()
+    def draw_knots(self):
+        cv=self.cal_canvas;cv.delete('all')
+        if not self.knots:return
+        width=max(cv.winfo_width()-24,1);height=max(cv.winfo_height()-24,1)
+        cv.create_line(*[v for i,k in enumerate(self.knots) for v in (12+width*i/199,12+height*(1-k/16383))],fill='#66bdf7',width=2)
+    def export_knots(self):
+        if not self.knots:self.a.message.set('Read calibration table first.');return
+        path=filedialog.asksaveasfilename(defaultextension='.csv',filetypes=[('CSV','*.csv')])
+        if path:
+            try:
+                with open(path,'w',newline='',encoding='utf-8') as f:
+                    w=csv.writer(f);w.writerow(('knot_index','native_encoder_raw'));w.writerows(enumerate(self.knots))
+            except OSError as exc:self.a.message.set(str(exc))
     def field(self,parent,row,key,label):
         var=tk.StringVar(value="");self.fields[key]=var
         ttk.Label(parent,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=3)
@@ -107,6 +151,12 @@ class NativePages:
         if hasattr(self,"tune"):
             self.tune.configure(state="normal" if disabled and ready and self.s.live["data"][0]==2 else "disabled")
             self.use.configure(state="normal" if disabled and self.recommendation is not None else "disabled")
+        if hasattr(self,'cal_start'):
+            ext=self.s.live.get('extension') if self.s.live else None
+            cal_ok=bool(disabled and ext and self.s.live['data'][0]!=0 and not self.s.live['storage'] and not ext['gates'])
+            self.cal_start.configure(state='normal' if cal_ok else 'disabled')
+            self.cal_read.configure(state='normal' if cal_ok and self.s.live['data'][35]==1 else 'disabled')
+            self.cal_export.configure(state='normal' if self.knots else 'disabled')
     def render(self,result,kind):
         data=result["data"]
         if len(data)==len(FIELDS):
@@ -114,6 +164,12 @@ class NativePages:
             for key,v in self.baseline.items():self.fields[key].set("" if v is None else str(v))
         for i,v in data.items():self.tree.item(self.ids[i],values=(FIELDS[i],show(i,v)))
         self.cal_info.set("Encoder status {} | LUT ready {} | Knots {} | LUT valid {} | Sweep fault {}".format(data[34],data[35],data[36],data[37],int(result["calibration"])))
+        ext=result.get('extension')
+        if ext:
+            self.cal_progress.set(ext['cal_progress'])
+            self.cal_info.set(self.cal_info.get()+' | Last sweep: '+('idle','queued','sweeping','cancelling','completed','failed/cancelled')[ext['cal_state']])
+        if kind=='Read knots':self.knots=result['action_value'];self.draw_knots()
+        elif kind=='Calibration' or ext and ext['cal_state'] in (4,5) and self.s.cal_busy:self.knots=[];self.draw_knots()
         self.phase_info.set("Current feedback 1: {} raw\nCurrent feedback 2: {} raw\nElectrical phase: {} / 1024\nNative control demand: {} raw\nCurrent command: {} raw".format(show(42,data[42]),show(43,data[43]),data[44],show(32,data[32]),data[4]))
         self.details.set("PC inhibit: {} | Storage fault: {} | Calibration fault: {}".format(result["inhibit"],result["storage"],result["calibration"]))
         if kind=="PID trial":
@@ -152,6 +208,8 @@ class NativePages:
             for key,value in zip(("Kp raw","Ki raw","Kd raw"),self.recommendation):self.fields[key].set(str(value))
             self.navigate("Motor setup")
     def close(self):
+        self.motion_row.destroy()
+        for widget,label in self.old_labels:widget.configure(text=label)
         for frame in self.frames.values():frame.destroy()
         a=self.a
         # Restore the archived UI's navigation, without enabling its protocol.

@@ -20,7 +20,7 @@ R02 factory-derived initialization, current regulation, position control, encode
 
 [Exact R02 application that calibrated](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/blob/41fb67ea5d99c4db4c120f606cdfae265eb1f674/firmware/factory-core/FACTORY-CORE-R02-application.hex). Restore a verified same-board backup containing the successful calibration before switching back from the independent MOTOR layout. Do not mass erase. The baseline is not a complete flash image.
 
-The **R02 Studio stage 1** package uses the full Studio shell and its native dashboard, with read-only connection, live position/encoder and fault telemetry, graph/CSV and verified output inhibit. Other pages are retained but not yet connected to R02; do not interpret their disabled controls as deleted features. [Builds](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/r02-studio.yml). Do not use previously published MOTOR packages as R02 firmware.
+The matching R02 firmware and Studio development package is assembled only after compiled regression, Linux UI and Windows Python 3.8 tests pass. [R02 integration builds](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml). Native dashboard, settings, finite motion profiles, leased velocity/jog, calibration progress and LUT readback, PID trials, OLED and diagnostics are integrated; torque is experimental bounded raw demand. No travel limits. Physical validation remains required; do not use older independent MOTOR images.
 
 ## Install Studio
 

@@ -40,6 +40,15 @@ def main():
         oldelf=wrap_original(stock,pathlib.Path(temp.name))
         oldsyms={"motion_timer_irq":0x6d14,"current_adc_irq":0x464,"factory_read_encoder":0x51dc,"factory_irq_config":0xfec}
         images.insert(0,(oldsyms,load_ins(oldelf,0xc0,0x7a00),stock,True))
+    sine_tables={}
+    for syms,ins,flash,legacy in images:
+        if syms.get("sine_q14",0)>=0x20000000:
+            vm=VM(flash,ins,bytearray(8192),{})
+            vm.execute(syms["initialize_sine_table"]&~1,limit=100000)
+            offset=syms["sine_q14"]-0x20000000
+            table=bytes(vm.ram[offset:offset+2560])
+            assert hashlib.sha256(table).hexdigest()=="25032e0006c0a329b5ee543d8321aeeef7da88cbb585ccd8f265397cbc87c04e"
+            sine_tables[id(syms)]=(offset,table)
     rng=random.Random(0x42c2026)
     peaks={}
     def compare(name,ram,mmio,encoder,k):
@@ -50,7 +59,10 @@ def main():
                          ("factory_irq_config",lambda v:None)):
                 if n not in syms:raise RuntimeError("Missing model boundary: "+n)
                 callbacks[syms[n]&~1]=(n,fn)
-            vm=VM(flash,ins,ram,mmio,callbacks=callbacks,legacy=legacy)
+            memory=bytearray(ram)
+            if id(syms) in sine_tables:
+                offset,table=sine_tables[id(syms)];memory[offset:offset+len(table)]=table
+            vm=VM(flash,ins,memory,mmio,callbacks=callbacks,legacy=legacy)
             vm.execute(syms[name]&~1,limit=200000)
             results.append((bytes(vm.ram[:0xa54]),vm.mmio,vm.calls,vm.steps))
         if len(results)==3:

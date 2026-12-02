@@ -1,0 +1,43 @@
+import unittest
+from threading import Event
+from studio import r02_native as n
+from studio.r02_dashboard import read_snapshot
+
+class Client:
+    abi=0x00010004
+    def __init__(self):
+        self.mode=2;self.state=0;self.gates=3;self.inhibited=False;self.motion=0;self.lease=0;self.writes=[]
+    def identify(self):return self.mode
+    def pc_inhibited(self):return self.inhibited
+    def calibration_fault(self):return False
+    def disabled(self):
+        if not self.inhibited or self.gates:raise ValueError('not disabled')
+    def query(self,i):return {0:self.mode,3:16,4:1200,7:1,11:25,13:1200,19:65535,24:int(bool(self.gates)),25:self.motion,31:int(not self.inhibited),35:1,36:1,37:1}.get(i,0)
+    def report(self):return [self.query(i) for i in range(45)]
+    def encoder_sample(self,mode):return (1.,65536) if mode else None
+    def exchange(self,op,args,count):
+        if op==0x8d:return {0xed:n.SIGNATURE,0xf1:self.state,0xf5:10,0xf6:self.gates,0xfc:int(self.inhibited),0xfb:1,0xf2:0,0xf0:self.lease}.get(args[0],0)
+        if op==0xab:return ((args[0]<<8)|args[1])*81
+        self.writes.append((op,args))
+        if op==0x8e and args==[5]:self.state=1
+        if op==0xa0:self.lease=(args[0]<<8)|args[1]
+        if op in (0xf6,0xaa):self.motion=1
+        return 1
+
+class ExtensionTests(unittest.TestCase):
+    def test_calibration(self):
+        c=Client();c.inhibited=True;c.gates=0
+        n.start_calibration(c,Event());self.assertEqual(c.writes,[(0x8e,[5])]);self.assertTrue(read_snapshot(c)['cal_busy'])
+        c.state=4;self.assertEqual(len(n.read_knots(c,Event())),200);self.assertFalse(read_snapshot(c).get('cal_busy'))
+    def test_motion_and_cancel(self):
+        c=Client();cancel=Event();n.leased_motion(c,2,100,-1,False,cancel)
+        self.assertEqual(c.writes,[(0xa0,[0,100]),(0xf6,[2])]);n.renew(c,2,-1,cancel)
+        c.lease=0
+        with self.assertRaises(IOError):n.renew(c,2,-1,cancel)
+        c.motion=0;cancel.set()
+        with self.assertRaises(ValueError):n.leased_motion(c,2,100,1,False,cancel)
+        self.assertEqual(len(c.writes),3)
+    def test_torque(self):
+        c=Client();n.leased_motion(c,100,100,-1,True,Event());self.assertEqual(c.writes[-1],(0xaa,[255,156]))
+        c.motion=0
+        with self.assertRaises(ValueError):n.leased_motion(c,1001,100,1,True,Event())

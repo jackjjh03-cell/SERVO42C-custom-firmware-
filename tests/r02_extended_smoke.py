@@ -1,0 +1,41 @@
+"""UI smoke with native extension mock; no hardware."""
+import tkinter as tk
+from tkinter import messagebox
+import time, pathlib,sys,tempfile
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
+from studio.app import Studio
+from test_studio_r02_extensions import Client
+class Port:
+    def close(self):pass
+class Fake(Client):
+    port=Port()
+    def stop_disable(self):self.inhibited=True;self.gates=0;self.motion=0;self.lease=0
+    def release_inhibit(self,cancel):self.inhibited=False;self.gates=3
+    def select_mode(self,m):self.mode=m
+    def start_increment(self,*a):return 16
+
+def main():
+    root=tk.Tk();errors=[];root.report_callback_exception=lambda *a:errors.append(a)
+    c=Fake();messagebox.askyesno=lambda *a,**k:True
+    with tempfile.TemporaryDirectory() as folder:
+        a=Studio(root,preferences_path=pathlib.Path(folder)/'prefs.json',native_opener=lambda _:c);a.port.set('COM12');a.connect_native()
+        def wait(pred):
+            deadline=time.monotonic()+8
+            while not pred():
+                root.update();time.sleep(.01)
+                if errors:raise AssertionError(errors)
+                if time.monotonic()>deadline:raise AssertionError(a.message.get())
+        wait(lambda:a.native and a.native.live and a.native.future is None)
+        assert not c.writes
+        a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
+        a.mode_choice.set('UART · Jog');a.choose_mode();a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
+        a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
+        assert c.writes[-1]==(0xf6,[129])
+        a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
+        a.native.pages.navigate('Calibration');root.update();a.native.start_calibration();wait(lambda:a.native.cal_busy)
+        assert c.state==1
+        c.state=4;wait(lambda:not a.native.cal_busy and a.native.live and a.native.future is None)
+        a.native.read_knots();wait(lambda:len(a.native.pages.knots)==200)
+        a.disconnect();wait(lambda:a.native is None);a.worker.shutdown(wait=True)
+    root.destroy();print('PASS: extended native Studio connection, jog, disable, calibration progress and knot readback.')
+if __name__=='__main__':main()

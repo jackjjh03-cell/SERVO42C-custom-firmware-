@@ -1,0 +1,65 @@
+"""Native R02 extensions; all safety decisions are checked by the controller."""
+SIGNATURE=0x52303232
+
+
+def read_extension(c):
+    if c.exchange(0x8d,[0xed],4)!=SIGNATURE:return None
+    state=c.exchange(0x8d,[0xf1],4)
+    progress=c.exchange(0x8d,[0xf5],4)
+    gates=c.exchange(0x8d,[0xf6],4)
+    if state not in range(6) or not 0<=progress<=400 or gates not in range(4):raise IOError('Invalid native calibration/gate status')
+    return dict(cal_state=state,cal_progress=progress,gates=gates)
+
+
+def put16(c,op,value):
+    value&=65535
+    if c.exchange(op,[value>>8,value&255],1)!=1:raise IOError('Native command rejected; not retransmitted')
+
+
+def start_calibration(c,cancel):
+    c.disabled()
+    status=read_extension(c)
+    if not status or status['cal_state'] in (1,2,3) or status['gates'] or c.query(0)==0:raise ValueError('Disable the drive and select FOC/UART before calibration')
+    if cancel.is_set():raise ValueError('Calibration cancelled before transmission')
+    if c.exchange(0x8e,[5],1)!=1:raise IOError('Native calibration request rejected')
+
+
+def read_knots(c,cancel):
+    c.disabled()
+    if not read_extension(c) or c.query(35)!=1 or c.query(36)!=1 or c.query(37)!=1:raise ValueError('No verified native calibration table')
+    out=[]
+    for i in range(200):
+        if cancel.is_set():raise ValueError('Calibration read cancelled')
+        v=c.exchange(0xab,[i>>8,i&255],4)
+        if not 0<=v<16384:raise IOError('Invalid native knot')
+        out.append(v)
+    return out
+
+
+def motion_ready(c):
+    if c.identify()!=2 or c.pc_inhibited() or c.calibration_fault():raise ValueError('Enable owned, calibrated UART mode first')
+    if c.exchange(0x8d,[0xfb],4)!=1 or c.exchange(0x8d,[0xf2],4)!=0:raise ValueError('No PC ownership or flash fault')
+    if any(c.query(i)!=v for i,v in ((7,1),(19,65535),(24,1),(25,0),(26,0),(31,1),(34,0),(35,1),(36,1),(37,1),(39,0))):raise ValueError('Native readiness check failed')
+    ext=read_extension(c)
+    if not ext or ext['gates']!=3 or ext['cal_state'] in (1,2,3):raise ValueError('Native gate or calibration state invalid')
+
+
+def leased_motion(c,speed,ticks,direction,torque,cancel):
+    if not 1<=ticks<=2000 or direction not in (-1,1):raise ValueError('Lease must be 1–2000 native ticks')
+    if torque:
+        if not 1<=abs(speed)<=1000:raise ValueError('Raw experimental torque demand: 1–1000')
+    elif not 1<=speed<=127:raise ValueError('Native speed: 1–127 pulses/tick')
+    motion_ready(c)
+    if cancel.is_set():raise ValueError('Motion cancelled before transmission')
+    put16(c,0xa0,ticks)
+    if cancel.is_set():raise ValueError('Motion cancelled before transmission')
+    if torque:put16(c,0xaa,abs(speed)*direction)
+    elif c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity rejected; no automatic retry')
+
+
+def renew(c,speed,direction,cancel):
+    # Never restart a stopped motor as part of renewal. Controller admission
+    # also checks active ownership, direction, speed, faults, and the lease.
+    if cancel.is_set() or c.query(25)!=1 or c.exchange(0x8d,[0xf0],4)==0:raise IOError('Velocity lease ended; explicit enable required')
+    if cancel.is_set():raise IOError('Motion cancelled')
+    if c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity renewal rejected')

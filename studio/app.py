@@ -1274,7 +1274,7 @@ class Studio:
         self.submit(lambda c:commissioning.step_increment(c,steps,direction),lambda result:self.message.set(result))
 
     def start_dashboard_press(self,event,direction):
-        if self.native is not None:return None
+        if self.native is not None:return self.native.hold_press(direction) if str(event.widget.cget("state"))!="disabled" else None
         if not self.snapshot or self.snapshot[0]["mode"]!=1 or self.step_increment.get()!="Hold":return None # normal ttk click
         if str(event.widget.cget("state"))=="disabled" or self.jog_press is not None:return "break"
         if not self.device_version or self.device_version[:3]<(0,1,17):
@@ -1297,13 +1297,14 @@ class Studio:
         self.jog_timer=self.root.after(150,self.renew_dashboard_jog)
 
     def end_dashboard_press(self,event=None):
-        if self.native is not None:return None
+        if self.native is not None:return self.native.hold_release()
         if self.jog_press is not None:
             self.cancel_dashboard_press();return "break"
         if self.snapshot and self.snapshot[0]["mode"]==1 and self.step_increment.get()=="Hold":return "break"
         return None
 
     def cancel_dashboard_press(self,event=None):
+        if self.native is not None:self.native.hold_release();return
         if self.jog_timer is not None:self.root.after_cancel(self.jog_timer);self.jog_timer=None
         if self.jog_press is None:return
         token,_=self.jog_press;token.set();self.jog_press=None
