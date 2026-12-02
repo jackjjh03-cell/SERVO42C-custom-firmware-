@@ -234,7 +234,7 @@ class MotionPlanner:
                     self.native_rate.get(),self.native_curve.get(),self.native_ramp.get(),self.down_shift())
                 p=self.result
                 self.stats.set("Travel: {:.5g} rev  |  Pulses: {:,}  |  Duration: {:,} ticks  |  Peak: {} pulses/tick".format(p["revolutions"],p["pulses"],p["ticks"],p["peak"]))
-                self.note.set(("Native constant-rate command; final timing depends on the factory completion path. " if self.native_curve.get()=="Constant" else "Exact shaped pulse schedule; accel 2^{} and decel 2^{} ticks. ".format(self.native_ramp.get(),self.down_shift()))+"This is commanded motion, not measured shaft response. Apply copies the validated settings into planned jog (one revolution maximum)."+(" Independent ramps are not supported by the connected firmware; preview only." if self.requires_independent() and not self.last_independent else ""))
+                self.note.set(("Native constant-rate command pulse schedule; controller completion also waits for position consumption and native settling. " if self.native_curve.get()=="Constant" else "Exact shaped pulse schedule; accel 2^{} and decel 2^{} ticks. ".format(self.native_ramp.get(),self.down_shift()))+"This is commanded motion, not measured shaft response. Apply copies the validated settings into planned jog (one revolution maximum)."+(" Independent ramps are not supported by the connected firmware; preview only." if self.requires_independent() and not self.last_independent else ""))
             else:
                 self.result=design_plan(sign*self.distance.get(),self.rpm.get(),self.accel.get(),self.decel.get(),self.design_curve.get())
                 p=self.result

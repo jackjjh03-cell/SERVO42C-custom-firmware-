@@ -44,7 +44,16 @@ extern uint32_t studio_prepare_move(uint32_t count, uint8_t rate);""")
     replace(root,src+"auxiliary_timer.c","extern volatile uint8_t studio_owned;",
         """extern volatile uint8_t studio_owned,studio_inhibit;
 #include "factory_profile.h"
-extern FactoryProfile studio_profile;""")
+extern FactoryProfile studio_profile;
+extern volatile uint32_t studio_constant_left;""")
+    replace(root,src+"auxiliary_timer.c","        if (RAM8(state)==2 && pair(actual)==pair(target)) {",
+        """        if (RAM8(state)==2 && pair(actual)==pair(target) &&
+            (!studio_owned || (!studio_constant_left &&
+             (!studio_profile.denominator || factory_profile_done(&studio_profile))))) {""")
+    replace(root,src+"auxiliary_timer.c","            else if (mode==2 && pair(actual)!=pair(target)) {",
+        """            else if (mode==2 && (pair(actual)!=pair(target) ||
+                    (studio_owned && (studio_constant_left ||
+                     (studio_profile.denominator && !factory_profile_done(&studio_profile)))))) {""")
     replace(root,src+"auxiliary_timer.c","            if (mode==1) {",
         """            if(studio_owned && mode &&
                 (studio_inhibit || !RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)) ||
@@ -54,6 +63,7 @@ extern FactoryProfile studio_profile;""")
                 RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=0;
                 RAM8(state)=0;
                 studio_profile.denominator=0;
+                studio_constant_left=0;
             }
             else if (mode==1) {""")
     replace(root,src+"auxiliary_timer.c",
@@ -62,6 +72,15 @@ extern FactoryProfile studio_profile;""")
                     /* Independent exact pulse total. Do not compensate for
                      * a delayed motion ISR by emitting extra pulses. */
                     uint16_t n=factory_profile_step(&studio_profile);
+                    if(RAM8(direction))RAM16(position)+=n;
+                    else RAM16(position)-=n;
+                }else if(studio_owned){
+                    /* Constant speed has the same exact emitted-pulse
+                     * accounting as a shaped profile. The motion ISR may
+                     * not have consumed the previous timer increment yet. */
+                    uint16_t n=RAM16(step);
+                    if(studio_constant_left<n)n=(uint16_t)studio_constant_left;
+                    studio_constant_left-=n;
                     if(RAM8(direction))RAM16(position)+=n;
                     else RAM16(position)-=n;
                 }else{
@@ -84,11 +103,13 @@ extern FactoryProfile studio_profile;""")
     (root/"factory/src/factory_profile.c").write_text(module+"""
 volatile uint16_t studio_profile_config;
 FactoryProfile studio_profile;
+volatile uint32_t studio_constant_left;
 uint32_t studio_prepare_move(uint32_t count,uint8_t rate){
     studio_profile.denominator=0;
+    studio_constant_left=0;
     if(!count || count>102400u || !rate || rate>127u)return 0;
     uint16_t config=studio_profile_config;
-    if(!(config>>8))return 1;
+    if(!(config>>8)){studio_constant_left=count;return 1;}
     return factory_profile_begin(&studio_profile,count,rate,
                                  (uint8_t)(config>>8),(uint8_t)config);
 }
@@ -127,6 +148,38 @@ uint32_t studio_prepare_move(uint32_t count,uint8_t rate){
     last=counter;set_position(start+(total if direction else -total))
     if not w.ram[0x13]:break
    assert total==17 and w.ram[0x13]==0
+ # Delay the native motion IRQ deliberately: the timer must not emit
+ # extra pulses while the consumed position is still stale.
+ for direction in (False,True):
+  assert configure_profile(0,0)==1
+  start=65534 if direction else 1
+  set_position(start);put(w.ram,0x64a,start,2)
+  assert finite(direction,5,3)==1
+  last=word(0x10,2);total=0
+  for tick in range(6):
+   w.execute(addr('auxiliary_timer_irq'),limit=100000)
+   counter=word(0x10,2);delta=(counter-last)&65535
+   if not direction:delta=(-delta)&65535
+   assert delta==(3 if tick==0 else 2 if tick==1 else 0)
+   total+=delta;last=counter
+   assert w.ram[0x13]==2
+  assert total==5
+  set_position(start+(5 if direction else -5))
+  for _ in range(50):w.execute(addr('auxiliary_timer_irq'),limit=100000)
+  assert w.ram[0x13]==0
+ # Sparse shaped moves can reach their last nonzero pulse before the
+ # scheduled end. Completion must wait for the remaining zero ticks.
+ assert configure_profile(1,8)==1
+ set_position(100);put(w.ram,0x64a,100,2)
+ assert finite(True,1,1)==1
+ for tick in range(512):
+  w.execute(addr('auxiliary_timer_irq'),limit=100000)
+  set_position(100+((word(0x10,2)-100)&65535))
+  assert w.ram[0x13]==2
+ assert word(0x10,2)==101
+ for _ in range(50):w.execute(addr('auxiliary_timer_irq'),limit=100000)
+ assert w.ram[0x13]==0
+ print('PASS: exact constant-rate pulse budget with delayed position consumption, and shaped completion waits for scheduled end.')
  assert configure_profile(1,3)==1
  set_position(100);put(w.ram,0x64a,100,2)
  assert finite(True,17)==1
