@@ -45,6 +45,7 @@ def main():
     if a.independent_ramps and not a.profiled_candidate:raise ValueError("Independent ramps require profiled candidate")
     sys.path.insert(0,str(a.source/"tools"))
     from inspect_elf import read_application
+    from audit_factory import nm
     image,extent=read_application(a.elf)
     report=json.loads((a.elf.parent/"build_report.json").read_text())
     digest=hashlib.sha256(image).hexdigest()
@@ -61,6 +62,16 @@ def main():
     if a.profiled_candidate:
         manifest.update(trajectory_profiles=True, travel_limits=False, compiler_configuration=a.compiler_configuration, control_model_parity=True)
     if a.independent_ramps:manifest["independent_ramps"]=True
+    symbols=nm(a.elf)
+    stack_top,stack_floor,stack_budget=(symbols[name] for name in ("__stack_top","__stack_floor","__stack_budget"))
+    data_start,data_end,bss_start,bss_end=(symbols[name] for name in ("__data_start","__data_end","__bss_start","__bss_end"))
+    if not (0x20000000<=stack_floor<stack_top<=data_start<=data_end<=bss_start<=bss_end<=0x20002000):
+        raise ValueError("Linked RAM ranges overlap or exceed physical RAM")
+    if stack_top-stack_floor!=stack_budget or stack_budget<2048:raise ValueError("Linked stack reservation below factory budget")
+    manifest.update(resources={"flash_free_bytes":LIMIT-extent,"stack_reserved_bytes":stack_budget,
+        "legacy_workspace_bytes":stack_floor-0x20000000,"extra_data_bytes":data_end-data_start,
+        "extra_bss_bytes":bss_end-bss_start,"ram_after_globals_bytes":0x20002000-bss_end,
+        "stack_high_water_measured":False})
     (a.output/"FACTORY-CORE-BUILD.json").write_text(json.dumps(manifest,indent=2)+"\n")
     print(json.dumps(manifest,indent=2))
 

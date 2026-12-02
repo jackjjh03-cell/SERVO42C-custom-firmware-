@@ -16,6 +16,9 @@ class Profile(ctypes.Structure):
               ("count","denominator","remainder","tick","effective")]+[
               ("ramp",ctypes.c_uint16),("shift",ctypes.c_uint8),("curve",ctypes.c_uint8)]
 
+class AsymmetricProfile(ctypes.Structure):
+    _fields_=[(key,ctypes.c_uint32) for key in ("count","denominator","remainder","tick","cruise_end","end")]+[(key,ctypes.c_uint16) for key in ("up","down")]+[(key,ctypes.c_uint8) for key in ("up_shift","down_shift","curve")]
+
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("clang"),
                      "Native C parity check runs on Linux with clang")
 class NativeGraphParity(unittest.TestCase):
@@ -48,3 +51,23 @@ class NativeGraphParity(unittest.TestCase):
                             self.assertEqual(actual,preview["schedule"])
                             self.assertEqual(state.remainder,0)
                             self.assertEqual(sum(actual),preview["pulses"])
+
+    def test_primary_independent_scheduler_matches_every_tick(self):
+        # Primary overlay substitutes the factory divider only at admission.
+        with tempfile.TemporaryDirectory() as folder:
+            library=pathlib.Path(folder)/"independent.so"
+            subprocess.run(["clang","-std=c11","-O2","-Wall","-Wextra","-Werror","-shared","-fPIC",str(SOURCE/"research_asymmetric_profile.c"),"-o",str(library)],check=True)
+            c=ctypes.CDLL(str(library));ptr=ctypes.POINTER(AsymmetricProfile)
+            c.asymmetric_begin.argtypes=[ptr,ctypes.c_uint32,ctypes.c_uint8,ctypes.c_uint8,ctypes.c_uint8,ctypes.c_uint8]
+            c.asymmetric_step.argtypes=[ptr];c.asymmetric_done.argtypes=[ptr]
+            for fn in (c.asymmetric_begin,c.asymmetric_step,c.asymmetric_done):fn.restype=ctypes.c_uint8
+            for curve,name in ((1,"Trapezoid"),(2,"S-curve")):
+                for up,down in ((0,12),(12,0),(4,7),(7,4),(8,11),(11,8),(12,12)):
+                    for degrees,geom,micro,rate in ((1,25,1,1),(-90,25,37,5),(360,50,256,127),(-360,25,16,1)):
+                        p=native_plan(degrees,geom,micro,rate,name,up,down);state=AsymmetricProfile()
+                        self.assertEqual(c.asymmetric_begin(ctypes.byref(state),p["pulses"],rate,curve,up,down),1)
+                        for expected in p["schedule"]:
+                            self.assertFalse(c.asymmetric_done(ctypes.byref(state)))
+                            self.assertEqual(c.asymmetric_step(ctypes.byref(state)),expected)
+                        self.assertTrue(c.asymmetric_done(ctypes.byref(state)))
+                        self.assertEqual(state.remainder,0)

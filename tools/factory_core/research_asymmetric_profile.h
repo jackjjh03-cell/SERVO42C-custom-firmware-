@@ -2,8 +2,9 @@
 #define RESEARCH_ASYMMETRIC_PROFILE_H
 #include <stdint.h>
 
-/* Offline candidate only. Not included in the released controller build.
- * A separate implementation keeps the proven symmetric scheduler intact. */
+/* Primary independent-ramp scheduler source. The integration overlay
+ * renames the symbols and substitutes the factory admission divider.
+ * Standalone compilation supports host-side exact schedule tests. */
 typedef struct {
     uint32_t count, denominator, remainder, tick, cruise_end, end;
     uint16_t up, down;

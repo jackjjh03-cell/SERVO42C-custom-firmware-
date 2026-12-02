@@ -7,8 +7,8 @@ Single published firmware and matching Studio. Factory reconstruction is solely 
 - [x] Named per-mode and motion profiles, protected local persistence
 - [x] Native finite-motion graph, applied jog, independent ramp controls
 - [x] PID trial comparisons and configuration-bound recommendations
-- [x] Confirmed timing physical-unit native graph (regression pending)
-- [x] Offline recovery preparation and post-program readback comparison (regression pending)
+- [x] Confirmed timing physical-unit native graph (software verified; hardware pending)
+- [x] Offline recovery preparation and post-program readback comparison (software verified; hardware pending)
 - [ ] Audit all settings, unsaved editor transitions, and fresh readback
 - [ ] Further automatic PID search improvements after measured response
 - [ ] Direct physical-unit ramp design conversion, quantization/error display
@@ -20,7 +20,7 @@ Single published firmware and matching Studio. Factory reconstruction is solely 
 
 - [x] Factory control parity and native calibration path
 - [x] Single primary finite-motion scheduler with independent ramps
-- [x] Guarded UART baud/address setters and handoff (regression pending)
+- [x] Guarded UART baud/address setters and handoff (software verified; hardware pending)
 - [ ] Audit remaining factory menu settings and supported command values
 - [ ] Measure stack and interrupt budget; optimize only with equivalent behavior
 - [ ] Review fault detection and bounded recovery after functional baseline
@@ -37,4 +37,6 @@ Single published firmware and matching Studio. Factory reconstruction is solely 
 
 A checked implementation item does not imply physical qualification. CI must pass before publishing a matched package. Keep working control paths unchanged unless a concrete defect is reproduced and tested.
 
-Studio editor conflict handling: preserve unsaved System drafts across link recovery, distinguish applied controller settings from saved named profiles, and confirm discard on disconnect (regression pending).
+Studio editor conflict handling: preserve unsaved System drafts across link recovery, distinguish applied controller settings from saved named profiles, and confirm discard on disconnect (software verified; hardware pending).
+
+Resource audit: publish linked flash/RAM reservations and enforce the minimum 2 KiB stack reservation. Actual stack high-water and interrupt timing remain hardware-dependent. Add every-tick PC-versus-C parity for the primary independent ramp scheduler (regression pending).

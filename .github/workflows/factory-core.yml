@@ -179,6 +179,9 @@ jobs:
           assert m['integration_commit']==os.environ['GITHUB_SHA']
           assert m['trajectory_profiles'] is True and m['travel_limits'] is False
           assert m['independent_ramps'] is True
+          assert m['resources']['stack_reserved_bytes']>=2048
+          assert m['resources']['flash_free_bytes']==m['application_limit']-m['application_extent']
+          assert m['resources']['ram_after_globals_bytes']>=0
           assert m['control_model_parity'] is True and m['compiler_configuration']=='boundary-lto'
           assert m['upstream_commit']=='8b8e51611a0a497b6cec638fbcdfb0de16a47391'
           assert len(m['factory_application_sha256'])==64
