@@ -237,6 +237,10 @@ class FactoryClient:
         if self.exchange(0x8e,[0],1)!=1:raise IOError("Output inhibit rejected")
         if self.exchange(0x8d,[0xfc],4)!=1 or self.query(24)!=0 or self.exchange(0x3a,[],1)!=2:
             raise IOError("Output inhibit not confirmed; use independent stop")
+        # PID rollback and the standalone client also call inhibit directly.
+        # Do not rely on the dashboard's subsequent gate verification.
+        if getattr(self,"rework",False) and (self.exchange(0x8d,[0xf6],4)!=0 or self.query(25)!=0):
+            raise IOError("Native PWM gate shutdown or motion stop not confirmed; use independent stop")
     def select_mode(self,mode):
         if mode not in (0,1,2):raise ValueError("Invalid factory mode")
         if not self.pc_inhibited() or self.query(24) or self.query(25) or self.query(19)!=65535:
@@ -267,14 +271,29 @@ class FactoryClient:
         if not self.pc_inhibited():raise ValueError("Assert PC inhibit before explicit enable")
         if self.calibration_fault():raise ValueError("Calibration sweep failed. Correct the cause and recalibrate locally before enabling.")
         if cancel is not None and cancel.is_set():raise ValueError("Enable cancelled before transmission")
+        if getattr(self,"rework",False):
+            for selector,expected in ((0xed,0x52303232),(0xf2,0),(0xf3,0),(0xf6,0)):
+                if cancel is not None and cancel.is_set():raise ValueError("Enable cancelled before transmission")
+                if self.exchange(0x8d,[selector],4)!=expected:
+                    raise ValueError("Native enable blocked: signature, fault or disabled PWM gates not confirmed")
+            if self.exchange(0x8d,[0xf1],4) not in (0,4):
+                raise ValueError("Native calibration state invalid for enable")
+            if cancel is not None and cancel.is_set():raise ValueError("Enable cancelled before transmission")
         if self.exchange(0x8e,[4],1)!=1:raise ValueError("Enable rejected by factory-core interlock")
         if self.pc_inhibited():raise IOError("Inhibit release not confirmed")
         # External EN can remain inactive. Return actual drive state, not an ACK.
         for _ in range(10):
             if cancel is not None and cancel.is_set():
                 raise ValueError("Enable interrupted; Disable requested")
-            if self.query(24)==1:return True
+            drive=self.query(24)
+            if drive not in (0,1):raise IOError("Invalid drive-enable readback")
+            if drive==1:
+                if getattr(self,"rework",False) and self.exchange(0x8d,[0xf6],4)!=3:
+                    raise IOError("Native enabled PWM gates not confirmed; use Disable")
+                return True
             time.sleep(.05)
+        if getattr(self,"rework",False) and self.exchange(0x8d,[0xf6],4)!=0:
+            raise IOError("Drive flag disabled but PWM gate shutdown not confirmed; use Disable")
         return False
     def limit_state(self):
         if getattr(self,"abi",0)!=0x00010005:return None
