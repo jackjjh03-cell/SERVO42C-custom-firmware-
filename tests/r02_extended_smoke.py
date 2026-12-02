@@ -47,6 +47,7 @@ def main():
         assert a.increment_row.winfo_manager() and a.native.pages.curve_picker.winfo_manager()
         a.native.pages.navigate("Response trace");root.update()
         assert a.native.pages.trace_canvas.winfo_ismapped()
+        assert a.display_unit is a.motion_unit
         a.graph_view.set("Current feedback");a.native.graph()
         a.native.pages.navigate("Dashboard")
         a.native.motion_choice.set('Jog');a.choose_mode();root.update()

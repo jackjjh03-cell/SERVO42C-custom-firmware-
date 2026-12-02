@@ -6,15 +6,15 @@ archived MOTOR Q12 configuration or manufacture unsupported fault data.
 import csv
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox
-from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,validate_configuration,profile_text,parse_profile,FIELDS,show
+from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
 from tools.factory_core.factory_tuning import PROFILES,run_trials
 from . import r02_mode_profiles as modes, native_graph
-from . import preferences
+from . import preferences, units
 
 class NativePages:
     def __init__(self,session):
         self.s=session;self.a=session.app
-        self.frames={};self.fields={};self.editors=[];self.writes=[];self.baseline=None;self.recommendation=None
+        self.frames={};self.fields={};self.editors=[];self.writes=[];self.baseline=None;self.system_baseline=None;self.recommendation=None
         self.speed=self.a.rate;self.speed.set("1");self.curve=tk.StringVar(value="Trapezoid");self.ramp=tk.StringVar(value="6")
         self.profile_info=tk.StringVar(value="Motion uses native pulses per auxiliary tick; RPM depends on microsteps and actual timing.")
         self.cal_info=tk.StringVar(value="Calibration not inspected")
@@ -46,7 +46,7 @@ class NativePages:
         self.lease_entry=ttk.Entry(self.motion_row,textvariable=a.lease,width=7)
         self.torque_label=ttk.Label(self.motion_row,text='Raw demand (1–1000)')
         self.torque_entry=ttk.Entry(self.motion_row,textvariable=a.torque,width=7)
-        self.curve_label=ttk.Label(self.motion_row,text="Motion profile")
+        self.curve_label=ttk.Label(self.motion_row,text="Finite move profile")
         self.curve_picker=ttk.Combobox(self.motion_row,textvariable=self.curve,values=("Constant","Trapezoid","S-curve"),state="readonly",width=12)
         self.ramp_label=ttk.Label(self.motion_row,text="Ramp (2^n ticks)")
         self.ramp_picker=ttk.Combobox(self.motion_row,textvariable=self.ramp,values=tuple(str(i) for i in range(13)),state="readonly",width=4)
@@ -97,7 +97,7 @@ class NativePages:
                 ttk.Label(fields,text=label).grid(row=row,column=0,sticky="w",padx=4,pady=3)
                 ttk.Entry(fields,textvariable=var,width=14).grid(row=row,column=1,sticky="w",padx=4,pady=3)
             row=ttk.Frame(frame);row.pack(fill="x",pady=6)
-            self.mode_capture[name]=self.button(row,"Capture active values",lambda n=name:self.capture_mode(n))
+            self.mode_capture[name]=self.button(row,"Read active values",lambda n=name:self.capture_mode(n))
             self.mode_save[name]=self.button(row,"Save profile",lambda n=name:self.save_mode(n))
             self.mode_apply[name]=self.button(row,"Apply to controller",lambda n=name:self.apply_mode_profile(n))
             self.update_mode_status(name)
@@ -111,13 +111,19 @@ class NativePages:
         ttk.Checkbutton(graphbar,text="Freeze",variable=a.graph_paused,command=session.freeze).pack(side="left",padx=4)
         ttk.Button(graphbar,text="Clear",command=session.clear).pack(side="left",padx=3)
         ttk.Button(graphbar,text="Export CSV",command=session.export).pack(side="left",padx=3)
+        displaybar=ttk.Frame(trace);displaybar.pack(fill="x",pady=3)
+        ttk.Label(displaybar,text="Position units").pack(side="left")
+        pick=ttk.Combobox(displaybar,textvariable=a.display_unit,values=units.UNITS,state="readonly",width=14)
+        pick.pack(side="left",padx=4);pick.bind("<<ComboboxSelected>>",lambda _:(a.position.set(""),a.update_units()))
+        ttk.Label(displaybar,text="Travel / rev (mm)").pack(side="left",padx=(6,2))
+        ttk.Entry(displaybar,textvariable=a.travel_per_rev,width=9).pack(side="left")
         self.trace_caption=tk.StringVar(value="Waiting for samples")
         ttk.Label(trace,textvariable=self.trace_caption,wraplength=680).pack(anchor="w",pady=4)
         self.trace_canvas=tk.Canvas(trace,background="#151a21",highlightthickness=0,height=300)
         self.trace_canvas.pack(fill="both",expand=True)
         self.trace_canvas.bind("<Configure>",lambda _:session.graph())
         self.trace_canvas.bind("<Map>",lambda _:session.graph())
-        ttk.Label(trace,text="Host-sampled data, not control-loop oscilloscope traces. Missing samples are shown as gaps. Position units follow the dashboard. Demand and ADC feedback are raw, not calibrated torque or current.",wraplength=680).pack(anchor="w",pady=6)
+        ttk.Label(trace,text="Host-sampled data, not control-loop oscilloscope traces. Missing samples are shown as gaps. Position units are shared with the dashboard. Demand and ADC feedback are raw, not calibrated torque or current.",wraplength=680).pack(anchor="w",pady=6)
         ttk.Button(trace,text="Back to dashboard",command=lambda:self.navigate("Dashboard")).pack(anchor="w")
         tune=self.frames["PID tuning"]
         ttk.Label(tune,text="Native PID tuning (Q9)",style="Heading.TLabel").pack(anchor="w")
@@ -199,7 +205,7 @@ class NativePages:
     def native_motion_controls(self,selected,extended,move):
         for widget in (self.speed_label,self.speed_entry,self.motion_label,self.lease_entry,self.torque_label,self.torque_entry,
                        self.curve_label,self.curve_picker,self.ramp_label,self.ramp_picker):widget.pack_forget()
-        if selected==2 and self.a.step_increment.get()!="Hold":
+        if selected==2:
             if not self.motion_row.winfo_manager():self.motion_row.pack(fill="x",pady=(0,5),before=self.a.motion_panels[1].master)
             self.curve_label.pack(side="left");self.curve_picker.pack(side="left",padx=4)
             self.ramp_label.pack(side="left",padx=(8,2));self.ramp_picker.pack(side="left",padx=4)
@@ -234,7 +240,7 @@ class NativePages:
         choices={}
         if key.startswith("EN "):choices={"Active low":0,"Active high":1,"Hold (ignore EN pin)":2}
         elif key.startswith("Direction"):choices={"CW":0,"CCW":1}
-        elif key.startswith("Protection"):choices={"Enabled":1}
+        elif key.startswith("Protection"):choices={"Disabled (factory)":0,"Enabled":1}
         elif key.startswith("Interpolation"):choices={"Off":0,"On":1}
         if choices:
             shown=tk.StringVar(value="");self.system_displays[key]=(shown,choices)
@@ -254,8 +260,8 @@ class NativePages:
         else:self.a.message.set("Travel limits are excluded from native R02.")
     def controls(self,online,disabled,ready):
         for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name=="Travel limits" else "normal")
-        for b in self.writes:b.configure(state="normal" if disabled and self.baseline is not None else "disabled")
-        for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled else "disabled")
+        for b in self.writes:b.configure(state="normal" if disabled and self.system_baseline is not None else "disabled")
+        for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled and self.system_baseline is not None else "disabled")
         self.refresh_settings.configure(state="normal" if online and self.s.velocity is None else "disabled")
         self.system_mode.configure(state="readonly" if disabled else "disabled")
         self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
@@ -282,12 +288,14 @@ class NativePages:
         data=result["data"]
         if len(data)==len(FIELDS):
             # Do not enable a partial settings batch or reuse a stale baseline.
-            required={v[3] for v in SETTINGS.values()}|{v[1] for v in TUNING.values()}
-            self.baseline=configuration_values(data) if all(data.get(i) is not None for i in required) else None
-            if self.baseline is not None:
+            mode_required={SETTINGS[modes.MODE_KEYS[0]][3]}|{v[1] for v in TUNING.values()}
+            self.baseline=configuration_values(data) if all(data.get(i) is not None for i in mode_required) else None
+            values=system_values(data)
+            self.system_baseline=values if all(v is not None for v in values.values()) else None
+            if self.system_baseline is not None:
                 for key,var in self.fields.items():
-                    v=self.baseline[key]
-                    var.set("0" if v is None and key.startswith("Protection") else "" if v is None else str(v))
+                    v=self.system_baseline[key]
+                    var.set(str(v))
                     if key in self.system_displays:
                         shown,choices=self.system_displays[key]
                         shown.set(next((label for label,index in choices.items() if index==v),"Disabled — select Enabled" if key.startswith("Protection") else ""))
@@ -374,12 +382,12 @@ class NativePages:
     def switch_mode(self,client,target,profiles,location,cancel):
         return modes.switch(client,target,profiles,cancel,location)
     def draft(self):
-        return validate_configuration(dict(self.baseline,**{key:int(var.get()) for key,var in self.fields.items()}))
+        return validate_system({key:int(var.get()) for key,var in self.fields.items()},self.system_baseline)
     def reload(self):self.s.action("Read settings",lambda c:None,full=True)
     def apply(self):
-        try:draft=self.draft();baseline=dict(self.baseline)
+        try:draft=self.draft();baseline=dict(self.system_baseline)
         except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
-        self.s.action("Save settings",lambda c:c.apply_configuration(draft,baseline,self.s.cancel),"Apply and persist native settings? Motor output must be disabled. A flash write occurs for each changed setting.",True)
+        self.s.action("Save system settings",lambda c:c.apply_system_settings(draft,baseline,self.s.cancel),"Apply changed system settings? Motor output remains disabled. Mode-specific current and PID settings will not change.",True)
     def import_profile(self):
         path=filedialog.askopenfilename(filetypes=[("JSON","*.json")])
         if not path:return

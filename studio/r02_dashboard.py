@@ -194,7 +194,7 @@ class NativeDashboard:
         selected=self.selected_motion()
         calibrated=bool(d.get(35)==d.get(36)==d.get(37)==1 and d.get(34)==0)
         extended=bool(self.live and self.live.get("extension"))
-        move=ready and calibrated and selected>=2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"]
+        move=ready and calibrated and selected>=2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"] and (not extended or self.live["extension"]["gates"]==3)
         a.mode_picker.configure(values=MODE_LABELS,state="readonly" if disabled else "disabled")
         if not extended and self.motion_choice.get()!="Position":self.motion_choice.set("Position");selected=self.selected_motion()
         if selected>=2:
@@ -211,7 +211,7 @@ class NativeDashboard:
             if selected==2 and mode==1:panel.grid()
             else:panel.grid_remove()
         for mode,buttons in a.motion_buttons.items():
-            for b in buttons:b.configure(state="normal" if move and mode==1 else "disabled")
+            for b in buttons:b.configure(state="normal" if move and mode==1 and self.origin is not None and self.position is not None else "disabled")
         if selected==2:
             if not a.increment_row.winfo_manager():a.increment_row.pack(fill="x",pady=(0,5),before=a.motion_panels[1].master)
             a.increment_picker.configure(values=(("Hold",) if extended else ())+ ("1","5","10","25","50","100","200"),state="readonly" if selected==2 and online and not d.get(25) else "disabled")

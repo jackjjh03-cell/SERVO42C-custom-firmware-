@@ -46,6 +46,28 @@ def configuration_values(data):
     for name,(_,field) in TUNING.items():values[name]=data[field]
     return values
 
+SYSTEM_SETTINGS=tuple(key for key in SETTINGS if key!="Current index (0–12)")
+
+def system_values(data):
+    result={}
+    for key in SYSTEM_SETTINGS:
+        _,lo,hi,field,expected=SETTINGS[key]
+        raw=data[field]
+        if key.startswith("Protection") and raw==0:result[key]=0
+        else:result[key]=next((v for v in range(lo,hi+1) if expected(v)==raw),None)
+    return result
+
+def validate_system(values,baseline):
+    if not isinstance(values,dict) or set(values)!=set(SYSTEM_SETTINGS) or baseline is None:
+        raise ValueError("Read current system settings before applying")
+    for key,value in values.items():
+        lo,hi=SETTINGS[key][1:3]
+        # Keep an already-disabled factory setting unchanged; do not permit
+        # Studio to turn protection off or silently enable it during edits.
+        if key.startswith("Protection") and value==0 and baseline.get(key)==0:continue
+        if type(value) is not int or not lo<=value<=hi:raise ValueError("Invalid value for "+key)
+    return dict(values)
+
 def validate_configuration(values):
     if not isinstance(values,dict) or set(values)!=(set(SETTINGS)|set(TUNING)):
         raise ValueError("Profile must contain exactly the factory settings")
@@ -371,6 +393,20 @@ class FactoryClient:
             try:self.disabled();return
             except ValueError:time.sleep(.05)
         raise IOError("Drive disable not confirmed; use independent hardware stop.")
+    def apply_system_settings(self,draft,baseline,cancel=None):
+        draft=validate_system(draft,baseline)
+        def read():
+            return system_values({SETTINGS[key][3]:self.query(SETTINGS[key][3]) for key in SYSTEM_SETTINGS})
+        if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled")
+        self.disabled()
+        if read()!=baseline:raise ValueError("System settings changed on controller; read current values")
+        for key,value in draft.items():
+            if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled; reload")
+            if value!=baseline[key]:self.write_setting(key,value)
+        self.disabled()
+        if read()!=draft:raise IOError("System settings readback differs; reload")
+        return draft
+
     def apply_configuration(self,draft,baseline,cancel=None):
         draft=validate_configuration(draft)
         if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled before transmission")

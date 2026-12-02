@@ -153,8 +153,7 @@ class Studio:
         monitor=ttk.Frame(dashboard_scroll,padding=10)
         dashboard_window=dashboard_scroll.create_window((0,0),window=monitor,anchor="nw")
         def dashboard_size(event=None):
-            dashboard_scroll.itemconfigure(dashboard_window,width=max(1,dashboard_scroll.winfo_width()),
-                height=max(dashboard_scroll.winfo_height(),monitor.winfo_reqheight()))
+            dashboard_scroll.itemconfigure(dashboard_window,width=max(1,dashboard_scroll.winfo_width()))
             dashboard_scroll.configure(scrollregion=dashboard_scroll.bbox("all"))
         monitor.bind("<Configure>",dashboard_size);dashboard_scroll.bind("<Configure>",dashboard_size)
         self.dashboard_scroll=dashboard_scroll
@@ -167,7 +166,7 @@ class Studio:
         self.active_mode=tk.StringVar(value="Mode: disconnected")
         self.control_hint=tk.StringVar(value="")
         self.dashboard_hint=tk.StringVar(value="Connect to load settings.")
-        self.motion_unit=tk.StringVar(value="Degrees")
+        self.motion_unit=tk.StringVar(value="Revolutions")
         self.relative_distance=tk.StringVar(value="10")
         self.position=tk.StringVar(value="0")
         self.rate=tk.StringVar(value="5")
@@ -218,11 +217,10 @@ class Studio:
             ttk.Label(self.motion_panels[mode],text="External STEP/DIR. Enable PC control to temporarily hand over to UART.").pack(side="left")
         pos=self.motion_panels[1]
         ttk.Label(pos,text="Absolute move").pack(side="left")
-        unit=ttk.Combobox(pos,textvariable=self.motion_unit,values=units.UNITS,state="readonly",width=12)
-        unit.pack(side="left");unit.bind("<<ComboboxSelected>>",lambda _:(self.position.set(""),self.relative_distance.set("")))
+        # Absolute input and readouts use the shared position unit below.
         ttk.Label(pos,text="Target").pack(side="left",padx=(8,2))
         ttk.Entry(pos,textvariable=self.position,width=8).pack(side="left")
-        go=ttk.Button(pos,text="Go",command=lambda:self.motion_command(p.MOVE_ABS,self.position))
+        go=ttk.Button(pos,text="Go to target",command=lambda:self.motion_command(p.MOVE_ABS,self.position))
         go.pack(side="left",padx=3);self.motion_buttons[1].append(go)
         for mode in (2,3):
             panel=self.motion_panels[mode]
@@ -242,7 +240,7 @@ class Studio:
         apply=ttk.Button(panel,text="Apply torque",command=lambda:self.numeric_command(p.SET_TORQUE,self.torque,self.lease))
         apply.pack(side="left");self.motion_buttons[4].append(apply)
         refbar=ttk.Frame(self.dashboard_motion);refbar.pack(fill="x",pady=(3,0))
-        self.zero_button=ttk.Button(refbar,text="Set zero",command=self.zero_position)
+        self.zero_button=ttk.Button(refbar,text="Set local zero",command=self.zero_position)
         self.zero_button.pack(side="left")
         self.dashboard_ack=ttk.Button(refbar,text="Acknowledge fault",command=lambda:self.command(p.ACK))
         self.dashboard_ack.pack(side="left",padx=4)
@@ -278,12 +276,12 @@ class Studio:
         self.quick_bar=quick
         self.native_report_button=ttk.Button(quick,text="Copy report",command=lambda:self.copy_diagnostics())
         self.native_save_button=ttk.Button(quick,text="Save report",command=lambda:self.copy_diagnostics(True))
-        unit_bar=ttk.Frame(monitor);unit_bar.pack(fill="x",pady=5)
-        self.display_unit=tk.StringVar(value="Revolutions");self.travel_per_rev=tk.StringVar(value="")
+        unit_bar=ttk.Frame(self.dashboard_motion);unit_bar.pack(fill="x",pady=4,before=inputs)
+        self.display_unit=self.motion_unit;self.travel_per_rev=tk.StringVar(value="")
         self.unit_bar=unit_bar
         ttk.Label(unit_bar,text="Position units").pack(side="left")
         unit_menu=ttk.Combobox(unit_bar,textvariable=self.display_unit,values=units.UNITS,state="readonly",width=14)
-        unit_menu.pack(side="left",padx=4);unit_menu.bind("<<ComboboxSelected>>",lambda _:self.update_units())
+        unit_menu.pack(side="left",padx=4);unit_menu.bind("<<ComboboxSelected>>",lambda _:(self.position.set(""),self.update_units()))
         ttk.Label(unit_bar,text="Travel per motor rev (mm)").pack(side="left",padx=4)
         ttk.Entry(unit_bar,textvariable=self.travel_per_rev,width=10).pack(side="left")
         self.travel_per_rev.trace_add("write",lambda *_:self.update_units())

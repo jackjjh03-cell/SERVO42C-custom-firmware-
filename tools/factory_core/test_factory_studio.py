@@ -1,6 +1,6 @@
 import unittest
 import threading
-from factory_studio import FactoryClient,packet,parse_reply,report_text,FIELDS,configuration_values,profile_text,parse_profile,signed_delta48
+from factory_studio import FactoryClient,packet,parse_reply,report_text,FIELDS,configuration_values,system_values,profile_text,parse_profile,signed_delta48
 from export_application import encode,decode,LIMIT
 
 class Fake(FactoryClient):
@@ -167,6 +167,17 @@ class Test(unittest.TestCase):
         invalid=dict(draft);invalid["Protection (1=on)"]=0
         with self.assertRaises(ValueError):profile_text(invalid)
         with self.assertRaises(ValueError):parse_profile('{"schema":"wrong","settings":{}}')
+    def test_system_settings_do_not_write_mode_specific_values(self):
+        c=Fake();c.data[4]=123;c.data[7]=0;c.data[21]=65535
+        baseline=system_values(c.data);draft=dict(baseline)
+        draft["EN (0=L, 1=H, 2=Hold)"]=2
+        self.assertEqual(c.apply_system_settings(draft,baseline),draft)
+        self.assertEqual(c.writes,[(0x85,[2])])
+        self.assertEqual(c.data[4],123);self.assertEqual(c.data[21],65535);self.assertEqual(c.data[7],0)
+        with self.assertRaises(ValueError):c.apply_system_settings(draft,baseline)
+        c.data[7]=1;baseline=system_values(c.data);draft=dict(baseline);draft["Protection (1=on)"]=0
+        with self.assertRaises(ValueError):c.apply_system_settings(draft,baseline)
+        self.assertEqual(c.writes,[(0x85,[2])])
     def test_configuration_cancel_between_writes(self):
         cancel=threading.Event()
         class Cancelling(Fake):
