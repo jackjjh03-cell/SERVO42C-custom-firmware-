@@ -25,6 +25,21 @@ class NativeGraphTests(unittest.TestCase):
         self.assertEqual(graph.segments(rows,series[0][2]),[[(0,1),(1,2)],[(3,4)],[(12,5)]])
         rows,_,_=graph.window(history,5,"Position")
         self.assertEqual(len(rows),1)
+    def test_nonfinite_samples_are_missing_not_spikes(self):
+        history=[row(0,1),row(1,float("nan")),row(2,2),row(3,float("inf"))]
+        rows,series,_=graph.window(history,10,"Position")
+        self.assertEqual(series[0][2],[1,None,2,None])
+        self.assertEqual(graph.segments(rows,series[0][2]),[[(0,1)],[(2,2)]])
+        self.assertEqual(graph.statistics(series)[0][1:],(2,1,2,1.5,1))
+    def test_fast_trace_gaps_and_duplicate_timestamps(self):
+        rows=[(0,),(.01,),(.02,),(.03,),(.5,),(.5,),(.51,)]
+        self.assertEqual(graph.segments(rows,[1,2,3,4,5,6,7]),
+                         [[(0,1),(.01,2),(.02,3),(.03,4)],[(.5,5)],[(.5,6),(.51,7)]])
+    def test_axis_labels_resolve_small_changes_at_large_position(self):
+        labels=graph.axis_labels(1000000.001,1000000.005,4)
+        self.assertEqual(len(set(labels)),5)
+        self.assertEqual(labels[0],"1,000,000.0050")
+        self.assertEqual(labels[-1],"1,000,000.0010")
     def test_no_invented_load(self):
         self.assertNotIn("Load",graph.VIEWS)
         with self.assertRaises(ValueError):graph.window([row(0)],10,"Load")
