@@ -5,6 +5,11 @@ def apply(root):
  def r(file,old,new):
   p=root/file;s=p.read_text();assert s.count(old)==1,(file,old);p.write_text(s.replace(old,new))
  r('factory/src/commands.c','if(LIVE->control_mode==2)factory_stop();','if(LIVE->control_mode==2){\n                if(MOTION_MODE==1 && studio_owned)studio_abort_lease();else factory_stop();\n            }')
+ # Owned F6 with a zero argument is an explicit normal stop, not F7.
+ # Old firmware rejects this argument; the host must fail closed if rejected.
+ # Standalone factory F6/F7 and explicit inhibit/lease expiry remain unchanged.
+ r('factory/src/commands.c','LIVE->control_mode==2 && (v&127u) && studio_lease_ticks',
+   'LIVE->control_mode==2 && studio_lease_ticks')
  # A running lease is renewed by a data write only. Never re-enter the
  # native motion start routine or toggle its timer interrupt gate.
  r('factory/src/commands.c','''               LIVE->motion_saved_raw==65535u && (!MOTION_MODE || (MOTION_MODE==1 && studio_lease_left &&
@@ -13,11 +18,19 @@ def apply(root):
                 studio_lease_left=studio_lease_ticks;motion_command(op,v);result=1;
             }''','''               LIVE->motion_saved_raw==65535u && !studio_inhibit && !CONTROL_ACTIVE && LIVE->protection==1){
                 if(MOTION_MODE==1){
-                    if(studio_lease_left && MOTION_DIR==(v>>7) && MOTION_SPEED==(v&127u)){
-                        studio_lease_left=studio_lease_ticks;
-                        result=1;
+                    if(studio_lease_left){
+                        if(!v){
+                            /* Stop advancing the native pulse target without
+                             * rebuilding position or reopening power gates.
+                             * Leave continuous mode before clearing the lease:
+                             * an intervening timer IRQ cannot advance pulses. */
+                            MOTION_MODE=0;studio_lease_left=0;
+                            factory_stop();result=1;
+                        }else if(MOTION_DIR==(v>>7) && MOTION_SPEED==(v&127u)){
+                            studio_lease_left=studio_lease_ticks;result=1;
+                        }
                     }
-                }else if(!MOTION_MODE && studio_lease_ticks){
+                }else if(!MOTION_MODE && (v&127u)){
                     studio_lease_left=studio_lease_ticks;
                     motion_command(op,v);result=1;
                 }
@@ -35,6 +48,18 @@ def apply(root):
    ''' w.mmio[0x4000580c]=0x120
  assert command(0xf6,0x81)==1 and word(left,2)==3
  assert w.mmio[0x4000580c]==0x120
+ # A healthy normal release keeps the drive and the native position loop
+ # active, revokes the motion authorization and stops further pulse advance.
+ gate_before=[w.mmio.get(a0,0) for a0 in gates]
+ assert command(0xf6,0)==1
+ assert w.ram[latch]==0 and w.ram[0x607]==w.ram[0x5e2]==1 and w.ram[0x13]==0
+ assert word(left,2)==0 and word(syms['studio_lease_ticks']-BASE,2)==0
+ assert [w.mmio.get(a0,0) for a0 in gates]==gate_before
+ stopped=word(0x10,2)
+ w.execute(addr('auxiliary_timer_irq'))
+ assert word(0x10,2)==stopped
+ assert command(0xf6,0)==0 and command(0xf6,0x81)==0
+ assert cmd16(0xa0,3)==1 and command(0xf6,0x81)==1
  # Run the native shutdown''')
  # The modeled expiry callback must also revoke the start authorization.
  r('tools/test_sysinfo.py','put(v.ram,left,0,2);put(v.ram,torque,0,2)',
