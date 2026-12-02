@@ -30,7 +30,7 @@ def apply(root):
    'studio_owned && LIVE->control_mode==2 && !studio_inhibit && !CONTROL_ACTIVE && !MOTION_MODE && be16()>=1')
  # Exercise renewal with a sentinel timer register: only the lease counter
  # may be refreshed. The old implementation would set bit 0x400 here.
- r('tools/test_sysinfo.py',' assert command(0xf6,0x81)==1 and word(left,2)==3\\n # Run the native shutdown',
+ r('tools/test_sysinfo.py',' assert command(0xf6,0x81)==1 and word(left,2)==3\n # Run the native shutdown',
    ''' w.mmio[0x4000580c]=0x120
  assert command(0xf6,0x81)==1 and word(left,2)==3
  assert w.mmio[0x4000580c]==0x120
