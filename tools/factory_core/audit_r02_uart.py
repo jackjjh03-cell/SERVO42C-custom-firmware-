@@ -157,6 +157,7 @@ __attribute__((used,noinline)) void factory_startup_diagnostics(void) {""")
  local_busy=syms['studio_local_busy']-BASE
  for owned,inhibited,local in ((0,0,1),(0,0,0),(1,1,1),(1,0,1)):
   vm2.ram[owner]=owned;vm2.ram[latch]=1
+  vm2.ram[0x607]=vm2.ram[0x13]=0
   refresh_real();verify_off()
   vm2.ram[latch]=inhibited;vm2.ram[local_busy]=local
   vm2.ram[0x735]=2;vm2.ram[0x734]=2;vm2.ram[0x737]=1
