@@ -1,6 +1,6 @@
 import unittest
 from studio.factory_motion import plan_increment, pulses_per_revolution
-from tools.factory_core.factory_motion import absolute_increment,native_pulse_scale,nominal_encoder_delta
+from studio.core.factory_motion import absolute_increment,native_pulse_scale,nominal_encoder_delta
 
 class FactoryMotionTests(unittest.TestCase):
     def test_factory_geometry(self):

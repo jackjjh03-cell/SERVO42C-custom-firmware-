@@ -1,7 +1,7 @@
 """Read only the calibrated LUT from a complete same-board factory capture."""
 import struct
 from dataclasses import dataclass
-from tools.inspect_factory_backup import load, inspect
+from studio.core.inspect_factory_backup import load, inspect
 
 @dataclass(frozen=True)
 class FactoryCalibration:

@@ -84,7 +84,7 @@ class TimingTests(unittest.TestCase):
             with self.assertRaises(ValueError):design_to_native(distance,rpm,a,b,"Trapezoid",25,16,500,True)
 
     def test_physical_design_distance_uses_factory_scale(self):
-        from tools.factory_core.factory_motion import native_pulse_scale
+        from studio.core.factory_motion import native_pulse_scale
         for geometry in (25,50):
             for micro in (3,37,127,255):
                 scale=native_pulse_scale(geometry,micro)

@@ -74,7 +74,7 @@ def main():
     from unittest.mock import patch
     sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[2]))
     from studio.app import Studio
-    from tools.factory_core import factory_studio as module
+    from studio.core import factory_studio as module
     class MockSerial:
         def __init__(self,**kw):self.closed=False;self.port=None
         def open(self):pass

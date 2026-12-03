@@ -8,7 +8,7 @@ This directory is for contributors. Normal users only need the firmware, Studio 
 | [tests](tests/) | Studio unit and GUI integration tests |
 | [notes](notes/) | Internal verification notes, implementation history, audits and checklists |
 
-The three runtime modules in `tools/factory_core/` and the backup inspection utility in `tools/` remain in their original locations so Studio can import them directly.
+Studio’s serial protocol, motion and tuning libraries and backup inspection utility are in `studio/core/`. Firmware generation and regression tools are in `development/firmware/`.
 
 - [Firmware build instructions](firmware/README.md)
 - [Integration status](notes/integration-status.md)

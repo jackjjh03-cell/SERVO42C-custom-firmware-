@@ -9,8 +9,8 @@ import sys
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
-from tools.factory_core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
-from tools.factory_core.factory_motion import absolute_increment
+from studio.core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
+from studio.core.factory_motion import absolute_increment
 from . import units, native_graph
 from .controller_pages import NativePages
 from decimal import Decimal

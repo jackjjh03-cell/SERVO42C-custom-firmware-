@@ -33,7 +33,9 @@ The Actions artifacts contain the matching firmware and Studio package, generate
 
 The application is limited to addresses `0x0000–0x79FF`. Identity, settings, calibration knots and the encoder lookup table remain in their original reserved regions. See the [firmware guide](../../firmware/README.md) before programming a controller.
 
-## Python modules
+## Studio runtime modules
+
+The following libraries are located in `studio/core/` and are used by Studio at runtime.
 
 | Module | Purpose |
 | --- | --- |

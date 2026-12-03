@@ -1,7 +1,7 @@
 """PC-owned per-mode profiles; never use reserved motor flash for new storage."""
 import json
 import os
-from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values
+from studio.core.factory_studio import SETTINGS,TUNING,configuration_values
 
 MODES=("OPEN","FOC","UART")
 _UNCHECKED=object()

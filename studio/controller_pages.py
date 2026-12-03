@@ -6,15 +6,15 @@ archived MOTOR Q12 configuration or manufacture unsupported fault data.
 import csv
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
-from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
-from tools.factory_core.factory_tuning import PROFILES,DEPTHS,run_session_trials,tuning_context
+from studio.core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
+from studio.core.factory_tuning import PROFILES,DEPTHS,run_session_trials,tuning_context
 from . import mode_profiles as modes, native_graph
 from . import preferences, units, controller_native, current_calibration, pid_comparison, calibration_archive
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .tooltips import attach as tooltip
 from .motion_planner import MotionPlanner
 from .motion_plan import CURVES
-from tools.factory_core.factory_motion import plan_increment,pulses_per_revolution
+from studio.core.factory_motion import plan_increment,pulses_per_revolution
 
 class NativePages:
     def __init__(self,session):

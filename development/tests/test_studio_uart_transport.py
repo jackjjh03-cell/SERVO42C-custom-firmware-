@@ -1,7 +1,7 @@
 import unittest
 from threading import Event
 from types import SimpleNamespace
-from tools.factory_core.factory_studio import FactoryClient
+from studio.core.factory_studio import FactoryClient
 
 class Transport(FactoryClient):
     def __init__(self):

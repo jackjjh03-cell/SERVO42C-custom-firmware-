@@ -1,6 +1,6 @@
 import struct
 import unittest
-from tools.inspect_factory_backup import inspect, parse_hex
+from studio.core.inspect_factory_backup import inspect, parse_hex
 
 def record(addr, kind, data):
     rec = bytes((len(data), addr >> 8, addr & 255, kind)) + data

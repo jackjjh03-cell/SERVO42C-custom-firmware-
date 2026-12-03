@@ -3,7 +3,7 @@ from collections import deque
 from statistics import median
 import math
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
-from tools.factory_core.factory_motion import native_pulse_scale,pulses_per_revolution
+from studio.core.factory_motion import native_pulse_scale,pulses_per_revolution
 from .motion_plan import native_plan
 
 class TimingObservation:

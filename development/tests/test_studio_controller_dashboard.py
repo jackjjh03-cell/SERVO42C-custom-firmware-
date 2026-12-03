@@ -123,7 +123,7 @@ class ControllerTests(unittest.TestCase):
         c.query=lambda i:(_ for _ in ()).throw(IOError("essential timeout")) if i==24 else query(i)
         with self.assertRaisesRegex(IOError,"essential timeout"):read_snapshot(c)
     def test_wire_snapshot_without_revision_metadata(self):
-        from tools.factory_core.factory_studio import FactoryClient
+        from studio.core.factory_studio import FactoryClient
         class Port:
             timeout=.5
             def __init__(self):self.rx=b"";self.writes=[]
@@ -159,7 +159,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(sum(frame[1]==0x30 for frame in p.writes),1)
     def test_grouped_wire_monitor_reduces_traffic_and_retains_guard(self):
         from unittest.mock import patch
-        from tools.factory_core import factory_studio as transport
+        from studio.core import factory_studio as transport
         from studio.controller_dashboard import MONITOR_GROUPS
         from studio.controller_native import MONITOR_SIGNATURE,SIGNATURE
 

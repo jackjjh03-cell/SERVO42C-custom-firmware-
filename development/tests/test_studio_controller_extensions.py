@@ -331,7 +331,7 @@ class ExtensionTests(unittest.TestCase):
                 c.exchange=exchange
                 self.assertTrue(read_snapshot(c)["verified"])
     def test_identify_retains_discovered_extension_on_timeout(self):
-        from tools.factory_core.factory_studio import FactoryClient
+        from studio.core.factory_studio import FactoryClient
         c=Client();c.address=0xe0
         query=c.query;c.query=lambda i:c.address if i==2 else query(i)
         self.assertEqual(FactoryClient.identify(c),2)
@@ -346,7 +346,7 @@ class ExtensionTests(unittest.TestCase):
         self.assertFalse(read_snapshot(c)["verified"])
         self.assertEqual(c.writes,[])
     def test_finite_motion_checks_native_faults_and_gates_before_dispatch(self):
-        from tools.factory_core.factory_studio import FactoryClient
+        from studio.core.factory_studio import FactoryClient
         class Finite(Client):
             start_increment=FactoryClient.start_increment
             def __init__(self):

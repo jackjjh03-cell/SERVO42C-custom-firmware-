@@ -14,9 +14,9 @@ REQUIRED = (
     "README.md", "LICENSE", "NOTICE.md", "START-HERE.txt",
     "setup_studio.cmd", "start_studio.cmd", "Start Studio.vbs",
     "studio/README.md", "studio/app.py", "studio/launcher.py",
-    "studio/requirements.txt", "tools/inspect_factory_backup.py",
-    "tools/factory_core/factory_studio.py", "tools/factory_core/factory_motion.py",
-    "tools/factory_core/factory_tuning.py", "tools/factory_core/README.md",
+    "studio/requirements.txt", "studio/core/inspect_factory_backup.py",
+    "studio/core/factory_studio.py", "studio/core/factory_motion.py",
+    "studio/core/factory_tuning.py", "studio/core/README.md", "studio/core/__init__.py",
     "firmware/README.md", "firmware/BUILD.json",
     "firmware/OpenSERVO42C-application.hex",
     "docs/factory-candidate-validation.md", "docs/hardware.md",
@@ -38,6 +38,7 @@ def validate(root, source=None, commit=None):
     root = root.resolve()
     for name in REQUIRED:
         require((root / name).is_file(), "Missing package file: " + name)
+    require(not (root / "tools").exists(), "Obsolete tools directory in distribution")
     files = sorted(p for p in root.rglob("*") if p.is_file())
     names = [p.relative_to(root).as_posix() for p in files]
     require([n for n in names if n.lower().endswith(".hex")] ==
@@ -61,8 +62,7 @@ def validate(root, source=None, commit=None):
                 require(dest.exists(), "Broken package link: {} -> {}".format(name, target))
     if source is not None:
         source = source.resolve()
-        runtime = sorted((source / "studio").glob("*.py"))
-        runtime += [source / n for n in REQUIRED if n.startswith("tools/") and n.endswith(".py")]
+        runtime = sorted((source / "studio").rglob("*.py"))
         for original in runtime:
             name = original.relative_to(source)
             require((root / name).is_file() and (root / name).read_bytes() == original.read_bytes(),

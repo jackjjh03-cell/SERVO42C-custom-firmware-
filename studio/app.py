@@ -878,7 +878,7 @@ class Studio:
         port=None
         try:
             import serial
-            from tools.factory_core.factory_studio import FactoryClient,gui
+            from studio.core.factory_studio import FactoryClient,gui
             port=serial.Serial(port=None,baudrate=115200,timeout=0.5,write_timeout=0.5)
             port.dtr=False;port.rts=False;port.port=device;port.open()
             client=FactoryClient(port)

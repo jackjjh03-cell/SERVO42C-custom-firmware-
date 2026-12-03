@@ -1,7 +1,7 @@
 """Offline trajectory calculations. Never transmit controller commands."""
 import math
 import csv
-from tools.factory_core.factory_motion import plan_increment,pulses_per_revolution,native_pulse_scale
+from studio.core.factory_motion import plan_increment,pulses_per_revolution,native_pulse_scale
 
 CURVES=("Constant","Trapezoid","S-curve")
 DESIGN_CURVES=("Trapezoid","S-curve")

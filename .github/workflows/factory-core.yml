@@ -4,7 +4,6 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/factory-core.yml'
-      - 'tools/**'
       - 'docs/**'
       - 'README.md'
       - 'firmware/README.md'
@@ -98,12 +97,12 @@ jobs:
           # Preserve source for direct local inspection, including generated patches and tests.
           tar --exclude=build --exclude=__pycache__ --exclude='*.pyc' --exclude=.git --exclude=.vscode -czf factory-core-artifacts/OpenSERVO42C-source.tar.gz -C "$src" .
           cp "$src/tools/config_editor.py" factory-core-artifacts/
-          cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py development/firmware/apply_studio_interface.py development/firmware/apply_trajectory_research.py development/firmware/factory_profile.c development/firmware/factory_profile.h development/firmware/research_asymmetric_profile.c development/firmware/research_asymmetric_profile.h development/firmware/qualify_asymmetric_target.py development/firmware/research_lto.py development/firmware/compare_factory_control.py development/firmware/README.md factory-core-artifacts/
-          PYTHONPATH="$PWD/tools/factory_core" python3 development/firmware/test_factory_studio.py
-          PYTHONPATH="$PWD/tools/factory_core" python3 development/firmware/test_factory_tuning.py
+          cp studio/core/factory_studio.py studio/core/factory_tuning.py studio/core/factory_motion.py development/firmware/apply_studio_interface.py development/firmware/apply_trajectory_research.py development/firmware/factory_profile.c development/firmware/factory_profile.h development/firmware/research_asymmetric_profile.c development/firmware/research_asymmetric_profile.h development/firmware/qualify_asymmetric_target.py development/firmware/research_lto.py development/firmware/compare_factory_control.py development/firmware/README.md factory-core-artifacts/
+          PYTHONPATH="$PWD/studio/core" python3 development/firmware/test_factory_studio.py
+          PYTHONPATH="$PWD/studio/core" python3 development/firmware/test_factory_tuning.py
       - uses: actions/upload-artifact@v4
         with:
-          name: factory-core-${{ github.sha }}
+          name: OpenSERVO42C-development-${{ github.sha }}
           path: factory-core-artifacts/
           if-no-files-found: error
           retention-days: 30
@@ -165,7 +164,7 @@ jobs:
           ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
-          name: factory-core-${{ github.sha }}
+          name: OpenSERVO42C-development-${{ github.sha }}
           path: factory-core-artifacts
       - uses: actions/download-artifact@v4
         with:
@@ -175,11 +174,11 @@ jobs:
         run: |
           set -eu
           mkdir -p package/firmware
-          git archive HEAD studio tools/inspect_factory_backup.py tools/factory_core/factory_studio.py tools/factory_core/factory_motion.py tools/factory_core/factory_tuning.py tools/factory_core/README.md docs README.md LICENSE NOTICE.md firmware/README.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
+          git archive HEAD studio docs README.md LICENSE NOTICE.md firmware/README.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
           # Verify the actual application and its runtime modules in the distributed tree.
           cmp studio/app.py package/studio/app.py
           cmp studio/controller_dashboard.py package/studio/controller_dashboard.py
-          cmp tools/factory_core/factory_studio.py package/tools/factory_core/factory_studio.py
+          cmp studio/core/factory_studio.py package/studio/core/factory_studio.py
           cp factory-core-artifacts/OpenSERVO42C-application.hex package/firmware/OpenSERVO42C-application.hex
           cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/BUILD.json
           # Developer source, linker map and logs remain in the separate build artifact.
@@ -223,8 +222,8 @@ jobs:
           # A newer source commit must not receive a stale generated image.
           # Publication-only changes are permitted.
           git fetch origin main
-          if ! git diff --quiet "$GITHUB_SHA" origin/main -- .github/workflows/factory-core.yml development tools/factory_core tools/inspect_factory_backup.py studio docs README.md firmware/README.md setup_studio.cmd start_studio.cmd 'Start Studio.vbs' LICENSE NOTICE.md; then
-            echo "Factory source changed; refusing stale factory-core output."
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- .github/workflows/factory-core.yml development studio docs README.md firmware/README.md setup_studio.cmd start_studio.cmd 'Start Studio.vbs' LICENSE NOTICE.md; then
+            echo "Factory source changed; refusing stale firmware output."
             exit 0
           fi
           git checkout -B main origin/main

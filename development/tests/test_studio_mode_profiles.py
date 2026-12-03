@@ -1,7 +1,7 @@
 import pathlib,tempfile,unittest
 from threading import Event
 from studio import mode_profiles as m
-from tools.factory_core.factory_studio import FIELDS,configuration_values
+from studio.core.factory_studio import FIELDS,configuration_values
 
 class Fake:
     def __init__(self):
@@ -13,11 +13,11 @@ class Fake:
     def query(self,i):return self.data[i]
     def select_mode(self,mode):self.calls.append(("mode",mode));self.data[0]=mode
     def write_setting(self,key,val):
-        from tools.factory_core.factory_studio import SETTINGS
+        from studio.core.factory_studio import SETTINGS
         self.calls.append(("setting",key,val))
         self.data[SETTINGS[key][3]]=SETTINGS[key][4](val)
     def write_tuning(self,key,val):
-        from tools.factory_core.factory_studio import TUNING
+        from studio.core.factory_studio import TUNING
         self.calls.append(("tuning",key,val))
         self.data[TUNING[key][1]]=val
 class TestModes(unittest.TestCase):
