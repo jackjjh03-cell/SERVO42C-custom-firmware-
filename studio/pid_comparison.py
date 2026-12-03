@@ -30,7 +30,10 @@ def draw(canvas,report,index,direction,view):
     if not rows:
         canvas.create_text(w/2,h/2,text="No response samples available",fill="#aebaca");return
     end=max(.001,max(t for t,v in rows))
-    low=min(0,min(v for t,v in rows));high=max(0,max(v for t,v in rows))
+    target=trials[1][direction.lower()].get("target")
+    target=target*360/65536 if target is not None and view=="Position (deg)" else None
+    values=[v for t,v in rows]+([target] if target is not None else [])
+    low=min(0,min(values));high=max(0,max(values))
     if high==low:high=low+1
     def xy(t,v):return (x0+(x1-x0)*t/end,y1-(y1-y0)*(v-low)/(high-low))
     for n in range(5):
@@ -38,10 +41,14 @@ def draw(canvas,report,index,direction,view):
         y=xy(0,value)[1]
         canvas.create_line(x0,y,x1,y,fill="#303844")
         canvas.create_text(x0-6,y,text="{:.3g}".format(value),fill="#aebaca",anchor="e")
+    if target is not None:
+        y=xy(0,target)[1]
+        canvas.create_line(x0,y,x1,y,fill="#f4b35f",dash=(5,4))
+        canvas.create_text(x1-4,y+10,text="Target {:.3g}°".format(target),anchor="e",fill="#f4b35f")
     for curve,color in zip(curves,("#91a2b6","#65bdf7")):
         pts=[coord for t,v in curve for coord in xy(t,v)]
         if len(pts)>=4:canvas.create_line(*pts,fill=color,width=2)
-    canvas.create_text(x0,8,text="Baseline",fill="#91a2b6",anchor="w")
-    canvas.create_text(x0+80,8,text="Selected trial",fill="#65bdf7",anchor="w")
+    canvas.create_text(x0,8,text="Baseline "+str(tuple(trials[0]["gains"])),fill="#91a2b6",anchor="w")
+    canvas.create_text(x1,8,text="Trial "+str(tuple(trials[1]["gains"])),fill="#65bdf7",anchor="e")
     canvas.create_text(x0,y1+12,text="0 s",fill="#aebaca",anchor="w")
     canvas.create_text(x1,y1+12,text="{:.2f} s after ACK".format(end),fill="#aebaca",anchor="e")
