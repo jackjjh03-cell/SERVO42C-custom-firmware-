@@ -1,128 +1,228 @@
 # OpenSERVO42C Studio
 
-Studio is the PC application for setting up and controlling the SERVO42C. It also provides live feedback, tuning tools, calibration and diagnostics over UART.
+OpenSERVO42C Studio is the desktop application for configuring and controlling the SERVO42C over UART. It provides motor settings, reusable profiles, motion planning, encoder calibration, PID tuning, live graphs and diagnostic tools in one application.
 
 ## Installation
 
-Download and extract a [matching firmware and Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml).
+Download a [matching firmware and Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) from the Artifacts section of a successful workflow run and extract it.
 
-On Windows, install Python with Tk support, run `setup_studio.cmd` once and launch `Start Studio.vbs`. If it fails to open, try `start_studio.cmd` to see the startup output. Python 3.8 is the intended version for Windows 7.
+### Windows
 
-On Linux or from a terminal in the project directory:
+1. Install Python with Tcl/Tk support. Use Python 3.8 on Windows 7.
+2. Run `setup_studio.cmd` to install the required dependencies.
+3. Launch `Start Studio.vbs`.
+
+If Studio does not open, run `start_studio.cmd` to see the startup error.
+
+### Linux
+
+Install Python 3.8 or newer and Tk support for your distribution. From the extracted project directory, run:
 
 ```sh
-python -m pip install -r studio/requirements.txt
-python -m studio.app
+python3 -m pip install -r studio/requirements.txt
+python3 -m studio.app
 ```
 
-## Connecting
+Your user account needs permission to access the serial device. Studio uses pySerial for communication.
 
-Select the COM port for your UART adapter and click **Connect controller**. The default is 115200 baud, address E0. Set baud and address directly in the connection bar to match the controller's OLED menu.
+## Connecting the controller
 
-Studio can read the controller in OPEN, FOC or UART mode. Connecting does not change settings or enable the motor. If a control status cannot be read reliably, the affected controls stay disabled.
+Connect a compatible USB-to-UART adapter using the appropriate logic levels, a common ground and crossed TX/RX connections. Select the serial port, baud rate and address in Studio, then click **Connect controller**.
+
+The usual settings are 115200 baud and address E0. The available rates are 9600, 19200, 25000, 38400, 57600 and 115200; addresses range from E0 to E9. Match the settings shown on the controller. Some serial adapters do not support 25000 baud.
+
+Connecting is read-only. Studio identifies the operating mode, loads the controller settings and begins monitoring without starting a movement or enabling output. If the controller requires its initial encoder calibration, complete that using the OLED menu first.
 
 ## Dashboard
 
-Select the controller mode from the dashboard or the System settings tab. Disable the motor before applying the change.
+### Operating modes
 
-OPEN and FOC are for external STEP/DIR control. In UART mode, select how you want the direction buttons to work:
+| Mode | Purpose |
+| --- | --- |
+| OPEN | External STEP/DIR control without closed-loop position correction |
+| FOC | External STEP/DIR control with closed-loop encoder feedback |
+| UART | Motor movements commanded over serial from Studio |
 
-| Movement | Function |
-|---|---|
-| Position | Move by a selected number of full steps, or hold the button to move continuously |
-| Velocity | Continuous movement until stopped or the command lease expires |
-| Jog | Move at a set speed for a set duration |
-| Torque (raw) | Time-limited experimental raw torque command |
+UART communication remains available for monitoring and configuration in OPEN and FOC. Direct movement controls are shown when UART mode is selected and confirmed by the controller.
 
-With output disabled, use **Set local zero** before entering an absolute target. Position units and travel per revolution are shared between the move input and the graphs. Finite moves are limited to one revolution per command. Select speed, motion profile and ramp on the Dashboard, alongside the Position controls. Speed is currently entered in pulses per native tick and timed jog duration in native ticks. Releasing a held direction button disables output.
+To change modes, disable motor output, select the desired operating mode and apply the change. Studio restores the last applied or captured settings for that mode if a corresponding PC profile exists.
 
-The Dashboard and Live graphs page share the same history and controls. Graphs show position, following error, estimated speed in RPM, raw drive demand, both raw ADC feedback channels and electrical phase. Position follows the chosen display units, and an accepted absolute move shows its requested target. OPEN still shows available raw feedback without inventing encoder position or load. Freeze, clear, select a time window or export the native samples to CSV. Hover over a graph to inspect recorded values. The expanded graph page shows min/max, mean and peak-to-peak statistics for the window and offers automatic or zero-inclusive Y scaling. Display units, travel per revolution, graph preferences, window size, movement increment and finite profile shape are remembered. Motion speed, duration and torque demand start at conservative defaults; no motion resumes automatically. Check travel per revolution if changing the mechanical setup.
+### Enabling and stopping the motor
+
+If the controller is operating independently, **Take control / release** allows Studio to stop it and establish control. With output inhibited, **Hold motor** enables stationary position hold in UART mode. In OPEN and FOC, **Enable motor** releases the PC inhibit and the controller follows its configured EN input.
+
+The button changes to **Release motor** when Studio's inhibit is released. The displayed motor status reflects the controller's actual enable, movement and fault state.
+
+There are two different ways to stop a UART movement:
+
+| Action | Result |
+| --- | --- |
+| Release a held direction button | Stops hold-to-jog movement and retains position hold |
+| Stop motion / Hold | Stops continuous rotation and retains position hold |
+| STOP / Disable or Release motor | Removes motor output |
+
+A normal stop lets you move again without re-enabling the motor. If the normal stop cannot be confirmed, Studio requests output shutdown. Communication failures and expired continuous-motion leases also trigger the protective shutdown path. No motion resumes automatically after reconnecting.
+
+Support any mechanical load before disabling the motor. Use an independent hardware power cutoff during setup and tuning.
+
+### UART movement controls
+
+| Movement | Description |
+| --- | --- |
+| Position | Move by a selected number of full steps per click. Select Hold to move while a direction button is pressed. An absolute target can also be entered. |
+| Velocity (continuous rotation) | Click a direction button once to rotate continuously. Use Stop motion / Hold to stop rotation. |
+| Jog | Choose a planned distance with a motion profile or a timed movement at a constant rate. |
+| Torque (raw) | Apply a bounded, time-limited raw control demand. This is an experimental torque command, not a calibrated N·m setting. |
+
+Finite movements are limited to one revolution per command. Native speed is entered in pulses per auxiliary timer tick, and timed movements use native timer ticks. Invalid movement parameters disable the direction buttons until corrected.
+
+To use absolute positioning, disable output and select **Set local zero**. Enter the desired position using the selected position units. The local zero is retained across ordinary enable/disable transitions; it is separate from encoder calibration and does not change the OLED position reference. Re-establish the local reference after a calibration, mode change or loss of valid position data.
+
+The position display supports degrees, revolutions, millimeters, inches and encoder counts. Set travel per revolution to match your mechanical setup when using linear units.
 
 ## Motor setup
 
-There are four tabs: **System**, **OPEN**, **FOC** and **UART**.
+The settings page is divided into four tabs.
 
-System contains the shared settings, including microsteps, direction, enable input mode, protection and interpolation. Protection must be enabled for Studio-controlled motion. An existing factory-disabled setting can remain unchanged when applying other system settings; Studio will not switch protection off. The other tabs have separate profiles for motor current, Kp, Ki, Kd, current-loop gain and PWM limit.
+| Tab | Settings |
+| --- | --- |
+| System | Microsteps, direction, EN input mode, protection, interpolation, UART transport and other shared settings |
+| OPEN | OPEN current and mode-specific control settings |
+| FOC | FOC motor and control-loop settings |
+| UART | UART motor and control-loop settings |
 
-To keep your FOC settings while experimenting with UART:
+Disable output before writing controller settings. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over or focus a setting for its description and accepted range.
 
-1. Select FOC and use **Read active values** in the FOC tab.
-2. Click **Save profile**.
-3. Switch to UART through Studio.
-4. Edit the UART profile, then use **Apply to controller** with the motor disabled.
+**Apply** writes the selected settings and verifies controller readback. The controller's factory settings are stored in flash. Saving a PC profile is a separate operation.
 
-**Undo** and **Redo** sit above the settings tabs. **Restore defaults** sits below them and names the selected tab. All three act only on the current editor. Undo restores the last read or saved values (or the values before restoring defaults), and Redo restores the undone edits. Each tab has its own single-step history. Restoring mode defaults fills the original factory current and gain values. System defaults restore the editable shared settings while keeping protection unchanged. None of these actions resets the controller, changes its operating mode, or writes to flash. Apply or save explicitly when ready.
+### Named profiles
 
-Each mode has a named PC profile library. Create a new profile from factory defaults with New, or use Save as to duplicate the current editor. Select, rename, delete, import or export profiles on the respective mode page. Selecting or saving a named profile never changes the controller. Apply to controller writes and verifies the current editor, and records the last successfully applied values for future explicit mode switches. The controller itself still has one shared settings record. A mode switch restores last applied/captured values, not an unapplied dropdown selection. Changing modes on the OLED alone does not restore these profiles. Check the profile before applying it to another motor.
+Each operating mode has its own profile library on the PC. Use the profile selector to load a saved configuration, create a new profile from factory defaults, or save and rename your own settings. Profiles can also be imported, exported and deleted.
 
-OPEN Ma is selected in 200-unit increments (stored as native indices 0–12). The pinned factory command accepts 0–2400; nonzero values receive a native +600 raw offset in OPEN mode. The controller is advertised as 3 A hardware. FOC and UART regulate current automatically with their original position/current loops; OPEN Ma is not a current cap in those modes. Do not equate raw demand or ADC counts with measured amperes. Position gains use the factory Q9 format; the other gain and PWM values are raw units. Settings show the editor, controller readback and saved profile side by side. Changed values are highlighted and edited tabs are marked with an asterisk. Hover over or focus a field for its purpose and range. Use Import profile or Export profile below the selected mode to transfer an individual profile; import only edits the selected tab.
+For example, to retain your FOC configuration while adjusting UART:
+
+1. Open the FOC tab and use **Read active values**.
+2. Save the configuration under a profile name.
+3. Disable output and switch to UART.
+4. Select or edit a UART profile.
+5. Click **Apply to controller**.
+
+The controller has one shared native settings record. When changing modes through Studio, it restores the last applied or captured settings for the destination mode. Selecting a named profile only loads its values into the editor; it does not write them to the controller. Changing modes through the OLED does not load PC profiles.
+
+Undo, Redo and Restore defaults apply to the current editor only. Each tab has its own edit history. Restoring defaults does not reset the controller or write to flash. System defaults retain the current protection setting. Save or apply explicitly when ready.
+
+Unsaved edits are retained during a reconnect. If fresh readback conflicts with an existing System draft, reload and review the settings before applying. Profile files are protected against silent replacement if they become unreadable or change on disk.
+
+### Current and gain settings
+
+OPEN Ma is stored as a native index from 0 to 12, corresponding to 0–2400 in steps of 200. The original OPEN control path adds 600 raw units for nonzero values. The SERVO42C hardware is rated for 3 A; this setting is not a measurement of winding current.
+
+FOC and UART regulate current through the factory control loops. OPEN Ma is not a current limit for either of those modes. Position Kp, Ki and Kd use the factory Q9 format. Current-loop gain and PWM limit are separate native settings.
+
+Protection must be enabled for Studio-controlled movement. If protection is off, the UART Hold operation offers to enable it with confirmation. Studio does not silently turn protection off.
+
+### Changing baud rate or address
+
+Use the UART transport controls on the System tab with output inhibited. Change one setting at a time. Studio sends the setting once, then checks communication at the new endpoint and updates the connection bar when confirmed. If communication cannot be restored, check the controller's OLED menu and reconnect manually. Older firmware may require setting both values onboard.
 
 ## Motion planner
 
-Open Motion planner directly next to UART movement on the Dashboard; the UART settings shortcut opens the same inline panel. Apply closes the panel and selects Jog when the verified operating mode is UART. No extra settings page is required. The Native preview uses the connected controller's geometry and microsteps, the real finite pulse scheduler, the selected pulse rate and acceleration/deceleration ramps. The velocity/position/acceleration plots show commanded pulse progression in native ticks; they are not a motor-response measurement. Apply to motion / jog copies the validated curve, rate and ramp into Dashboard controls and selects Planned distance in the UART Jog settings. It also copies the preview travel magnitude into the jog distance field. Forward and Reverse choose direction explicitly; the preview direction does not override them. Each click requests one native finite move. Position moves share rate/curve/ramp, not the jog distance. Planned distance is the default Jog type, with a conservative 10-degree initial distance and native rate 1. Choose Timed lease in Jog for the original bounded velocity behavior (no shaped ramp). Continuous velocity, hold-to-run and raw torque are not finite moves and do not use the finite trajectory. Applying a preview sends no commands, enables nothing and never switches the controller mode; the existing finite dispatcher verifies readiness and configures the curve before transmitting. OPEN and FOC retain the original external STEP/DIR path, so the planner cannot drive them directly. A future external pulse generator could use a planner designed for that interface. The separate Design preview uses revolutions, RPM and independent peak acceleration/deceleration limits. Select Trapezoid for linear velocity ramps or S-curve for smooth cubic velocity ramps with zero acceleration at the endpoints. Short moves automatically reduce peak speed to fit the travel. The duration includes acceleration, cruise and deceleration. The design preview remains offline; the native preview is executable with compatible firmware. Select Forward or Reverse to preview signed travel. Sliders provide quick adjustment; editable numeric fields allow exact values within their displayed control ranges. Invalid entries prevent copying or exporting a stale preview. Export preview CSV saves commanded data only: full per-tick signed pulses for native moves, or sampled position, velocity and acceleration in physical units for design moves. The preview direction does not override the direction button. Native independent ramps require ASY1 support.
+Open **Motion planner** from the UART movement controls or the UART setup tab. The planner has two previews.
 
-## Calibration
+### Native preview
 
-Use the onboard Calibrate menu for initial calibration if UART is not yet available. Once connected, Studio can request the factory calibration sweep, display its progress and read back the saved calibration knots.
+The native preview uses the connected motor geometry, microsteps and the firmware's pulse scheduler to calculate a finite move. Set the travel distance, pulse rate, curve, acceleration and deceleration, then inspect the position, velocity and acceleration graphs.
 
-Calibration moves the motor even though normal motor output is inhibited. Uncouple the shaft and have a separate means of cutting motor power.
+Available profiles include Constant, Trapezoid and S-curve. Independent acceleration and deceleration are supported by the current firmware; older versions use linked ramps.
+
+Select **Apply to motion / jog** to copy the preview settings to the dashboard and select Planned distance in Jog mode. Applying a preview does not enable output or move the shaft. Click a direction button to execute the move. The direction button determines the direction, regardless of the direction shown in the preview.
+
+Save frequently used distance, rate and ramp settings as named motion presets. Selecting a preset loads a preview without moving the motor.
+
+### Design preview
+
+The design preview works in revolutions, RPM and acceleration/deceleration limits. It calculates the acceleration, cruise and deceleration portions of a move, reducing peak speed for short moves where necessary.
+
+After independently confirming the native auxiliary timer frequency, convert a design into a supported native motion profile. Studio displays the resulting quantized pulse rate, travel and duration before you apply it.
+
+A passive timer-frequency estimate can also be obtained during a stable UART velocity run. It is displayed for reference; converting to physical speed units requires independently confirmed timing. Native timing confirmation is cleared if the relevant controller configuration or connection changes.
+
+Export either preview to CSV. Native exports contain commanded pulse data by timer tick; design exports contain sampled commanded position, velocity and acceleration. These graphs describe the requested motion, not measured shaft response.
+
+## Live graphs
+
+The Dashboard and Live graphs page share the same recorded samples. Select a view and time range to inspect:
+
+- Multi-turn encoder position and the requested absolute target.
+- Following error.
+- Estimated shaft speed in RPM.
+- Raw drive demand.
+- Both ADC feedback channels.
+- Electrical phase index.
+
+The expanded graph page provides cursor readouts and minimum, maximum, mean and peak-to-peak statistics. Axis scaling can be automatic or include zero. Grid spacing and numerical precision adapt to the visible data. Missing or invalid readings are not treated as zero, and communication gaps interrupt the trace.
+
+Use Freeze to inspect a captured view, Clear to remove the recorded trace, or Export CSV to save the available samples. Clearing the trace does not set the motor position to zero.
+
+Graph readings are obtained over UART, so the sample rate depends on serial communication rather than the firmware's internal control-loop frequency. The displayed sampling rate indicates the acquisition cadence.
+
+Display units, graph range, window size, movement increment and finite profile shape are remembered between sessions. Motion rate, timed duration and raw demand start at conservative defaults.
+
+## Phase feedback
+
+The Phase feedback page displays raw ADC channel readings, electrical phase, native control demand and the stored OPEN Ma setting. The Live graphs page provides the corresponding feedback traces.
+
+Use **Read electrical reference** to capture the factory ADC zero offsets and signed offset-minus-sample values on compatible firmware. The latest explicit capture is included in the diagnostic report.
+
+The **Current calibration worksheet** fits a conversion from ADC difference counts to independently measured winding current. Enter at least five signed measurement pairs per channel spanning both polarities and near zero. Studio reports the fitted scale, intercept, residuals and measured range. It rejects invalid fits and does not extrapolate beyond the measured range. Export the worksheet data to CSV when needed.
+
+This worksheet is a PC-side analysis tool. It does not change the controller's current limit or convert raw torque into N·m. Use appropriate independent winding-current instrumentation; supply current and sequential UART ADC readings alone are not sufficient to calibrate phase current.
+
+## Encoder calibration
+
+For initial calibration, use the controller's onboard Calibrate menu if serial communication is unavailable.
+
+Once connected, the Calibration page can start the native sweep, display its progress and read the stored calibration knots. The table can be graphed and exported to CSV. Calibration is specific to the motor and encoder alignment; do not import another controller's calibration table.
+
+The calibration procedure moves the shaft even while normal output is inhibited. Disconnect the mechanical load, secure the motor and keep a separate power cutoff available.
 
 ## PID tuning
 
-Studio runs short forward and reverse trials in UART mode and suggests gains based on the measured response. Recommendations can be copied into the UART profile for review before saving. Trial gains are not saved automatically.
+Select UART mode, disable output and open PID tuning. The motor must be calibrated and protection enabled.
+
+Choose an optimization objective:
+
+| Objective | Emphasis |
+| --- | --- |
+| Precision | Following error and overshoot |
+| Balanced | Accuracy, settling and control effort |
+| Speed | Faster response and settling |
+| Quiet (effort proxy) | Reduced corrective control effort |
+
+Select **Run bounded trials** and review the movement confirmation. Studio tests the baseline gains, nearby Kp/Ki/Kd adjustments and a combined candidate where appropriate. Forward and reverse trials are compared, and promising results are repeated. The sequence uses up to ten pairs of 10-degree movements.
+
+The results include position, error and demand traces, RMS error, overshoot, settling time and control effort. Select a trial and direction to compare it with the original response. Export the trial samples if you want to retain them.
+
+Trial gains are temporary. The original gains are restored and the motor remains disabled after the procedure. Use **Copy recommended gains to setup** to transfer the recommendation into the UART editor after verifying the tested settings are still applicable. Review, apply and save the profile separately. Manual gain adjustments are available in Motor setup.
 
 ## Diagnostics
 
-The Diagnostics page shows native controller readings and serial traffic. You can copy or save a report, inspect individual read-only commands in the serial console and export available samples to CSV.
+The Diagnostics page provides detailed controller status, native settings, fault information, a read-only serial console and recent UART traffic. Copy or save a report to share when troubleshooting.
 
-If Studio cannot connect, check that the controller has finished starting up and calibrating, verify the UART wiring and signal levels, and confirm the baud rate and address. Connection errors provide specific checks for the port, wiring, baud, address and packet integrity. The workspace indicates moving, enabled, inhibited, waiting for EN, calibration or unknown control state. An activity indicator shows which operation is running, including changed settings, PID trial count and calibration-table reads. Calibration retains its native sweep progress. Copy the diagnostic report if the problem continues.
+| Symptom | Checks |
+| --- | --- |
+| Cannot open the port | Confirm the serial port and close other programs using it. |
+| No controller reply | Check power, startup/calibration completion, TX/RX, ground, baud and address. |
+| Settings unavailable | Confirm the connection and disable output before applying changes. |
+| Motor will not enable | Check calibration, protection, fault status and EN configuration. |
+| Output state unknown | Use the independent hardware cutoff if needed; do not rely on the last displayed state. |
 
-The offline recovery tool can combine a verified application with two matching full backups from the same board, preserving the original reserved flash region. It does not flash the controller.
+## Firmware update and recovery
 
-Use a hardware power cutoff during testing; the serial Stop/Disable button is not an emergency stop.
+Studio includes an offline Firmware update workflow that helps you validate two matching full backups, open the installed HC32 ISP programming utility, locate the application HEX and verify an independent post-programming flash readback.
 
-[Project home](../README.md) | [Firmware](../firmware/README.md)
+The recovery tool can combine a verified application image with the reserved regions from matching same-board backups. It does not operate the external programmer or erase the controller.
 
-### Motor hold and release
+Follow the [firmware programming guide](../firmware/README.md) for the complete procedure. Keep your original flash backups private.
 
-Connect is read-only. If Studio is monitoring a standalone controller, Take control / release asks before stopping it and acquiring ownership. With verified output inhibited, Hold motor explicitly enables UART holding through the existing native enable interlock; it sends no movement command. The same button becomes Release motor once inhibit is released. Release and STOP both use the verified native disable path, including PWM gate confirmation. Normal finite-position or planned-distance jog completion leaves the native holding path in charge, so a subsequent jog need not re-enable. A timed lease, continuous-motion lease expiry or hold-to-run button release deliberately inhibits output; do not automatically re-enable after an expired lease, fault, reconnect or mode change. Actual energized state is determined from native feedback, not a toggle preference. Support any load before releasing the motor.
-
-Motion inputs are checked locally as well as by the serial client and controller. Invalid jog distance (including travel that rounds to zero pulses), speed, curve, ramp, timed lease or raw torque demand disables the direction buttons while the field is corrected. Protocol-valid values are not a guarantee of safe motor or load operation; determine practical limits on the bench.
-
-Named motion presets are available inside the native planner. Defaults creates a conservative draft, Save as stores distance/rate/curve/ramp in a local JSON library, and selecting a preset loads it for preview. Delete removes only the selected PC entry. Apply is a separate action and still validates the connected geometry and native capabilities. No preset changes controller mode, energizes the motor, stores onboard profiles or starts a movement. Independent RPM design previews are not executable presets.
-
-The native motion planner also displays an approximate observed tick frequency after a stable operator-started UART Velocity segment. Studio uses the midpoint of existing pulse-position reads, with at least three consistent intervals spanning one second. It starts no test motion and sends no extra UART queries; estimates are session-local and never used for motion admission. When available, it reports the approximate command duration and peak RPM of a native plan; these are not calibrated shaft measurements. Use a low-rate unloaded run with independent cutoff during commissioning, and compare measured shaft speed or independent timing before relying on physical units.
-
-The native planner includes a bench-confirmed RPM converter. Independently measure and enter the actual auxiliary tick frequency; an observed host estimate is not silently accepted. If a passive estimate exists and differs by more than 10%, investigate before converting. Requests are bounded by the native 1–127 pulse rate and the advertised 1000 RPM range, rounded down to a representable rate, and shown as a draft only. Apply still follows the original native path and no RPM conversion starts motion. Timing confirmation is session-only and cleared on new connection, mode/geometry changes, calibration or lost link. The native rate and preset format remain unchanged.
-
-Automatic PID tuning compares up to seven small one-axis native Q9 changes (a zero gain remains disabled). The baseline and any promising improvement are repeated, with at most nine forward/reverse pairs (18 short moves). The score uses the worse directional response and rejects nonrepeatable improvement; a drifted starting position or failed/cancelled move aborts the whole sequence, with the original RAM-only trial rollback. The recommendation defaults to existing gains unless the improvement repeats. The report lists each gain set and score. Use only with an unloaded, secured motor, appropriate supply/current limit and independent cutoff after basic motion is verified. No closed-loop current conversion, stability guarantee or automatic persistent write is introduced.
-
-The native motion planner can preview independent acceleration/deceleration exponents, save them in PC presets, and copy them into finite jog only on controllers advertising the independently verified ASY1 capability. Older firmware retains linked ramps (Decel = Same). An unequal-ramp draft remains preview-only on older firmware; the client rechecks capability before every extended configuration write and confirms readback before finite movement. The primary development build now integrates the qualified ASY1 scheduler; firmware and Studio are distributed together only after the normal regression gates pass. Native RPM/seconds remain dependent on measured timing.
-
-The Phase feedback page includes an explicit read-only electrical reference capture on CUR1-capable firmware. It reports the two factory startup ADC zero offsets, raw channel samples, supply-scale ADC and signed offset-minus-sample counts. Invalid startup offsets or samples suppress derived differences. The last capture is included in the diagnostic report, labeled potentially stale; older firmware reports unavailable. No automatic motor commands, gain writes or additional background polling are used. These sequential host reads are not synchronous or calibrated winding-current measurements, especially with PWM disabled. Independent current measurement and sensor scaling are required before displaying amperes or N·m. Passive timing now timestamps optional pulse-position reads at their query midpoint.
-
-The Phase feedback page has a PC-only current calibration worksheet. Enter at least five independently time-aligned signed current/ADC difference pairs per channel, spanning both polarities and near zero. The fit reports mA/count, intercept, residuals and measured interval; invalid/nonlinear data is rejected and the estimate function refuses extrapolation. Export CSV preserves input measurements and residuals. It deliberately does not apply a current limit, calibrate torque, start motion, or treat sequential UART samples as simultaneous scope measurements. Measurements must be acquired safely using appropriate independent winding-current instrumentation, not supply current.
-
-When the motor is released and held again, the native controller samples the current shaft angle to establish a fresh internal hold target. Studio retains its local zero based on the separate multi-turn encoder readback, clears any previous requested target, and does not compute speed across enable/disable transitions. If encoder/calibration validity is lost, set local zero again before absolute movement. Keep the shaft stationary while energizing; verify physical holding behavior during initial bench testing.
-
-The owned UART constant-rate path now budgets emitted pulses independently of motion IRQ position consumption, matching the planner's exact count even if consumption is delayed. Shaped moves finish their complete scheduled tail before the native completion delay. The command preview excludes additional native completion/settling time. Standalone factory motion remains unchanged. This is a firmware integration change subject to compiled regression and bench verification.
-
-PID trials use the separate native multi-turn encoder readback (0x30), not the local feedback coordinate reset when output is enabled. Trial endpoints use the quantized command pulse count and the factory's integer microstep scale, including non-power-of-two microsteps. A count mismatch or unavailable encoder sample aborts the trial; existing temporary-gain rollback is retained. This is a host-side correction, not a change to the control loop.
-
-Local profile files are protected from silent replacement when unreadable or changed since loading. Restore-profile read failure blocks automatic profile restoration and mode switching; named-library failure disables named-profile editing while keeping the existing file intact. Repair or move the affected local JSON file, then reconnect. No changes are made to the controller merely by loading or saving a PC profile.
-
-The PID tuning page retains host-sampled traces for each forward/reverse trial, compares the selected gain set with the initial baseline in position, following error and raw demand, and exports full trial samples. It checks the tested native configuration against a fresh full read before copying recommended gains into the UART draft. Mode, calibration, settings changes, faults or uncertain connection invalidate recommendations while preserving historical plots. Draft replacement requires confirmation for unsaved edits. No gains are automatically written or persisted.
-
-The System tab provides guarded controller UART baud/address changes on UAR1-capable firmware. Release output and change one value at a time. Studio sends the factory 0x8A/0x8B menu command once, then verifies the new connection and inhibited output using read-only commands; if the original setting remains, it reports failure without retransmission. The connection bar and reconnect endpoint follow the reconciled host setting. If neither endpoint responds, check the controller OLED and reconnect manually. Adapter support for nonstandard 25000 baud varies. Older firmware retains OLED-only transport configuration.
-
-With independently confirmed native timer frequency, the planner can display its native commanded profile in seconds, RPM and RPM/s. The graph uses the existing quantized pulse schedule; these are nominal command units, not measured shaft response. A fault, uncertain readback, geometry change or contradictory observed timing clears the conversion. Native tick CSV remains the exact command evidence.
-
-The offline Verify flash readback tool compares a complete external post-programming read (before running the firmware) against the matched application HEX and two matching same-board pre-flash backups. It reports separate application and reserved-region byte mismatch counts without exposing board-specific bytes. It does not operate an external programmer or claim verified motor operation.
-
-Unsaved System edits survive loss and recovery of a serial link. A fresh controller readback is shown separately; Apply is blocked until explicitly reloading and reviewing the conflict. Named-profile edits remain marked when they have been applied to the controller but not saved to the named PC profile. Disconnect/exit confirms before discarding unsaved settings. Reconnect retains editor drafts; Stop/Disable never requires saving or discarding edits.
-
-Design preview can now convert to a native draft using confirmed timer timing and live geometry. It searches supported power-of-two ramp exponents for the shortest native schedule satisfying requested RPM and weighted command-envelope acceleration/deceleration ceilings. The conversion shows quantized peak, duration, factory-scaled travel and envelope slopes, then opens the exact native graph. Instantaneous pulse-rate changes and native interpolation can differ; the envelope is not measured acceleration or a hardware safety limit. Review and Apply separately; conversion never sends a motor command.
-
-PID tuning can test one combined candidate made from independently improved terms, with at most ten forward/reverse pairs. Gains remain temporary and rollback is verified; any native configuration change invalidates the trials. On communication loss during a known active Studio-owned finite move, Studio requests a single inhibit, rather than allowing the move to continue simply because it is not leased. If that request cannot be confirmed, use independent hardware cutoff. Motion preset edits also reject malformed or conflicting on-disk files.
-
-Firmware update opens a guided offline workflow: validate two independent full backups, launch the installed HDSC/XHSC ISP GUI, copy the exact matched application path, then verify a separate pre-boot full flash readback. The original private recovery HEX tool remains available. No undocumented CLI switches, automatic erase/program commands or boot actions. System also displays native factory-only and derived settings with their ownership restrictions; these values are not editable generic commands.
+[Project home](../README.md) · [Firmware](../firmware/README.md) · [Build instructions](../tools/factory_core/README.md)
