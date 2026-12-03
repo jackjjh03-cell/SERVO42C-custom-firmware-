@@ -1,6 +1,6 @@
 # Scope and bench observations
 
-Use a secured unloaded motor, verified board revision, suitable current-limited supply, and independent power removal. Confirm stock operation and preserve two full same-board backups. Follow the [ordered qualification procedure](factory-candidate-validation.md) and [hardware reference](hardware.md).
+Use a secured unloaded motor, verified board revision, suitable current-limited supply, and independent power removal. Confirm stock operation and preserve two full same-board backups. Follow the [ordered qualification procedure](../../docs/factory-candidate-validation.md) and [hardware reference](../../docs/hardware.md).
 
 For external STEP/DIR/EN tests, check the signal generator with the controller disconnected first. Confirm the interface voltage, EN polarity and safe startup state before connection. Serial Disable is not an emergency stop.
 

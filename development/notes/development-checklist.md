@@ -1,12 +1,12 @@
 # Development checklist
 
-Use [the current build manifest](../firmware/BUILD.json) for the published integration revision, checksums and memory usage. Download the matching package from the [successful verification workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml).
+Use [the current build manifest](../../firmware/BUILD.json) for the published integration revision, checksums and memory usage. Download the matching package from the [successful verification workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml).
 
 ## 1. Firmware
 - [x] Factory source and compiled control parity; native calibration and enable paths.
 - [x] Native settings, transport, mode and persistent write/readback checks in all three modes.
 - [x] Static resource audit; application flash and stack limits are enforced by the build. Refer to the manifest for the current figures.
-- [x] Factory menu coverage disposition: see docs/factory-settings-coverage.md.
+- [x] Factory menu coverage disposition: see development/notes/factory-settings-coverage.md.
 - [ ] Physical stack high-water, IRQ timing and fault recovery (bench).
 
 ## 2. Motion control
@@ -33,4 +33,4 @@ Use [the current build manifest](../firmware/BUILD.json) for the published integ
 - Deferred: direct ISP automation requires a verified vendor programming interface and actual programmer qualification. The current workflow supports the established external programmer without issuing erase or program commands.
 - [ ] Real programmer backup, update and readback (bench).
 
-The five software sections are implemented to the current commissioning scope and verified by CI. Remaining open checkboxes are bench-dependent. Proceed using the ordered [candidate qualification procedure](factory-candidate-validation.md). Physical torque in N·m, tuning improvements based on measured response, and direct ISP automation are not claimed complete. No additional features or speculative firmware changes before the bench baseline.
+The five software sections are implemented to the current commissioning scope and verified by CI. Remaining open checkboxes are bench-dependent. Proceed using the ordered [candidate qualification procedure](../../docs/factory-candidate-validation.md). Physical torque in N·m, tuning improvements based on measured response, and direct ISP automation are not claimed complete. No additional features or speculative firmware changes before the bench baseline.

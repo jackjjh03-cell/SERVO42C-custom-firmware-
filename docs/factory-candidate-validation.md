@@ -29,7 +29,7 @@ The primary build checks application size below 0x7A00, reserved-region exclusio
 
 ## Bench acceptance record
 
-Use the matching package from the current successful workflow, as described in the [development checklist](development-checklist.md). Record one result per gate (PASS / FAIL / not run), and export the Studio report after a failure. Do not continue after an unexplained failure. A failure does not imply that the next gate is defective.
+Use the matching package from the [latest successful verification workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml). Record one result per gate (PASS / FAIL / not run), and export the Studio report after a failure. Do not continue after an unexplained failure. A failure does not imply that the next gate is defective.
 
 | Gate | Test | Acceptance criterion |
 |---|---|---|
