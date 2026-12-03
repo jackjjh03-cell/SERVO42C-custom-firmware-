@@ -870,7 +870,6 @@ class NativeDashboard:
             a.encoder_dial.create_line(39,39,39+25*math.sin(angle),39-25*math.cos(angle),fill="#66bdf7",width=3)
         a.unit_text.set("Position is encoder feedback. "+("Shared zero not yet confirmed; showing native position. " if result.get("display_origin_capable") and self.origin is None else "")+"Speed is estimated from host samples; demand and current feedback are raw values.")
         self.pages.render(result,self.kind)
-        if len(data)==len(FIELDS) and (self.pages.baseline is None or self.pages.system_baseline is None):self.first=True
         self.units();self.controls();self.graph(force=self.kind!="poll")
         # Schedule from completed rendering, not its start. Otherwise a
         # slow Tk redraw can consume the entire inter-poll window and
