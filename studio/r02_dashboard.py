@@ -954,7 +954,15 @@ class NativeDashboard:
         self.pages.trace_stats.set(native_graph.statistics_text(series))
         for cv in (a.graph,self.pages.trace_canvas):
             if cv.winfo_ismapped():
-                native_graph.draw(cv,rows,series,label,int(a.graph_range.get().split()[0]),a.graph_scale.get())
+                try:
+                    native_graph.draw(cv,rows,series,label,int(a.graph_range.get().split()[0]),a.graph_scale.get())
+                except Exception as exc:
+                    # Rendering failures must not invalidate serial feedback
+                    # or invoke the link-loss path (which redraws the graph).
+                    a.log_ui_exception(type(exc),exc,exc.__traceback__)
+                    cv.trace_view=None
+                    cv.delete("all")
+                    cv.create_text(12,12,text="Graph unavailable: "+str(exc),anchor="nw",fill="#b4c0ce")
     def freeze(self):
         if self.app.graph_paused.get():
             self.frozen=list(self.history);self.frozen_origin=self.origin
