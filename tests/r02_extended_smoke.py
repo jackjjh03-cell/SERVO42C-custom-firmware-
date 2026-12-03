@@ -344,7 +344,7 @@ def main():
         c.state=4;wait(lambda:not a.native.cal_busy and a.native.live and a.native.future is None)
         a.native.read_knots();wait(lambda:len(a.native.pages.knots)==200)
         # Continuous movement cannot be interrupted by a long read action.
-        a.native.pages.navigate('Dashboard');a.native.motion_choice.set('Velocity');a.choose_mode()
+        a.native.pages.navigate('Dashboard');a.native.motion_choice.set('Velocity (continuous rotation)');a.choose_mode()
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:a.native.velocity is not None and a.native.future is None)
         assert not a.native.action("Read settings",lambda _:None,full=True)
