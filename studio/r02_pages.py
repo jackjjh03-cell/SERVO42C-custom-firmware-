@@ -23,6 +23,7 @@ class NativePages:
         self.decel=tk.StringVar(value="Same")
         self.profile_info=tk.StringVar(value="Motion uses native pulses per auxiliary tick; RPM depends on microsteps and actual timing.")
         self.cal_info=tk.StringVar(value="Calibration not inspected")
+        self.encoder_info=tk.StringVar(value="Waiting for live encoder feedback")
         self.phase_info=tk.StringVar(value="No native phase feedback")
         self.trial_info=tk.StringVar(value="No native tuning trial")
         self.details=tk.StringVar(value="Waiting for native data")
@@ -366,6 +367,9 @@ class NativePages:
         cal=self.frames["Calibration"]
         ttk.Label(cal,text="Factory encoder calibration",style="Heading.TLabel").pack(anchor="w")
         ttk.Label(cal,textvariable=self.cal_info,wraplength=650).pack(anchor="w",pady=8)
+        encoder=ttk.LabelFrame(cal,text="Live encoder",padding=6);encoder.pack(fill="x",pady=4)
+        ttk.Label(encoder,textvariable=self.encoder_info,wraplength=620,justify="left").pack(anchor="w")
+        ttk.Label(encoder,text="Raw sensor and calibrated shaft readings are sampled separately over UART; they are not a synchronized calibration-error measurement.",wraplength=620).pack(anchor="w",pady=3)
         ttk.Label(cal,text="Initial calibration is performed on the controller before UART startup. Studio uses the same native sweep. Do not import another board's LUT.",wraplength=650).pack(anchor="w")
         self.cal_progress=tk.IntVar(value=0)
         ttk.Progressbar(cal,maximum=400,variable=self.cal_progress,length=350).pack(anchor='w',pady=4)
@@ -703,6 +707,9 @@ class NativePages:
         for name in modes.MODES:self.update_mode_status(name)
         for i,v in data.items():self.tree.item(self.ids[i],values=(FIELDS[i],show(i,v)))
         for i,label in self.factory_readback.items():label.configure(text=show(i,self.s.full.get(i)))
+        sensor=result.get("raw_encoder");sample=result.get("sample")
+        calibrated=sample[1]&65535 if sample is not None and self.s.position is not None else None
+        self.encoder_info.set("Raw sensor: {}\nCalibrated single-turn angle: {}\nMulti-turn encoder: {}".format("Unavailable" if sensor is None else "{} / 16384 ({:.3f}°)".format(sensor,sensor*360/16384),"Unavailable" if calibrated is None else "{} / 65536 ({:.3f}°)".format(calibrated,calibrated*360/65536),"Unavailable" if self.s.position is None else "{:.6f} rev".format(self.s.position/65536)))
         self.cal_info.set("Encoder status {} | LUT ready {} | Knots {} | LUT valid {} | Sweep fault {}".format(data[34],data[35],data[36],data[37],"unknown" if result["calibration"] is None else int(result["calibration"])))
         ext=result.get('extension')
         if ext:
