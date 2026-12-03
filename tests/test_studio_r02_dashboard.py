@@ -87,6 +87,31 @@ class R02Tests(unittest.TestCase):
         self.assertEqual(snap["sample"][1],65536)
         self.assertIsNone(c.abi)
         self.assertTrue(all(frame[1] in (0x8d,0x30) for frame in p.writes))
+    def test_display_origin_discovery_and_unavailable_state(self):
+        from test_studio_r02_extensions import Client
+        c=Client();exchange=c.exchange
+        state=[0x5a455231];origin=[0xfffffff0]
+        def read(op,args,n):
+            if op==0x8d and args==[0xe4]:return state[0]
+            if op==0x8d and args==[0xe5]:return origin[0]
+            return exchange(op,args,n)
+        c.exchange=read
+        snap=read_snapshot(c,True)
+        self.assertTrue(snap["display_origin_capable"])
+        self.assertEqual(snap["display_origin"],origin[0])
+        state[0]=0x5a455230
+        snap=read_snapshot(c)
+        self.assertTrue(snap["display_origin_capable"])
+        self.assertIsNone(snap["display_origin"])
+        state[0]=0xffffffff
+        snap=read_snapshot(c)
+        self.assertTrue(snap["display_origin_capable"])
+        self.assertIsNone(snap["display_origin"])
+        self.assertTrue(any("Display reference" in w for w in snap["warnings"]))
+        self.assertFalse(c.writes)
+        legacy=read_snapshot(Client(),True)
+        self.assertFalse(legacy["display_origin_capable"])
+        self.assertIsNone(legacy["display_origin"])
     def test_recognized_extension_loss_is_read_only(self):
         from test_studio_r02_extensions import Client
         c=Client()
