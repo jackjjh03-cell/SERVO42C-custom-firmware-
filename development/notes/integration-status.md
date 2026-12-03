@@ -26,7 +26,7 @@ The active project is on `main`. The application is built from the pinned factor
 
 The [build workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) checks the reference reconstruction, generated-source audit, native compiled command and calibration tests, UART packet and IRQ tests, 192 factory control comparisons, flash limits, Linux and Windows Studio tests, and GUI smoke tests.
 
-The matching package includes the source archive, linker map and test reports. See the [bench procedure](../../docs/factory-candidate-validation.md) for physical measurements and operation checks.
+The separate factory-core build artifact includes the source archive, linker map and test reports. The matching user package contains firmware, runtime software and user documentation. See the [bench procedure](../../docs/factory-candidate-validation.md) for physical measurements and operation checks.
 
 ## Source preservation
 

@@ -72,6 +72,6 @@ See the [commissioning checklist](../docs/factory-candidate-validation.md) and [
 
 ## Building from source
 
-The [firmware build guide](../tools/factory_core/README.md) describes the original source dependency, build scripts and verification workflow. Successful Actions builds include the generated C source, linker map, build report and application image.
+The [firmware build guide](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/blob/main/development/firmware/README.md) describes the original source dependency, build scripts and verification workflow. Successful Actions builds include the generated C source, linker map, build report and application image.
 
 [Project home](../README.md) · [Studio user guide](../studio/README.md)

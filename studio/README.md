@@ -1,10 +1,14 @@
 # OpenSERVO42C Studio
 
+![Studio dashboard preview](../docs/assets/studio-dashboard.png)
+
+*Simulated telemetry shown for illustration.*
+
 OpenSERVO42C Studio is the desktop application for configuring and controlling the SERVO42C over UART. It provides motor settings, reusable profiles, motion planning, encoder calibration, PID tuning, live graphs and diagnostic tools in one application.
 
 ## Installation
 
-Download and extract a [matching firmware and Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) from the Artifacts section of a successful workflow run and extract it.
+Download a [matching firmware and Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) from the Artifacts section of a successful workflow run and extract it.
 
 ### Windows
 
@@ -255,6 +259,6 @@ The Diagnostics page provides detailed controller status, native settings, fault
 | Motor will not enable | Check calibration, protection, fault status and EN configuration. |
 | Output state unknown | Use the independent hardware cutoff if needed; do not rely on the last displayed state. |
 
-[Project home](../README.md) · [Firmware](../firmware/README.md) · [Build instructions](../tools/factory_core/README.md)
+[Project home](../README.md) · [Firmware](../firmware/README.md) · [Build instructions](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/blob/main/development/firmware/README.md)
 
 Long traces use a pixel-width drawing envelope that retains local minima and maxima. Recorded samples, cursor inspection, graph statistics and CSV exports remain full resolution; the renderer does not invent or discard measurement data.

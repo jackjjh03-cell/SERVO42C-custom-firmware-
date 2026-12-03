@@ -18,10 +18,9 @@ REQUIRED = (
     "tools/factory_core/factory_studio.py", "tools/factory_core/factory_motion.py",
     "tools/factory_core/factory_tuning.py", "tools/factory_core/README.md",
     "firmware/README.md", "firmware/BUILD.json",
-    "firmware/OpenSERVO42C-application.hex", "firmware/OpenSERVO42C-source.tar.gz",
-    "firmware/control-parity.log", "firmware/factory-source-audit.log",
-    "firmware/servo42c.map", "firmware/build_report.json",
-    "docs/factory-candidate-validation.md",
+    "firmware/OpenSERVO42C-application.hex",
+    "docs/factory-candidate-validation.md", "docs/hardware.md",
+    "docs/assets/studio-dashboard.png",
 )
 CHECKSUMS = "SHA256SUMS"
 
@@ -43,10 +42,11 @@ def validate(root, source=None, commit=None):
     names = [p.relative_to(root).as_posix() for p in files]
     require([n for n in names if n.lower().endswith(".hex")] ==
             ["firmware/OpenSERVO42C-application.hex"], "Unexpected HEX location or duplicate")
+    require(set(n for n in names if n.startswith("firmware/")) == {"firmware/README.md", "firmware/BUILD.json", "firmware/OpenSERVO42C-application.hex"}, "Non-user build outputs in firmware directory")
     for p in files:
         name = p.relative_to(root).as_posix()
         require(not p.is_symlink(), "Symlink in package: " + name)
-        require(not any(part in (".git", "__pycache__", ".venv", "tests")
+        require(not any(part in (".git", "__pycache__", ".venv", "tests", "development")
                         for part in p.relative_to(root).parts) and p.suffix != ".pyc",
                 "Development cache or test file in package: " + name)
         if p.suffix == ".py":

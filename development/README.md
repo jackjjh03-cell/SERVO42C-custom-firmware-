@@ -10,9 +10,11 @@ This directory is for contributors. Normal users only need the firmware, Studio 
 
 The three runtime modules in `tools/factory_core/` and the backup inspection utility in `tools/` remain in their original locations so Studio can import them directly.
 
-- [Firmware build instructions](../tools/factory_core/README.md)
+- [Firmware build instructions](firmware/README.md)
 - [Integration status](notes/integration-status.md)
 - [UART protocol audit](notes/uart-audit.md)
 - [Development checklist](notes/development-checklist.md)
 
 Run tests from the repository root: `python -m unittest discover -s development/tests -p 'test_studio*.py'`. The complete build and verification sequence is defined in the [Actions workflow](../.github/workflows/factory-core.yml).
+
+The README dashboard image is an actual Tk screenshot with simulated data. To regenerate it on Linux, install Tk, Pillow and Xvfb, then run `xvfb-run -a -s '-screen 0 1440x1280x24' python3 development/capture_dashboard.py docs/assets/studio-dashboard.png`.

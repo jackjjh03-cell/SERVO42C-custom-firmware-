@@ -98,7 +98,7 @@ jobs:
           # Preserve source for direct local inspection, including generated patches and tests.
           tar --exclude=build --exclude=__pycache__ --exclude='*.pyc' --exclude=.git --exclude=.vscode -czf factory-core-artifacts/OpenSERVO42C-source.tar.gz -C "$src" .
           cp "$src/tools/config_editor.py" factory-core-artifacts/
-          cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py development/firmware/apply_studio_interface.py development/firmware/apply_trajectory_research.py development/firmware/factory_profile.c development/firmware/factory_profile.h development/firmware/research_asymmetric_profile.c development/firmware/research_asymmetric_profile.h development/firmware/qualify_asymmetric_target.py development/firmware/research_lto.py development/firmware/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
+          cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py development/firmware/apply_studio_interface.py development/firmware/apply_trajectory_research.py development/firmware/factory_profile.c development/firmware/factory_profile.h development/firmware/research_asymmetric_profile.c development/firmware/research_asymmetric_profile.h development/firmware/qualify_asymmetric_target.py development/firmware/research_lto.py development/firmware/compare_factory_control.py development/firmware/README.md factory-core-artifacts/
           PYTHONPATH="$PWD/tools/factory_core" python3 development/firmware/test_factory_studio.py
           PYTHONPATH="$PWD/tools/factory_core" python3 development/firmware/test_factory_tuning.py
       - uses: actions/upload-artifact@v4
@@ -111,7 +111,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb xauth
+      - run: sudo apt-get update && sudo apt-get install -y python3-tk python3-pil xvfb xauth
       - run: python3 -m unittest discover -s development/tests -p 'test_studio*.py'
       - run: python3 -m unittest discover -s development/tests -p 'test_factory_backup.py'
       - run: python3 -m unittest discover -s development/tests -p 'test_distribution.py'
@@ -125,6 +125,20 @@ jobs:
           /tmp/factory-profile-test
       - run: xvfb-run -a /usr/bin/python3 development/tests/controller_studio_smoke.py
       - run: xvfb-run -a /usr/bin/python3 development/tests/controller_extended_smoke.py
+      - name: Prepare Studio dashboard preview
+        run: |
+          mkdir -p dashboard-preview
+          if test -f docs/assets/studio-dashboard.png; then
+            cp docs/assets/studio-dashboard.png dashboard-preview/studio-dashboard.png
+          else
+            xvfb-run -a -s '-screen 0 1440x1280x24' /usr/bin/python3 development/capture_dashboard.py dashboard-preview/studio-dashboard.png
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-dashboard-${{ github.sha }}
+          path: dashboard-preview/studio-dashboard.png
+          if-no-files-found: error
+          retention-days: 7
   studio-windows:
     runs-on: windows-latest
     steps:
@@ -153,6 +167,10 @@ jobs:
         with:
           name: factory-core-${{ github.sha }}
           path: factory-core-artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-dashboard-${{ github.sha }}
+          path: dashboard-preview
       - name: Assemble matched distribution package
         run: |
           set -eu
@@ -164,8 +182,9 @@ jobs:
           cmp tools/factory_core/factory_studio.py package/tools/factory_core/factory_studio.py
           cp factory-core-artifacts/OpenSERVO42C-application.hex package/firmware/OpenSERVO42C-application.hex
           cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/BUILD.json
-          cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log factory-core-artifacts/servo42c.map factory-core-artifacts/build_report.json package/firmware/
-          cp factory-core-artifacts/OpenSERVO42C-source.tar.gz package/firmware/
+          # Developer source, linker map and logs remain in the separate build artifact.
+          mkdir -p package/docs/assets
+          cp dashboard-preview/studio-dashboard.png package/docs/assets/studio-dashboard.png
           test "$(git ls-files '*.hex' | wc -l)" -eq 1
           test "$(find package -iname '*.hex' | wc -l)" -eq 1
           printf '%s\n' 'OpenSERVO42C firmware and Studio' 'Read README.md and firmware/README.md before flashing.' 'Use the included HEX and Studio. Do not mass erase or overwrite reserved pages.' 'Set UART baud/address to match the controller (normally 115200 / E0).' 'Initial calibration is performed onboard.' 'Run setup_studio.cmd, then Start Studio.vbs.' 'Use an independent hardware power cutoff during motor tests.' > package/START-HERE.txt
@@ -204,7 +223,7 @@ jobs:
           # A newer source commit must not receive a stale generated image.
           # Publication-only changes are permitted.
           git fetch origin main
-          if ! git diff --quiet "$GITHUB_SHA" origin/main -- .github/workflows/factory-core.yml development tools/factory_core tools/inspect_factory_backup.py studio development docs README.md firmware/README.md setup_studio.cmd start_studio.cmd 'Start Studio.vbs' LICENSE NOTICE.md; then
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- .github/workflows/factory-core.yml development tools/factory_core tools/inspect_factory_backup.py studio docs README.md firmware/README.md setup_studio.cmd start_studio.cmd 'Start Studio.vbs' LICENSE NOTICE.md; then
             echo "Factory source changed; refusing stale factory-core output."
             exit 0
           fi
@@ -214,6 +233,9 @@ jobs:
           cp factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/BUILD.json
           git add -f firmware/OpenSERVO42C-application.hex
           git add firmware/BUILD.json
+          mkdir -p docs/assets
+          cp dashboard-preview/studio-dashboard.png docs/assets/studio-dashboard.png
+          git add docs/assets/studio-dashboard.png
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if ! git diff --cached --quiet; then
