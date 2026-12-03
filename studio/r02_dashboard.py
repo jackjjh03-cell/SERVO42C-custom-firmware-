@@ -158,8 +158,8 @@ def read_snapshot(client,full=False,cancel=None):
         try:
             status=exchange(0x8d,[0xe4],4)
             if status==0x5a455231:client.display_origin_capable=True
-            elif status==0 and getattr(client,"display_origin_capable",None) is not False:client.display_origin_capable=True
-            elif status==0xffffffff and not getattr(client,"display_origin_capable",False):client.display_origin_capable=False
+            elif status==0x5a455230:client.display_origin_capable=True
+            elif status in (0,0xffffffff) and not getattr(client,"display_origin_capable",False):client.display_origin_capable=False
             else:raise IOError("Invalid display reference status")
             if status==0x5a455231:
                 display_origin=exchange(0x8d,[0xe5],4)
