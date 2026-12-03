@@ -1,7 +1,7 @@
 import unittest
 from threading import Event
-from studio import r02_native as n
-from studio.r02_dashboard import read_snapshot, disconnect_hold_ready
+from studio import controller_native as n
+from studio.controller_dashboard import read_snapshot, disconnect_hold_ready
 
 class Client:
     abi=0x00010004
@@ -64,7 +64,7 @@ class ExtensionTests(unittest.TestCase):
             self.assertFalse(disconnect_hold_ready(dict(result,extension=dict(result["extension"],gates=gates))))
 
     def test_cancel_extension_poll_at_serial_boundary(self):
-        from studio.r02_dashboard import SnapshotCancelled
+        from studio.controller_dashboard import SnapshotCancelled
         for cancel_after in (1,2,3,4):
             c=Client();cancel=Event();calls=[];original=c.exchange
             def exchange(op,args,n):

@@ -12,12 +12,12 @@ import tkinter as tk
 from tools.factory_core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
 from tools.factory_core.factory_motion import absolute_increment
 from . import units, native_graph
-from .r02_pages import NativePages
+from .controller_pages import NativePages
 from decimal import Decimal
 from threading import Event
 from .native_timing import TimingObservation
 from queue import SimpleQueue, Empty
-from . import r02_native as native
+from . import controller_native as native
 
 def package_build_info(path=None):
     """Identify the local matched package, not the controller's flashed image."""
@@ -57,7 +57,7 @@ def request_serial_timer():
     except (OSError,AttributeError):pass
     return None
 
-def close_r02(client):
+def close_controller(client):
     release=getattr(client,"serial_timer_release",None)
     try:client.port.close()
     finally:
@@ -65,7 +65,7 @@ def close_r02(client):
             client.serial_timer_release=None
             release()
 
-def open_r02(device,baud=115200,address=0xe0):
+def open_controller(device,baud=115200,address=0xe0):
     import serial
     if baud not in (9600,19200,25000,38400,57600,115200) or address not in range(0xe0,0xea):
         raise ValueError("Unsupported factory UART settings")
@@ -511,7 +511,7 @@ class NativeDashboard:
         if c is None:return
         baud,address=c.port.baudrate,c.address
         self.app.native_baud.set(str(baud));self.app.native_address.set("{:02X}".format(address))
-        self.opener=lambda port:open_r02(port,baud,address)
+        self.opener=lambda port:open_controller(port,baud,address)
         self.pages.transport_baud.set(str(baud));self.pages.transport_address.set("{:02X}".format(address))
     def change_transport(self,baud,address):
         self.action("UART transport",lambda c:c.change_transport(baud,address,self.cancel),
@@ -1042,7 +1042,7 @@ class NativeDashboard:
                 self.schedule("disconnect hold",verify_hold);return
             def close():
                 c=self.client;self.client=None
-                if c is not None:close_r02(c)
+                if c is not None:close_controller(c)
             self.schedule("close",close);return
         if self.client is None:return
         if self.hold_stop_pending:

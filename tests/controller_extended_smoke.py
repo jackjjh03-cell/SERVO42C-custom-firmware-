@@ -5,9 +5,9 @@ import time, pathlib,sys,tempfile
 from threading import Event
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from studio.app import Studio
-from studio import r02_mode_profiles as modes
+from studio import mode_profiles as modes
 from tools.factory_core.factory_studio import FactoryClient
-from test_studio_r02_extensions import Client
+from test_studio_controller_extensions import Client
 class Port:
     def __init__(self,events):self.events=events
     def close(self):self.events.append("close")

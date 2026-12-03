@@ -11,7 +11,7 @@ from tkinter import ttk, messagebox, filedialog
 from . import protocol as p
 from .client import ControllerClient, MODE_NAMES, LinkError, DeviceRejected, WRITE_FORMATS, NO_PAYLOAD
 from .session import probe
-from .r02_dashboard import NativeDashboard, open_r02, NATIVE_BAUDS, NATIVE_ADDRESSES
+from .controller_dashboard import NativeDashboard, open_controller, NATIVE_BAUDS, NATIVE_ADDRESSES
 from . import native_graph
 from . import preferences
 from .tuning import analyze
@@ -48,7 +48,7 @@ def fault_names(mask):
 
 
 class Studio:
-    def __init__(self, root, opener=ControllerClient.open, preferences_path=None, native_opener=open_r02):
+    def __init__(self, root, opener=ControllerClient.open, preferences_path=None, native_opener=open_controller):
         self.root, self.opener = root, opener
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.client = None  # accessed by serial worker only
@@ -848,9 +848,9 @@ class Studio:
         device=self.port.get().strip()
         if not device:self.message.set("Select a serial port first.");return
         opener=self.native_opener
-        if opener is open_r02:
+        if opener is open_controller:
             baud=int(self.native_baud.get());address=int(self.native_address.get(),16)
-            opener=lambda port:open_r02(port,baud,address)
+            opener=lambda port:open_controller(port,baud,address)
         self.native=NativeDashboard(self,device,opener)
         self.port_picker.configure(state="disabled");self.baud_picker.configure(state="disabled");self.address_picker.configure(state="disabled")
         self.disconnect_button.configure(state="normal");self.connect_button.configure(text="Connecting…",state="disabled")

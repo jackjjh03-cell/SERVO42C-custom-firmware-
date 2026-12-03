@@ -1,4 +1,4 @@
-"""Native R02 extensions; all safety decisions are checked by the controller."""
+"""Native controller extensions; all safety decisions are checked by the controller."""
 SIGNATURE=0x52303232
 
 

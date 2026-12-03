@@ -8,8 +8,8 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
 from tools.factory_core.factory_tuning import PROFILES,DEPTHS,run_session_trials,tuning_context
-from . import r02_mode_profiles as modes, native_graph
-from . import preferences, units, r02_native, current_calibration, pid_comparison, calibration_archive
+from . import mode_profiles as modes, native_graph
+from . import preferences, units, controller_native, current_calibration, pid_comparison, calibration_archive
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .tooltips import attach as tooltip
 from .motion_planner import MotionPlanner
@@ -62,7 +62,7 @@ class NativePages:
         style.map("Edited.TCombobox",fieldbackground=[("readonly","#403726")])
         style.configure("Invalid.TEntry",fieldbackground="#482b30")
         # Native labels in the existing dashboard, restoring the archived UI
-        # unchanged when the R02 session closes.
+        # unchanged when the controller session closes.
         self.old_labels=[]
         for child in a.increment_row.winfo_children():
             if isinstance(child,ttk.Label) and child.cget('text') in ('Hold speed (RPM)','Hold: press and release   Steps: click once'):
@@ -482,7 +482,7 @@ class NativePages:
         ttk.Label(diag,textvariable=self.details,wraplength=650).pack(anchor="w")
         self.console_button=self.button(buttons,"Native serial console",self.open_console)
         self.console_window=None
-        # Travel limits deliberately excluded from the R02 scope.
+        # Travel limits deliberately excluded from the current firmware scope.
         a.workspace_buttons["Travel limits"].pack_forget()
         a.workspace_buttons["Phase feedback"].pack_forget()
     def open_current_calibration(self):
@@ -849,7 +849,7 @@ class NativePages:
         self.phase_info.set("Current feedback 1: {} raw\nCurrent feedback 2: {} raw\nElectrical phase: {} / 1024\nNative closed-loop demand: {} raw\nStored OPEN Ma: {} (not measured current)".format(show(42,data[42]),show(43,data[43]),data[44],show(32,data[32]),data[4]))
         self.details.set("PC inhibit: {} | Storage fault: {} | Calibration fault: {}".format(result["inhibit"],result["storage"],result["calibration"]))
         if kind=="Electrical reference":
-            self.current_reference.set(r02_native.current_reference_text(result["action_value"]))
+            self.current_reference.set(controller_native.current_reference_text(result["action_value"]))
         if kind in ("PID trial","Performance test"):
             report=result["action_value"];self.trial_report=report
             state="Previous hold restored." if report.get("restored_hold") else "Output inhibited."
@@ -1248,7 +1248,7 @@ class NativePages:
         except OSError as exc:self.a.message.set(str(exc))
     def read_electrical_reference(self):
         if not self.s.live or self.s.live["data"][25] or self.s.velocity is not None:return
-        self.s.action("Electrical reference",r02_native.read_current_reference)
+        self.s.action("Electrical reference",controller_native.read_current_reference)
     def invalidate_trial(self,reason):
         if self.recommendation is not None:
             self.recommendation=None;self.trial_context=None

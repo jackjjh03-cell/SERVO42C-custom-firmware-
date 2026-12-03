@@ -1,6 +1,6 @@
 import pathlib,tempfile,unittest
 from threading import Event
-from studio import r02_mode_profiles as m
+from studio import mode_profiles as m
 from tools.factory_core.factory_studio import FIELDS,configuration_values
 
 class Fake:

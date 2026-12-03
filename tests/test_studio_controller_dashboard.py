@@ -1,5 +1,5 @@
 import unittest
-from studio.r02_dashboard import read_snapshot, signed32, package_build_info, SnapshotCancelled, confirm_shutdown
+from studio.controller_dashboard import read_snapshot, signed32, package_build_info, SnapshotCancelled, confirm_shutdown
 from threading import Event
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,7 +19,7 @@ class Fake:
     def calibration_fault(self):return False
     def encoder_sample(self,mode):return (1.0,65536) if mode else None
 
-class R02Tests(unittest.TestCase):
+class ControllerTests(unittest.TestCase):
     def test_full_and_monitor_no_write(self):
         c=Fake()
         self.assertEqual(len(read_snapshot(c,True)["data"]),45)
@@ -30,7 +30,7 @@ class R02Tests(unittest.TestCase):
         c.mode=0
         self.assertIsNone(read_snapshot(c)["sample"])
     def test_direction_required_in_full_and_poll_snapshots(self):
-        from studio.r02_dashboard import FLAG_FIELDS,LIVE_FIELDS,OPTIONAL_FIELDS
+        from studio.controller_dashboard import FLAG_FIELDS,LIVE_FIELDS,OPTIONAL_FIELDS
         self.assertFalse(set(FLAG_FIELDS).intersection(OPTIONAL_FIELDS))
         self.assertTrue(set(FLAG_FIELDS).issubset(LIVE_FIELDS))
         for full in (True,False):
@@ -116,7 +116,7 @@ class R02Tests(unittest.TestCase):
             self.assertEqual(sum(frame[1:3]==bytes((0x8d,selector)) for frame in p.writes),1)
         self.assertEqual(sum(frame[1]==0x30 for frame in p.writes),1)
     def test_windows_timer_balanced_on_close(self):
-        from studio import r02_dashboard as d
+        from studio import controller_dashboard as d
         from unittest.mock import patch,Mock
         from types import SimpleNamespace
         import ctypes
@@ -124,7 +124,7 @@ class R02Tests(unittest.TestCase):
         with patch.object(d.sys,"platform","win32"),patch.object(ctypes,"WinDLL",return_value=winmm,create=True):
             release=d.request_serial_timer()
             c=SimpleNamespace(port=Mock(),serial_timer_release=release)
-            d.close_r02(c)
+            d.close_controller(c)
             winmm.timeBeginPeriod.assert_called_once_with(1)
             winmm.timeEndPeriod.assert_called_once_with(1)
             c.port.close.assert_called_once_with()
@@ -132,7 +132,7 @@ class R02Tests(unittest.TestCase):
             winmm.timeBeginPeriod.return_value=1
             self.assertIsNone(d.request_serial_timer())
     def test_isolated_stall_recovery_requires_confirmed_shutdown(self):
-        from studio.r02_dashboard import stall_recovery_ready
+        from studio.controller_dashboard import stall_recovery_ready
         good={"verified":True,"warnings":[],"owner":1,"inhibit":1,"storage":False,"calibration":False,
               "extension":{"gates":0,"cal_state":4},"data":{0:2,7:1,24:0,25:0,26:1,31:0,34:0,35:1,36:1,37:1,39:0}}
         self.assertTrue(stall_recovery_ready(good))
@@ -141,7 +141,7 @@ class R02Tests(unittest.TestCase):
         for field,value in ((24,1),(25,1),(26,0),(31,1),(34,4),(35,0),(39,1),(7,0)):
             self.assertFalse(stall_recovery_ready(dict(good,data={**good["data"],field:value})))
     def test_cached_raw_encoder_selector(self):
-        from test_studio_r02_extensions import Client
+        from test_studio_controller_extensions import Client
         c=Client();old=c.exchange;encoded=[0x10001]
         c.exchange=lambda op,args,n:encoded[0] if op==0x8d and args==[0xe3] else old(op,args,n)
         self.assertEqual(read_snapshot(c,True)["raw_encoder"],0)
@@ -151,7 +151,7 @@ class R02Tests(unittest.TestCase):
         self.assertIsNone(read_snapshot(c)["raw_encoder"])
         self.assertFalse(c.writes)
     def test_display_origin_discovery_and_unavailable_state(self):
-        from test_studio_r02_extensions import Client
+        from test_studio_controller_extensions import Client
         c=Client();exchange=c.exchange
         state=[0x5a455231];origin=[0xfffffff0]
         def read(op,args,n):
@@ -184,7 +184,7 @@ class R02Tests(unittest.TestCase):
         self.assertFalse(legacy["display_origin_capable"])
         self.assertIsNone(legacy["display_origin"])
     def test_recognized_extension_loss_is_read_only(self):
-        from test_studio_r02_extensions import Client
+        from test_studio_controller_extensions import Client
         c=Client()
         self.assertTrue(read_snapshot(c)["verified"])
         original=c.exchange
@@ -203,7 +203,7 @@ class R02Tests(unittest.TestCase):
         c.exchange=original
         self.assertTrue(read_snapshot(c)["verified"])
     def test_shutdown_requires_native_gate_and_idle_confirmation(self):
-        from test_studio_r02_extensions import Client
+        from test_studio_controller_extensions import Client
         c=Client()
         c.rework=True
         good={"extension":{"gates":0},"inhibit":1,"data":{24:0,25:0}}

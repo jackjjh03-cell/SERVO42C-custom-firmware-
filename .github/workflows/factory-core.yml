@@ -120,8 +120,8 @@ jobs:
         run: |
           clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined tools/factory_core/factory_profile.c tools/factory_core/test_factory_profile.c -o /tmp/factory-profile-test
           /tmp/factory-profile-test
-      - run: xvfb-run -a /usr/bin/python3 tests/r02_studio_smoke.py
-      - run: xvfb-run -a /usr/bin/python3 tests/r02_extended_smoke.py
+      - run: xvfb-run -a /usr/bin/python3 tests/controller_studio_smoke.py
+      - run: xvfb-run -a /usr/bin/python3 tests/controller_extended_smoke.py
   studio-windows:
     runs-on: windows-latest
     steps:
@@ -132,7 +132,7 @@ jobs:
       - run: python -m pip install -r studio/requirements.txt
       - run: python -m unittest discover -s tests -p 'test_studio*.py'
       - name: Python 3.8 Tk connection, populated graphs and window close
-        run: python tests/r02_studio_smoke.py
+        run: python tests/controller_studio_smoke.py
   publish:
     needs: [build, studio-tests, studio-windows]
     if: github.ref == 'refs/heads/main'
@@ -154,7 +154,7 @@ jobs:
           git archive HEAD studio tools/inspect_factory_backup.py tools/factory_core/factory_studio.py tools/factory_core/factory_motion.py tools/factory_core/factory_tuning.py tools/factory_core/README.md docs README.md LICENSE NOTICE.md firmware/README.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
           # Verify the actual application and its runtime modules in the distributed tree.
           cmp studio/app.py package/studio/app.py
-          cmp studio/r02_dashboard.py package/studio/r02_dashboard.py
+          cmp studio/controller_dashboard.py package/studio/controller_dashboard.py
           cmp tools/factory_core/factory_studio.py package/tools/factory_core/factory_studio.py
           cp factory-core-artifacts/OpenSERVO42C-application.hex package/firmware/application/OpenSERVO42C-application.hex
           cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/application/BUILD.json

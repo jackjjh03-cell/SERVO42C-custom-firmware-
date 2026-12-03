@@ -1,11 +1,11 @@
-"""Native R02 main dashboard, serial boundary modeled; no physical output."""
+"""Native controller main dashboard, serial boundary modeled; no physical output."""
 import pathlib,sys,tempfile,time,tkinter as tk
 from unittest.mock import patch
 from types import SimpleNamespace
 from tkinter import ttk,messagebox
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from studio.app import Studio
-from test_studio_r02_dashboard import Fake
+from test_studio_controller_dashboard import Fake
 
 class Port:
     closed=False
@@ -192,7 +192,7 @@ def main():
         assert not a.workspace_buttons["Travel limits"].winfo_manager()
         a.worker.shutdown(wait=True)
     root.destroy()
-    print("PASS: pinned R02 connection in full dashboard; no motion or write on connect; verified Disable, clean close and independent UI retained.")
+    print("PASS: native controller connection in full dashboard; no motion or write on connect; verified Disable, clean close and independent UI retained.")
 def test_window_close():
     # Invoke the actual registered window-manager close command, not a
     # synthetic destroy. Check both the Tk window and serial worker exit.
