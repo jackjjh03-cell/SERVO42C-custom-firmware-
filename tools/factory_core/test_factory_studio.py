@@ -438,7 +438,7 @@ class Test(unittest.TestCase):
                 body=bytes((0xe4,))+value.to_bytes(4,"big")
                 self.buffer=(frame if self.echo else b"")+body+bytes((sum(body)&255,))
                 return len(frame)
-            def flush(self):pass
+            def flush(self):raise AssertionError("Do not wait on an unbounded driver flush")
             def read(self,n):
                 data,self.buffer=self.buffer[:n],self.buffer[n:]
                 return data
@@ -455,7 +455,7 @@ class Test(unittest.TestCase):
             def __init__(self):self.writes=[];self.timeouts=[];self.reply=bytes.fromhex("e0 01 e1")
             def reset_input_buffer(self):pass
             def write(self,data):self.writes.append(data);return len(data)
-            def flush(self):pass
+            def flush(self):raise AssertionError("Do not wait on an unbounded driver flush")
             def read(self,n):self.timeouts.append(self.timeout);return self.reply
         p=Port();c=FactoryClient(p)
         self.assertEqual(c.exchange(0x8e,[2],1),1)
