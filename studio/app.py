@@ -84,6 +84,8 @@ class Studio:
         style.map("TButton", background=[("disabled","#2a3039"),("active","#465a71"),("pressed","#273343")], foreground=[("disabled","#88929f")])
         style.configure("Primary.TButton", background="#2465a3", foreground="white")
         style.map("Primary.TButton", background=[("active","#347bbd"),("pressed","#1c4d7d")])
+        style.configure("Enable.TButton", background="#286843", foreground="white")
+        style.map("Enable.TButton", background=[("disabled","#2a3039"),("active","#367e53"),("pressed","#1f5034")], foreground=[("disabled","#88929f")])
         style.configure("Stop.TButton", background="#9e3d42", foreground="white")
         style.map("Stop.TButton", background=[("active","#bd5055"),("pressed","#793035")])
         style.configure("TEntry", fieldbackground="#151a21", foreground="#f1f5f9", insertcolor="white", padding=5)
