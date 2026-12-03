@@ -35,6 +35,7 @@ def package_build_info(path=None):
 OPTIONAL_FIELDS = (1,2,4,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,32,33,38,40,41,42,43,44)
 LIVE_FIELDS = (0,3,4,5,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
 FLAG_FIELDS = (5,7,24,26,31,35)
+ENCODER_FIELDS=(34,35,36,37)
 # Motion-critical flags must be present before validation in every snapshot.
 assert set(FLAG_FIELDS).issubset(LIVE_FIELDS) and not set(FLAG_FIELDS).intersection(OPTIONAL_FIELDS)
 MODE_LABELS = ("OPEN","FOC","UART")
@@ -120,7 +121,7 @@ def read_snapshot(client,full=False,cancel=None):
     fields=range(len(FIELDS)) if full else LIVE_FIELDS
     data={};pulse_stamp=None
     for i in fields:
-        if i in OPTIONAL_FIELDS:continue
+        if i in OPTIONAL_FIELDS or i in ENCODER_FIELDS:continue
         data[i]=query(i)
     def optional_status(name,selector):
         try:
@@ -145,7 +146,7 @@ def read_snapshot(client,full=False,cancel=None):
     if extension_missing:warnings.append("Native extension status unavailable")
     verified=guarded and not extension_missing and all(v in (0,1) for v in (inhibit,owner,storage,calibration))
     if not verified:warnings.append("Native control status incomplete; motion and writes unavailable")
-    invalid={FIELDS[i]:data[i] for i in FLAG_FIELDS if data[i] not in (0,1)}
+    invalid={FIELDS[i]:data[i] for i in FLAG_FIELDS if i not in ENCODER_FIELDS and data[i] not in (0,1)}
     if data[0] not in (0,1,2):invalid["Control mode"]=data[0]
     if data[6] not in (0,1,2):invalid["Enable mode"]=data[6]
     if data[25] not in (0,1,2):invalid["UART motion state"]=data[25]
@@ -161,8 +162,14 @@ def read_snapshot(client,full=False,cancel=None):
     check()
     if 2 in data and data[2] is not None and hasattr(client,"address") and data[2]!=client.address:
         raise IOError("Native address changed during snapshot")
+    # Read calibration validity immediately before the position request.
+    # The wire client can reuse these four fresh values instead of querying
+    # them twice per poll. Other clients retain the existing interface.
+    for i in ENCODER_FIELDS:data[i]=query(i)
+    if data[35] not in (0,1):raise IOError("Invalid native readback: LUT ready={}".format(data[35]))
     try:
-        if hasattr(client,"encoder_sample_checked"):sample=client.encoder_sample_checked(data[0],check)
+        if hasattr(client,"encoder_sample_from_snapshot"):sample=client.encoder_sample_from_snapshot(data,check)
+        elif hasattr(client,"encoder_sample_checked"):sample=client.encoder_sample_checked(data[0],check)
         else:sample=client.encoder_sample(data[0])
     except (IOError,ValueError) as exc:
         sample=None;warnings.append("Encoder position: "+str(exc))
