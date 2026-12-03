@@ -286,14 +286,42 @@ class NativePages:
         self.axis_unit=None
         self.trace_caption=tk.StringVar(value="Waiting for samples")
         self.trace_stats=tk.StringVar(value="No samples in this window.")
-        self.axis_before=ttk.Label(trace,textvariable=self.trace_caption,wraplength=680)
+        self.axis_before=ttk.Label(trace,text="Travel/rev converts shaft rotation into linear movement. Y scale applies to the selected graph; other graphs use Auto.",wraplength=680)
         self.axis_before.pack(anchor="w",pady=4)
-        self.trace_canvas=tk.Canvas(trace,background="#151a21",highlightthickness=0,height=300)
-        self.trace_canvas.pack(fill="both",expand=True)
-        self.trace_canvas.bind("<Configure>",lambda _:session.graph())
-        self.trace_canvas.bind("<Map>",lambda _:session.graph())
-        ttk.Label(trace,textvariable=self.trace_stats,wraplength=680,justify="left").pack(fill="x",anchor="w",pady=4)
-        ttk.Label(trace,text="Hover over the trace to inspect recorded samples; Freeze holds the view. Statistics cover the selected time window. Native host-sampled feedback, not an oscilloscope. Raw demand and ADC values are not calibrated torque or current.",wraplength=680).pack(anchor="w",pady=6)
+        self.graph_overview=tk.BooleanVar(value=True)
+        ttk.Checkbutton(graphbar,text="Show all graphs",variable=self.graph_overview,command=session.graph).pack(side="left",padx=3)
+        # Keep graph controls visible while the chart cards scroll.
+        outer=ttk.Frame(trace);outer.pack(fill="both",expand=True)
+        self.graph_scroll=tk.Canvas(outer,background="#20252d",highlightthickness=0)
+        sb=ttk.Scrollbar(outer,orient="vertical",command=self.graph_scroll.yview)
+        sb.pack(side="right",fill="y");self.graph_scroll.pack(side="left",fill="both",expand=True)
+        self.graph_scroll.configure(yscrollcommand=sb.set)
+        self.graph_inner=ttk.Frame(self.graph_scroll)
+        window=self.graph_scroll.create_window((0,0),window=self.graph_inner,anchor="nw")
+        self.graph_inner.bind("<Configure>",lambda _:self.graph_scroll.configure(scrollregion=self.graph_scroll.bbox("all")))
+        self.graph_scroll.bind("<Configure>",lambda ev:self.graph_scroll.itemconfigure(window,width=ev.width))
+        self.graph_cards={};self.graph_popouts={}
+        main=ttk.LabelFrame(self.graph_inner,text="Selected graph",padding=6)
+        main.pack(fill="x",pady=(0,6))
+        row=ttk.Frame(main);row.pack(fill="x")
+        ttk.Label(row,textvariable=self.trace_caption,wraplength=620).pack(side="left",fill="x",expand=True)
+        ttk.Button(row,text="Pop out",command=lambda:self.popout_graph(a.graph_view.get())).pack(side="right")
+        self.trace_canvas=tk.Canvas(main,background="#151a21",highlightthickness=0,height=270)
+        self.trace_canvas.pack(fill="x")
+        self.bind_graph_canvas(self.trace_canvas)
+        ttk.Label(main,textvariable=self.trace_stats,wraplength=680,justify="left").pack(fill="x",anchor="w",pady=4)
+        for view in native_graph.VIEWS:
+            card=ttk.LabelFrame(self.graph_inner,text=view,padding=6)
+            header=ttk.Frame(card);header.pack(fill="x")
+            caption=tk.StringVar(value="Waiting for samples")
+            ttk.Label(header,textvariable=caption,wraplength=620).pack(side="left",fill="x",expand=True)
+            ttk.Button(header,text="Pop out",command=lambda v=view:self.popout_graph(v)).pack(side="right")
+            cv=tk.Canvas(card,background="#151a21",highlightthickness=0,height=230);cv.pack(fill="x")
+            self.bind_graph_canvas(cv)
+            stats=tk.StringVar(value="No samples")
+            ttk.Label(card,textvariable=stats,wraplength=680,justify="left").pack(fill="x",anchor="w")
+            self.graph_cards[view]=(card,cv,caption,stats)
+        ttk.Label(trace,text="Hover for sample values. Freeze pauses the displayed traces, not acquisition. Raw demand and ADC values are not calibrated torque or current.",wraplength=680).pack(anchor="w",pady=3)
         ttk.Button(trace,text="Back to dashboard",command=lambda:self.navigate("Dashboard")).pack(anchor="w")
         tune=self.frames["PID tuning"]
         ttk.Label(tune,text="Native PID tuning (Q9)",style="Heading.TLabel").pack(anchor="w")
@@ -1069,6 +1097,39 @@ class NativePages:
         values.update(zip(("Kp raw","Ki raw","Kd raw"),self.recommendation))
         self.set_editor("UART",values)
         self.navigate("Motor setup");self.setup_tabs.select(3)
+    def bind_graph_canvas(self,cv):
+        cv.bind("<Configure>",lambda _:self.s.graph())
+        cv.bind("<Map>",lambda _:self.s.graph())
+        cv.bind("<Motion>",lambda event:native_graph.cursor(cv,event))
+        cv.bind("<Leave>",lambda _:cv.delete("cursor"))
+    def popout_graph(self,view):
+        existing=self.graph_popouts.get(view)
+        if existing and existing[0].winfo_exists():
+            existing[0].lift();return
+        win=tk.Toplevel(self.a.root);win.title(view+" — Live graph");win.geometry("850x520")
+        caption=tk.StringVar(value="Waiting for samples");stats=tk.StringVar(value="")
+        ttk.Label(win,textvariable=caption,padding=8).pack(fill="x")
+        cv=tk.Canvas(win,background="#151a21",highlightthickness=0);cv.pack(fill="both",expand=True,padx=8)
+        ttk.Label(win,textvariable=stats,padding=8,justify="left").pack(fill="x")
+        self.bind_graph_canvas(cv)
+        self.graph_popouts[view]=(win,cv,caption,stats)
+        def close():
+            self.graph_popouts.pop(view,None);win.destroy()
+        win.protocol("WM_DELETE_WINDOW",close)
+        self.s.graph()
+    def graph_targets(self,view):
+        targets=[]
+        for name,(card,cv,caption,stats) in self.graph_cards.items():
+            visible=self.graph_overview.get() and name!=view
+            if visible:
+                if not card.winfo_manager():card.pack(fill="x",pady=(0,6))
+                if cv.winfo_ismapped():targets.append((name,cv,caption,stats))
+            else:card.pack_forget()
+        for name,(win,cv,caption,stats) in list(self.graph_popouts.items()):
+            if win.winfo_exists():
+                if cv.winfo_ismapped():targets.append((name,cv,caption,stats))
+            else:self.graph_popouts.pop(name,None)
+        return targets
     def update_graph_controls(self):
         a=self.a
         linear=a.display_unit.get() in ("Millimeters","Inches")
@@ -1088,6 +1149,9 @@ class NativePages:
                 self.axis_bar.pack(fill="x",pady=3,before=self.axis_before)
             else:self.axis_bar.pack_forget()
     def close(self):
+        for win,_,_,_ in self.graph_popouts.values():
+            if win.winfo_exists():win.destroy()
+        self.graph_popouts.clear()
         if self.current_cal_window is not None and self.current_cal_window.winfo_exists():self.current_cal_window.destroy()
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
         for var,token in self.motion_traces:var.trace_remove("write",token)
