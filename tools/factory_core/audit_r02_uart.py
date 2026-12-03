@@ -80,37 +80,6 @@ uint32_t menu_uart_baud(uint32_t v) {
         """        RECORD->runtime.uart_baud=b;
         factory_commit();
     }else if(was_disabled)factory_apply_uart();""")
-    # Exercise the actual menu callback and UART peripheral, not a simulated
-    # disconnect. Disable must not touch drive, request, or inhibit latches.
-    replace(root,"tools/test_sysinfo.py",
-        " print('PASS: compiled native UART setup and complete RX/TX IRQ replies in OPEN, FOC and UART at all six baud rates.')",
-        """ transport=VM(flash,ins,bytearray(8192),{},callbacks={
-   addr('peripheral_clock_frequency'):('clock',lambda v:v.r.__setitem__(0,48000000))})
- put(transport.ram,0x73c,115200,4);put(transport.ram,0x740,0xe0,2)
- transport.ram[0x735]=2;transport.ram[0x734]=2
- transport.ram[owner]=1;transport.ram[0x5e2]=1;transport.ram[0x607]=1
- transport.ram[syms['studio_local_busy']-BASE]=1
- transport.execute(addr('factory_apply_uart'))
- def baud_menu(v):
-  transport.r[0]=v;transport.execute(addr('menu_uart_baud'));return transport.r[0]
- # QUERY is the original menu sentinel 255.
- transport.ram[0x13]=2;baud_menu(0)
- assert transport.mmio.get(0x40000004,0)&1
- transport.ram[0x13]=0
- for gate in (0x40000c30,0x40000d30):transport.mmio[gate]=0x1000
- baud_menu(0)
- assert not transport.mmio.get(0x40000004,0)&3
- assert baud_menu(255)==0
- assert int.from_bytes(transport.ram[0x73c:0x740],'little')==115200
- assert transport.ram[owner]==transport.ram[0x5e2]==transport.ram[0x607]==1 and transport.ram[latch]==0
- assert all(transport.mmio[a]&0x1000 for a in (0x40000c30,0x40000d30))
- transport.execute(addr('factory_apply_uart'))
- assert not transport.mmio.get(0x40000004,0)&3
- baud_menu(6)
- assert transport.mmio.get(0x40000004,0)&1 and baud_menu(255)==6
- assert transport.ram[0x5e2]==transport.ram[0x607]==1
- print('PASS: local UART off/on preserves stationary motor hold and stored baud; active motion cannot disable transport.')
- print('PASS: compiled native UART setup and complete RX/TX IRQ replies in OPEN, FOC and UART at all six baud rates.')""")
     # An incomplete/invalid frame may leave rx[0] holding the previous
     # address. Only count==1 constitutes a received address. Once an
     # opcode is known, payload and checksum bytes may equal the address.
@@ -246,5 +215,37 @@ uint32_t menu_uart_baud(uint32_t v) {
   assert int.from_bytes(transport.ram[0x740:0x742],'little')==(address if 0xe0<=address<=0xe9 else 0xe0)
  print('PASS: compiled native UART setup and complete RX/TX IRQ replies in OPEN, FOC and UART at all six baud rates.')
 """)
+
+    # Exercise the actual menu callback and UART peripheral, not a simulated
+    # disconnect. Disable must not touch drive, request, or inhibit latches.
+    replace(root,"tools/test_sysinfo.py",
+        " print('PASS: compiled native UART setup and complete RX/TX IRQ replies in OPEN, FOC and UART at all six baud rates.')",
+        """ transport=VM(flash,ins,bytearray(8192),{},callbacks={
+   addr('peripheral_clock_frequency'):('clock',lambda v:v.r.__setitem__(0,48000000))})
+ put(transport.ram,0x73c,115200,4);put(transport.ram,0x740,0xe0,2)
+ transport.ram[0x735]=2;transport.ram[0x734]=2
+ transport.ram[owner]=1;transport.ram[0x5e2]=1;transport.ram[0x607]=1
+ transport.ram[syms['studio_local_busy']-BASE]=1
+ transport.execute(addr('factory_apply_uart'))
+ def baud_menu(v):
+  transport.r[0]=v;transport.execute(addr('menu_uart_baud'));return transport.r[0]
+ # QUERY is the original menu sentinel 255.
+ transport.ram[0x13]=2;baud_menu(0)
+ assert transport.mmio.get(0x40000004,0)&1
+ transport.ram[0x13]=0
+ for gate in (0x40000c30,0x40000d30):transport.mmio[gate]=0x1000
+ baud_menu(0)
+ assert not transport.mmio.get(0x40000004,0)&3
+ assert baud_menu(255)==0
+ assert int.from_bytes(transport.ram[0x73c:0x740],'little')==115200
+ assert transport.ram[owner]==transport.ram[0x5e2]==transport.ram[0x607]==1 and transport.ram[latch]==0
+ assert all(transport.mmio[a]&0x1000 for a in (0x40000c30,0x40000d30))
+ transport.execute(addr('factory_apply_uart'))
+ assert not transport.mmio.get(0x40000004,0)&3
+ baud_menu(6)
+ assert transport.mmio.get(0x40000004,0)&1 and baud_menu(255)==6
+ assert transport.ram[0x5e2]==transport.ram[0x607]==1
+ print('PASS: local UART off/on preserves stationary motor hold and stored baud; active motion cannot disable transport.')
+ print('PASS: compiled native UART setup and complete RX/TX IRQ replies in OPEN, FOC and UART at all six baud rates.')""")
 
 if __name__=="__main__":apply(Path(sys.argv[1]))
