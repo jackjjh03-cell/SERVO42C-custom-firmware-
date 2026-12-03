@@ -445,10 +445,17 @@ class NativeDashboard:
         if kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial","Performance test"):self.auto_stop_sent=False
         def work():
             if self.cancel.is_set():raise SnapshotCancelled("Action cancelled before transmission")
-            value=fn(self.client)
+            read_error=None
+            try:value=fn(self.client)
+            except ValueError as exc:
+                if kind!="Read knots" or self.cancel.is_set():raise
+                # A valid negative response is a calibration problem, not
+                # evidence that the serial connection disappeared.
+                value=None;read_error=str(exc)
             if kind=="manual-read":return value
             result=read_snapshot(self.client,full,self.cancel)
             result["action_value"]=value
+            if read_error:result["calibration_read_error"]=read_error
             return result
         self.schedule(kind,work);self.controls();self.app.message.set(kind+" requested…")
     def diagnostic_read(self,request):
@@ -931,6 +938,7 @@ class NativeDashboard:
                     reason=result.get("hold_release_disabled")
                     self.app.message.set("Normal release unavailable; output disabled: "+reason if reason else "Motion stopped; position hold confirmed.")
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
+                elif kind=="Read knots" and result.get("calibration_read_error"):self.app.message.set(result["calibration_read_error"])
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
                 elif kind=="Enable" and not result.get("action_value"):self.app.message.set("PC inhibit released; motor not enabled. Check native EN input and drive status.")
                 elif kind not in ("open","poll","Move","manual-read","Review PID gains") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
