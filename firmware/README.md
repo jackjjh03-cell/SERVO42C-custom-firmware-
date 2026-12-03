@@ -40,6 +40,12 @@ A normal stop of a Studio-controlled velocity or hold-to-jog movement stops puls
 
 The controller stores one native settings record; separate mode profiles are managed by Studio on the PC. Position-loop gains use the factory Q9 format. Current-loop gain, PWM limit and OPEN Ma are separate settings. Electrical feedback and raw torque demand are not calibrated amperes or N·m. Software travel limits are not enabled.
 
+## Position reference and encoder feedback
+
+The OLED and Studio share a volatile position reference, initialized after valid startup feedback and successful calibration. The manual zero command changes only the display reference. Pd and Ed indicate position and following error in degrees. The display-reference offset uses signed 32-bit encoder counts (approximately ±32,768 revolutions); native multi-turn readback remains 48-bit. Direction reversal changes display coordinates, not the retained factory control equations.
+
+Raw encoder diagnostics expose the last valid sample already acquired by the control path, without initiating additional SPI reads.
+
 ## Flash layout
 
 | Address range | Contents |
