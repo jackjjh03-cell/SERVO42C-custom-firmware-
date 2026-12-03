@@ -1,25 +1,52 @@
 # Firmware build tools
 
-The current firmware is built from the [factory firmware reconstruction](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation), pinned at commit `8b8e51611a0a497b6cec638fbcdfb0de16a47391`.
+OpenSERVO42C uses the recovered factory firmware as its source base. The scripts in this directory add Studio communication, motion profiles, calibration controls, output protection and the OLED interface while retaining the factory encoder, position and current control routines.
 
-The scripts here apply the changes for Studio communication, mode selection, motion profiles, calibration status and the OLED menu. The factory current and position loops, encoder lookup and calibration routines are retained. The sine table is expanded into RAM at startup to save flash space without changing its values.
+## Source
 
-## Build
+The build uses [OpenSERVO42C-Firmware-Decompilation](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation) at commit `8b8e51611a0a497b6cec638fbcdfb0de16a47391`.
 
-See [factory-core.yml](../../.github/workflows/factory-core.yml) for the complete build steps and LLVM toolchain. The workflow builds the original reference and the modified application, using boundary LTO for the latter.
+The pinned source and the integration scripts in this repository together define the application. The generated C source is included in the firmware build artifacts so it can also be inspected directly.
 
-Each build checks the original assembly hash, changes to factory source, UART commands, packet handling, receive/transmit interrupts, calibration, motion and protection. It also runs 192 comparisons of the compiled current and position interrupt routines against the stock reference. Studio tests run on Linux and Windows.
+## Building
 
-Once the checks pass, the HEX and manifest are published in [firmware/r02-development](../../firmware/r02-development/). The Actions package also includes generated source, the linker map and test logs.
+The [GitHub Actions workflow](../../.github/workflows/factory-core.yml) contains the complete build commands, source revision and toolchain requirements. It uses the pinned LLVM/Clang 17 toolchain, CMake, Ninja and Python 3.
 
-## Studio dependencies
+The workflow:
 
-- `factory_studio.py` - UART transport, settings and motor commands
-- `factory_motion.py` - finite movement calculations
-- `factory_tuning.py` - PID tuning trials
+1. Reconstructs and checks the original application against the factory assembly reference.
+2. Builds the reference implementation.
+3. Applies the Studio interface, motion scheduler, calibration and OLED changes to the pinned source.
+4. Applies the firmware memory optimizations and UART extensions.
+5. Builds the application using boundary link-time optimization.
+6. Checks the factory source changes, application layout, UART handling, settings persistence, calibration, motion and output protection.
+7. Compares the compiled current and position interrupt routines with the stock reference.
+8. Runs the Studio regression tests on Linux and Windows.
 
-Diagnostics use the original 0x8D selector protocol with additional status and capability queries. Setting writes require confirmed inhibit and readback. Failed writes are not automatically retried.
+The sine lookup table is expanded into RAM at startup to reduce application flash usage while retaining its original values. Memory reports are included in the build output.
 
-The build includes motion profiles but does not enable travel limits.
+## Build outputs
 
-[Project home](../../README.md) | [Studio](../../studio/README.md)
+The application HEX and build manifest are published in [firmware/r02-development](../../firmware/r02-development/) when the verification workflow succeeds.
+
+The Actions artifacts contain the matching firmware and Studio package, generated source archive, linker map, build report and factory-control comparison logs. The manifest identifies the original source revision, integration commit, application checksum, HEX checksum and memory usage.
+
+The application is limited to addresses `0x0000–0x79FF`. Identity, settings, calibration knots and the encoder lookup table remain in their original reserved regions. See the [firmware guide](../../firmware/README.md) before programming a controller.
+
+## Python modules
+
+| Module | Purpose |
+| --- | --- |
+| `factory_studio.py` | Serial transport, native UART commands, controller configuration and motion admission |
+| `factory_motion.py` | Motor geometry, pulse conversion and finite movement calculations |
+| `factory_tuning.py` | Temporary PID trials, response measurements and gain recommendations |
+
+Studio uses these modules directly. Native diagnostic reads use the factory 0x8D selector interface with additional status and capability selectors. Setting writes require output inhibit and controller readback; failed writes are not automatically repeated.
+
+## Motion scheduler
+
+The native finite-movement scheduler supports constant-speed, trapezoidal and S-curve profiles, including independent acceleration and deceleration. Studio checks the controller's profile capabilities before configuring a move. The scheduler uses native pulse counts and timer ticks; conversion to physical time and speed requires confirmed timer timing.
+
+Continuous rotation and raw torque commands use finite authorization leases. A normal stop of owned velocity or hold-to-jog motion retains the position loop. Expired leases and protective shutdown use the inhibit path. Software travel limits are not enabled in the application.
+
+[Project home](../../README.md) · [Firmware](../../firmware/README.md) · [Studio](../../studio/README.md)
