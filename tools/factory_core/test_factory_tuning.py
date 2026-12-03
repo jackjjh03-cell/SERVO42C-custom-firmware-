@@ -1,6 +1,6 @@
 import threading
 import unittest
-from factory_tuning import candidates,choose,run_trials,measure,expected_increment,delta48,tuning_context,read_fields
+from factory_tuning import candidates,choose,run_trials,run_session_trials,measure,expected_increment,delta48,tuning_context,read_fields
 
 class Fake:
     def __init__(self):
@@ -43,6 +43,30 @@ class Tuning(unittest.TestCase):
         self.assertEqual(c.gains,c.saved)
         self.assertFalse(c.enabled or c.active)
         with self.assertRaises(ValueError):run_trials(c,"Balanced",threading.Event(),response,depth="invalid")
+    def test_performance_never_stages_or_changes_gains(self):
+        class NoStage(Fake):
+            def stage_trial_gains(self,*args,**kwargs):raise AssertionError("No tuning writes during performance test")
+        c=NoStage();r=run_session_trials(c,"Balanced",threading.Event(),response,depth="Performance")
+        self.assertEqual(len(r["trials"]),3)
+        self.assertEqual(c.moves,[10,-10]*3)
+        self.assertFalse(c.enabled or c.active)
+        self.assertEqual(c.gains,c.saved)
+    def test_restore_prior_hold_only_on_success(self):
+        class Held(Fake):
+            def __init__(self):
+                super().__init__();self.enabled=True
+            def query(self,i):
+                return int(self.enabled) if i in (24,31) else super().query(i)
+            def pc_inhibited(self):return not self.enabled
+            def exchange(self,op,args,n):return 1 if args==[0xfb] else 3 if self.enabled else 0
+        c=Held();r=run_session_trials(c,"Balanced",threading.Event(),response,depth="Quick",restore_hold=True)
+        self.assertTrue(r["restored_hold"]);self.assertTrue(c.enabled);self.assertEqual(c.gains,c.saved)
+        c=Held();cancel=threading.Event()
+        def fail(c,angle,event):
+            result=response(c,angle,event);event.set();return result
+        with self.assertRaises(RuntimeError):
+            run_session_trials(c,"Balanced",cancel,fail,depth="Quick",restore_hold=True)
+        self.assertEqual(c.moves,[10]);self.assertFalse(c.enabled or c.active);self.assertEqual(c.gains,c.saved)
     def test_independent_candidates_and_zero_terms(self):
         base=(1638,1,1638)
         for item in candidates(base)[1:]:
