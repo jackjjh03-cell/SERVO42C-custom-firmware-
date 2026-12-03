@@ -7,7 +7,7 @@ import tkinter as tk
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
-from tkinter import ttk, messagebox, filedialog, simpledialog
+from tkinter import ttk, messagebox, filedialog
 from . import protocol as p
 from .client import ControllerClient, MODE_NAMES, LinkError, DeviceRejected, WRITE_FORMATS, NO_PAYLOAD
 from .session import probe
@@ -24,9 +24,6 @@ from .traffic import TrafficLog, export as export_traffic, NAMES
 from . import console
 from .console_ui import ConsolePanel
 from .factory_calibration import load_factory_calibration
-from .recovery_image import prepare_image_file
-from .r02_recovery import prepare_native_image,verify_programmed_files
-from .flash_workflow_ui import open_workflow
 from .lut_transfer import LutTransfer
 from . import profiles, units, diagnostics as diagnostic_report, visuals, commissioning, config_units
 from .presentation import (MODE_LABELS, MODE_FAMILIES, UART_MODES, MODE_DESCRIPTIONS,
@@ -630,13 +627,6 @@ class Studio:
             button=ttk.Button(self.sidebar,text="Live graphs" if name=="Response trace" else name,width=15,command=lambda n=name:self.navigate_workspace(n))
             button.pack(fill="x",pady=2);self.workspace_buttons[name]=button
         self.workspace_buttons["Travel limits"].pack_forget()
-        self.menu_bar=tk.Menu(root,tearoff=False)
-        self.advanced_tools=tk.Menu(self.menu_bar,tearoff=False,postcommand=self.refresh_advanced_tools)
-        self.advanced_tools.add_command(label="Firmware update and verification",command=self.open_firmware_tools)
-        self.advanced_tools.add_command(label="Create recovery HEX",command=self.open_recovery_tools)
-        self.menu_bar.add_cascade(label="Advanced tools",menu=self.advanced_tools)
-        root.configure(menu=self.menu_bar)
-        self.refresh_advanced_tools()
         self.workspace_books=(tabs,advanced_tabs)
         # Show direct destinations instead of duplicate nested navigation.
         advanced_tabs.configure(style="Workspace.TNotebook")
@@ -668,35 +658,19 @@ class Studio:
         self.graph_picker.configure(values=native_graph.VIEWS)
         self.port_picker.configure(state="normal");self.baud_picker.configure(state="readonly");self.address_picker.configure(state="readonly")
         self.disconnect_button.configure(state="disabled");self.connect_button.configure(text="Connect controller",state="normal")
-        self.refresh_advanced_tools()
         self.draw_graph()
     def navigate_workspace(self,name):
         if self.native is not None:
             self.native.pages.navigate(name);return
         if not self.connected and name!="Dashboard":
-            self.message.set("Connect the controller to open "+("Live graphs" if name=="Response trace" else name)+". Use Advanced tools for offline recovery.");return
+            self.message.set("Connect the controller to open "+("Live graphs" if name=="Response trace" else name)+".");return
         self.cancel_dashboard_press()
         if self.recovery=="Diagnostic firmware" and name!="Diagnostics":return
         book,page,subbook,subpage=self.workspace_routes[name]
         book.select(page)
         if subbook is not None:subbook.select(subpage)
 
-    def offline_tools_available(self):
-        return not (self.native is not None or self.connected or self.future is not None or
-                    self.client is not None or self.factory_window is not None or self.closing)
-    def refresh_advanced_tools(self):
-        state="normal" if self.offline_tools_available() else "disabled"
-        for index in (0,1):self.advanced_tools.entryconfigure(index,state=state)
-    def open_firmware_tools(self):
-        if not self.offline_tools_available():
-            self.message.set("Disconnect the controller before using firmware tools.");return
-        return open_workflow(self)
-    def open_recovery_tools(self):
-        if not self.offline_tools_available():
-            self.message.set("Disconnect the controller before creating a recovery image.");return
-        return self.create_recovery_image()
     def refresh_workspace(self):
-        self.refresh_advanced_tools()
         if self.native is not None:self.native.controls();return
         if not hasattr(self,"workspace_routes"):return
         diag=self.recovery=="Diagnostic firmware"
@@ -869,7 +843,6 @@ class Studio:
         self.native=NativeDashboard(self,device,opener)
         self.port_picker.configure(state="disabled");self.baud_picker.configure(state="disabled");self.address_picker.configure(state="disabled")
         self.disconnect_button.configure(state="normal");self.connect_button.configure(text="Connecting…",state="disabled")
-        self.refresh_advanced_tools()
         self.native.start()
 
     def open_factory_core(self):
@@ -2184,55 +2157,6 @@ class Studio:
                 with open(path,"wb") as f:f.write(self.cal_sweep.lut)
             except OSError as exc:self.message.set(str(exc));return
             self.message.set("Calibration LUT exported. Not programmed to the controller.")
-
-    def verify_flash_readback(self):
-        if self.native is not None or self.connected or self.future is not None:return
-        if not messagebox.askyesno("Verify programmed flash","Select two matching full pre-flash reads and a full post-flash read of the same board, taken before starting the new firmware. Boot can legitimately modify reserved settings. This is an offline comparison; it does not control the programmer.",parent=self.root):return
-        files=[]
-        for title in ("First pre-flash backup","Second independent pre-flash backup","Post-flash readback before boot"):
-            path=filedialog.askopenfilename(title=title,parent=self.root,filetypes=[("Complete flash read","*.hex *.bin"),("All files","*")])
-            if not path:return
-            files.append(path)
-        try:result=verify_programmed_files(*files)
-        except (ValueError,OSError) as exc:messagebox.showerror("Verification unavailable",str(exc),parent=self.root);return
-        detail="Application mismatched bytes: {}\nReserved-region mismatched bytes: {}\nBuild: {}\nThis verifies stored bytes only, not motor operation.".format(result["application_differences"],result["reserved_differences"],result["integration_commit"])
-        if result["matches"]:
-            self.message.set("Flash readback matches application and original reserved region.")
-            messagebox.showinfo("Flash verification passed",detail,parent=self.root)
-        else:
-            self.message.set("Flash verification failed; do not energize the motor.")
-            messagebox.showerror("Flash verification failed",detail,parent=self.root)
-    def create_recovery_image(self):
-        if not self.offline_tools_available():
-            self.message.set("Disconnect and power off before preparing a private recovery file.");return
-        if not messagebox.askyesno("Private R02 recovery","Select two independent full reads from the same known-good calibrated stock/R02 board and unchanged motor/magnet. The tool preserves every reserved byte, including saved mode, EN, current and startup motion. The motor may energize or move on boot. No controller writes or programming are performed. Keep both backups private. Continue?",parent=self.root):return
-        first=filedialog.askopenfilename(title="First complete same-board backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
-        if not first:return
-        second=filedialog.askopenfilename(title="Second independently read complete backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
-        if not second:return
-        output=filedialog.asksaveasfilename(title="Save private R02 recovery image",defaultextension=".hex",initialfile="PRIVATE-R02-recovery.hex",filetypes=[("Intel HEX","*.hex")])
-        if not output:return
-        try:result=prepare_native_image(first,second,output)
-        except (OSError,ValueError) as exc:messagebox.showerror("Recovery image not created",str(exc));return
-        self.message.set("Private R02 image verified; all reserved bytes preserved. No hardware writes.")
-        messagebox.showinfo("Private recovery file ready","For the exact same board only. Keep the original backups. No hardware operation has been validated. Use your established external programmer and independent power cutoff; prefer the application-only update when possible.")
-    def create_archived_motor_recovery_image(self):
-        if self.native is not None or self.connected or self.future is not None:
-            self.message.set("Disconnect and power off the controller before preparing a recovery image.");return
-        path=filedialog.askopenfilename(title="Select complete ORIGINAL same-board factory backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
-        if not path:return
-        try:table=load_factory_calibration(path)
-        except (OSError,ValueError) as exc:messagebox.showerror("Backup rejected",str(exc));return
-        if not messagebox.askyesno("Board-specific recovery","This must be an original, calibrated backup of this exact controller, motor and unchanged encoder magnet. The generated private HEX contains its complete identity and calibration data plus the matching bundled MOTOR application and conservative saved settings (EN Hold, UART Jog). It must NOT be used on another board. No serial commands are sent. Continue?"):return
-        current=simpledialog.askinteger("Current command","Choose the nominal current command appropriate for this motor (not measured mA). Output remains inhibited at boot.",initialvalue=1200,minvalue=1,maxvalue=3000,parent=self.root)
-        if current is None:return
-        output=filedialog.asksaveasfilename(title="Save private same-board recovery image",defaultextension=".hex",initialfile="PRIVATE-same-board-recovery.hex",filetypes=[("Intel HEX","*.hex")])
-        if not output:return
-        try:
-            result=prepare_image_file(path,output,current)
-        except (OSError,ValueError) as exc:messagebox.showerror("Recovery image not created",str(exc));return
-        self.message.set("Private recovery HEX created and checked. No controller writes. LUT CRC {}.".format(result["lut_crc"]))
-        messagebox.showinfo("Recovery file ready","Use only the original board with this backup and your established ISP flashing workflow. Keep original backups. Do not publish the private HEX. First verify calibration, storage and idle feedback with the power stage disabled; powered operation is not validated.")
 
     def import_factory_calibration(self):
         if not self.connected or self.link_uncertain or self.recovery or self.cal_active or self.lut_active or self.pending is not None or self.future is not None and not self.quiet:
