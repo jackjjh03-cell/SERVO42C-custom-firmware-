@@ -26,6 +26,7 @@ class ControllerTests(unittest.TestCase):
             return {"data":{0:mode,24:drive,32:value},"inhibit":inhibit,"extension":{"gates":gates}}
         self.assertEqual(drive_demand_display(snapshot(84)),("1.1%","84 / 8,000 raw"))
         self.assertEqual(drive_demand_display(snapshot((1<<32)-4000)),("50.0%","-4,000 / 8,000 raw"))
+        self.assertEqual(drive_demand_display(snapshot(-4000)),("50.0%","-4,000 / 8,000 raw"))
         self.assertEqual(drive_demand_display(snapshot(8000)),("100.0%","8,000 / 8,000 raw"))
         self.assertEqual(drive_demand_display(snapshot(0)),("0.0%","0 / 8,000 raw"))
         self.assertEqual(drive_demand_display(snapshot(8001)),("—","Demand out of range"))

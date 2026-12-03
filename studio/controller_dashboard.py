@@ -66,7 +66,7 @@ def drive_demand_display(result):
         return "—","Output unconfirmed"
     value=d.get(32)
     if type(value) is not int or not -(1<<31)<=value<1<<32:return "—","Demand unavailable"
-    value=signed32(value)
+    value=signed32(value) if value>=0 else value
     if abs(value)>PID_DEMAND_LIMIT:return "—","Demand out of range"
     return "{:.1f}%".format(100*abs(value)/PID_DEMAND_LIMIT),"{:,} / {:,} raw".format(value,PID_DEMAND_LIMIT)
 
