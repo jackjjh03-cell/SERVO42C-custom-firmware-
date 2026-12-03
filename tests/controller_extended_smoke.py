@@ -390,6 +390,15 @@ def main():
         a.dashboard_stop.invoke()
         wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
         assert c.gates==3 and not c.inhibited and c.motion==0
+        # Text width alone must not move the jog controls. Exercise this
+        # independently of any UART action using the actual platform font.
+        root.update_idletasks()
+        before_width=a.sidebar.winfo_width()
+        previous_status=a.workspace_status.get()
+        for status in ("Moving (UART)","Holding / ready (UART)","Continuous rotation active"):
+            a.workspace_status.set(status);root.update_idletasks()
+            assert a.sidebar.winfo_width()==before_width,(before_width,a.sidebar.winfo_width(),status)
+        a.workspace_status.set(previous_status);root.update_idletasks()
         # Press/release a jog repeatedly, including a release before
         # an in-flight start finishes. Renewal must cease after release.
         a.native.motion_choice.set("Hold-to-jog");a.choose_mode()
@@ -397,7 +406,9 @@ def main():
             root.update();before_geometry=(a.dashboard_motion.winfo_height(),a.dashboard_forward.winfo_width(),a.dashboard_forward.winfo_rooty())
             assert a.native.hold_press(direction)=="break"
             wait(lambda:a.native.velocity is not None and a.native.future is None)
-            root.update();assert (a.dashboard_motion.winfo_height(),a.dashboard_forward.winfo_width(),a.dashboard_forward.winfo_rooty())==before_geometry
+            root.update_idletasks()
+            actual_geometry=(a.dashboard_motion.winfo_height(),a.dashboard_forward.winfo_width(),a.dashboard_forward.winfo_rooty())
+            assert actual_geometry==before_geometry,(before_geometry,actual_geometry,a.sidebar.winfo_width(),a.workspace_status.get())
             assert a.native.hold_release()=="break"
             wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
             assert c.gates==3 and not c.inhibited and not c.motion

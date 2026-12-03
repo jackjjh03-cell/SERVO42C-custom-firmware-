@@ -151,7 +151,12 @@ class Studio:
         self.sidebar.pack(side="left",fill="y")
         ttk.Label(self.sidebar,text="WORKSPACE",foreground="#aeb9c8").pack(anchor="w",pady=(0,8))
         self.workspace_status=tk.StringVar(value="Not connected")
-        ttk.Label(self.sidebar,textvariable=self.workspace_status,wraplength=130,justify="left").pack(side="bottom",anchor="w",pady=8)
+        # The requested width must not depend on live text. Otherwise Tk
+        # can shrink/grow the sidebar (and the jog buttons beside it) when
+        # Holding changes to Moving, especially with Windows font metrics.
+        self.workspace_status_label=ttk.Label(self.sidebar,textvariable=self.workspace_status,width=19,wraplength=130,justify="left",anchor="nw")
+        self.workspace_status_label.pack(side="bottom",fill="x",anchor="w",pady=8)
+        self.workspace_status_label.bind("<Configure>",lambda e:self.workspace_status_label.configure(wraplength=max(1,e.width-4)))
         # Sidebar is the only top-level navigation. Keep the notebook for
         # page ownership, but do not show a second set of navigation tabs.
         style.layout("Workspace.TNotebook.Tab",[])
