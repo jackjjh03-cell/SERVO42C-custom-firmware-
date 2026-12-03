@@ -636,6 +636,7 @@ class Studio:
             button=ttk.Button(self.sidebar,text="Live graphs" if name=="Response trace" else name,width=15,command=lambda n=name:self.navigate_workspace(n))
             button.pack(fill="x",pady=2);self.workspace_buttons[name]=button
         self.workspace_buttons["Travel limits"].pack_forget()
+        self.workspace_buttons["Phase feedback"].pack_forget()
         self.workspace_books=(tabs,advanced_tabs)
         # Show direct destinations instead of duplicate nested navigation.
         advanced_tabs.configure(style="Workspace.TNotebook")
