@@ -1,7 +1,7 @@
 import unittest
 from threading import Event
 from studio import r02_native as n
-from studio.r02_dashboard import read_snapshot
+from studio.r02_dashboard import read_snapshot, disconnect_hold_ready
 
 class Client:
     abi=0x00010004
@@ -31,6 +31,22 @@ class Client:
         return 1
 
 class ExtensionTests(unittest.TestCase):
+    def test_disconnect_hold_requires_stationary_verified_en_hold(self):
+        c=Client()
+        original=c.query
+        c.query=lambda i:2 if i==6 else original(i)
+        result=read_snapshot(c)
+        self.assertTrue(disconnect_hold_ready(result))
+        self.assertEqual(c.writes,[])
+        for field,value in ((0,1),(6,0),(6,1),(7,0),(24,0),(25,1),(25,2),(26,1),(31,0),(34,1),(35,0),(36,0),(37,0),(39,1)):
+            changed=dict(result,data=dict(result["data"]))
+            changed["data"][field]=value
+            self.assertFalse(disconnect_hold_ready(changed),(field,value))
+        for field,value in (("verified",False),("owner",0),("inhibit",1),("storage",1),("calibration",1),("warnings",["timeout"]),("cal_busy",True)):
+            self.assertFalse(disconnect_hold_ready(dict(result,**{field:value})),field)
+        for gates in (0,1,2):
+            self.assertFalse(disconnect_hold_ready(dict(result,extension=dict(result["extension"],gates=gates))))
+
     def test_cancel_extension_poll_at_serial_boundary(self):
         from studio.r02_dashboard import SnapshotCancelled
         for cancel_after in (1,2,3,4):
