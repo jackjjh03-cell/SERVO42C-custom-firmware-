@@ -510,7 +510,7 @@ class NativePages:
         self.planner_button.configure(text="Hide planner")
         self.planner.refresh()
     def navigate(self,name):
-        if self.s.hold_active:self.s.hold_release()
+        if self.s.hold_active:self.s.hold_release(abort=True)
         if name=="Dashboard":self.a.workspace_book.select(self.a.workspace_routes[name][1])
         elif name in self.frames:self.a.workspace_book.select(self.frames[name])
         else:self.a.message.set("Travel limits are excluded from native R02.")
