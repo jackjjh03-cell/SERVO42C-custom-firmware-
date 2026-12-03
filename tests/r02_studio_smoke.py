@@ -127,7 +127,12 @@ def main():
         # Scrollable System page remains reachable at the minimum window size.
         root.geometry("850x560");pages.navigate("Motor setup");pages.setup_tabs.select(0);root.update()
         pages.system_scroll.yview_moveto(1);root.update()
-        assert pages.system_scroll.yview()[0]>0 and pages.system_scroll.yview()[1]>.99
+        assert pages.system_scroll.yview()[0]>0 and pages.system_scroll.yview()[1]>.99, (
+            pages.system_scroll.yview(),pages.system_scroll.cget("scrollregion"),
+            pages.system_scroll.winfo_geometry(),pages.system_scroll.winfo_ismapped(),
+            pages.system_inner.winfo_geometry(),pages.system_inner.winfo_reqheight(),
+            pages.setup_tabs.winfo_geometry(),pages.setup_tabs.select(),
+            a.workspace_book.select(),root.winfo_geometry())
         pages.system_scroll.yview_moveto(0)
         # F1 and pointer hover both use real visible overlays and no Toplevel.
         widget=pages.system_rows["Microsteps (1–256)"][1]
