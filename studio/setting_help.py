@@ -14,7 +14,7 @@ LABELS={
 HELP={
     "Microsteps (1–256)":"1–256. Native external step subdivision; changing it changes the pulse-to-position scale.",
     "EN (0=L, 1=H, 2=Hold)":"Active low / active high / Hold. Hold ignores external EN, not the PC output inhibit.",
-    "Direction (0=CW, 1=CCW)":"CW or CCW. Native direction convention; verify actual shaft direction before use.",
+    "Direction (0=CW, 1=CCW)":"Factory Direction CW (normal) or CCW (reversed). Matching firmware applies this sign to Studio and OLED coordinates as well as external STEP/DIR. Verify shaft-end rotation before assigning physical labels.",
     "Display sleep (0=off, 1=on)":"Original factory OLED automatic display sleep (SDD). Does not change the motor control mode or output enable.",
     "Protection (1=on)":"Keep enabled for Studio motion. An existing factory-off setting may be retained, but Studio cannot turn it off.",
     "Interpolation (0=off, 1=on)":"Off or On. Native external step interpolation.",
