@@ -11,6 +11,12 @@ class NativeGraphTests(unittest.TestCase):
         self.assertIn("local zero",label)
         _,series,_=graph.window([row(1,speed=65536)],10,"Speed")
         self.assertEqual(series[0][2],[60])
+    def test_reversed_direction(self):
+        history=[row(0,98304,error=16384,speed=65536,target=131072)]
+        _,series,_=graph.window(history,10,"Position","Degrees",origin=65536,direction=-1)
+        self.assertEqual(series[0][2],[-180]);self.assertEqual(series[1][2],[-360])
+        _,series,_=graph.window(history,10,"Speed",direction=-1)
+        self.assertEqual(series[0][2],[-60])
     def test_open_feedback_and_missing_values(self):
         history=[row(0,a=4,b=5,demand=2),row(1,a=None,b=7,demand=0)]
         _,series,_=graph.window(history,10,"Position")
