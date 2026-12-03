@@ -237,7 +237,7 @@ def main():
         a.native.pages.navigate("Dashboard")
         a.native.motion_choice.set('Increment');a.choose_mode();root.update()
         assert pages.jog_row.winfo_manager() and pages.jog_distance_entry.winfo_manager() and pages.curve_picker.winfo_manager()
-        assert a.dashboard_enable.cget("text")=="Hold motor"
+        assert a.dashboard_enable.cget("text")=="Enable"
         assert str(a.dashboard_enable.cget("state"))=="disabled"
         assert str(pages.setup_enable.cget("state"))=="disabled"
         before=list(c.writes)
@@ -247,11 +247,11 @@ def main():
         assert str(pages.setup_enable.cget("state"))=="normal"
         assert pages.setup_enable.cget("text")==a.dashboard_enable.cget("text")
         pages.setup_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
-        assert a.dashboard_enable.cget("text")=="Release motor"
+        assert a.dashboard_enable.cget("text")=="Disable"
         a.native.move_steps(-1);wait(lambda:a.native.kind=="Move" and a.native.future is None)
         assert c.writes[-2:]==[(0xa6,[2,4]),(0xfd,[5,0,0,3,32])]
         assert not any(op==0xf6 for op,args in c.writes)
-        assert a.dashboard_enable.cget("text")=="Release motor" and not c.inhibited
+        assert a.dashboard_enable.cget("text")=="Disable" and not c.inhibited
         a.native.move_steps(1);wait(lambda:c.writes[-1]==(0xfd,[133,0,0,3,32]) and a.native.future is None)
         assert c.profile==0x0204
         # Bad edits must block jog buttons and direct dispatch, without UART writes.
@@ -283,6 +283,15 @@ def main():
         a.native.move_steps(-1);wait(lambda:c.writes[-1]==(0xfd,[3,0,0,1,144]) and a.native.future is None)
         assert c.writes[-2:]==[(0xa6,[129,0x24]),(0xfd,[3,0,0,1,144])]
         pages.decel.set("Same")
+        # The single Stop motion control also stops a finite trajectory
+        # without disabling or re-enabling the position loop.
+        c.motion=2
+        wait(lambda:a.native.live and a.native.live["data"][25]==2 and a.native.future is None)
+        stops=c.events.count("disable")
+        a.dashboard_stop.invoke()
+        wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
+        assert c.writes[-1]==(0xf7,[]) and c.motion==0 and c.gates==3 and not c.inhibited
+        assert c.events.count("disable")==stops
         # A finite move has no velocity lease. Lose mandatory telemetry
         # after a valid active-motion snapshot and require one inhibit.
         c.motion=2
@@ -310,7 +319,7 @@ def main():
         c.query=read
         assert a.native.motion_choice.get()=="Increment", "Partial telemetry discarded selected Jog mode"
         assert c.events.count("disable")==stops+1 and not c.motion and not c.gates
-        assert a.dashboard_enable.cget("text")=="Hold motor" and not c.gates
+        assert a.dashboard_enable.cget("text")=="Enable" and not c.gates
         assert str(a.dashboard_forward.cget("state"))=="disabled"
         # Encoder coordinates are independent of the native hold rebase.
         # Simulate manual shaft displacement while inhibited and ensure
@@ -359,18 +368,18 @@ def main():
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:a.native.velocity is not None and a.native.future is None)
         assert not a.native.action("Read settings",lambda _:None,full=True)
-        assert a.native.normal_stop.winfo_ismapped()
+        assert a.dashboard_stop.winfo_ismapped()
         assert a.workspace_status.get()=="Continuous rotation active"
         # Stop, start in the opposite direction, and stop again without
         # a single inhibit or re-enable, including native state readback.
         stops=c.events.count("disable")
-        a.native.normal_stop.invoke()
+        a.dashboard_stop.invoke()
         wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
         assert c.gates==3 and not c.inhibited and c.motion==0 and c.lease==0
         assert c.writes[-1]==(0xf6,[0]) and c.events.count("disable")==stops
         a.native.move_steps(-1)
         wait(lambda:a.native.velocity is not None and a.native.future is None)
-        a.native.normal_stop.invoke()
+        a.dashboard_stop.invoke()
         wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
         assert c.gates==3 and not c.inhibited and c.motion==0
         # Press/release a jog repeatedly, including a release before
