@@ -235,8 +235,4 @@ The Diagnostics page provides detailed controller status, native settings, fault
 | Motor will not enable | Check calibration, protection, fault status and EN configuration. |
 | Output state unknown | Use the independent hardware cutoff if needed; do not rely on the last displayed state. |
 
-## Firmware installation
-
-Firmware is installed with an external HC32 ISP programmer. See the [firmware programming guide](../firmware/README.md) for the procedure. Keep original same-board flash backups private.
-
 [Project home](../README.md) · [Firmware](../firmware/README.md) · [Build instructions](../tools/factory_core/README.md)
