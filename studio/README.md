@@ -51,25 +51,25 @@ Use the mouse wheel or scrollbar to move through longer pages.
 
 UART communication remains available for monitoring and configuration in OPEN and FOC. Direct movement controls are shown when UART mode is selected and confirmed by the controller.
 
-To change modes, disable motor output, select the desired operating mode and apply the change. Studio restores the last applied or captured settings for that mode if a corresponding PC profile exists.
+Select the desired operating mode and click **Apply mode**. Studio establishes PC ownership, inhibits output, verifies shutdown, changes mode and restores its last applied or captured PC settings if available. Output remains disabled after the change.
 
 ### Enabling and stopping the motor
 
-If the controller is operating independently, **Take control / release** allows Studio to stop it and establish control. With output inhibited, **Hold motor** enables stationary position hold in UART mode. In OPEN and FOC, **Enable motor** releases the PC inhibit and the controller follows its configured EN input.
+The green **Enable** button energizes stationary hold in UART mode or releases the PC inhibit in OPEN/FOC, allowing the configured external EN input to control the motor. The red **Disable** button inhibits output, including standalone operation when explicitly pressed.
 
-The same enable/release and stop controls are available in Motor setup. Unapplied active settings block enabling. Studio confirms the first enable in each connection; enabling protection separately still requires consent.
+The same Enable/Disable and Stop motion controls are available in Motor setup. Unapplied active settings block enabling. Studio confirms the first enable in each connection; enabling protection separately still requires consent.
 
-The button changes to **Release motor** when Studio's inhibit is released. The displayed motor status reflects the controller's actual enable, movement and fault state.
+The button changes to **Disable** when Studio's inhibit is released. The displayed motor status reflects the controller's actual enable, movement and fault state.
 
 There are two different ways to stop a UART movement:
 
 | Action | Result |
 | --- | --- |
 | Release a held direction button | Stops hold-to-jog movement and retains position hold |
-| Stop motion / Hold | Stops continuous rotation and retains position hold |
-| STOP / Disable or Release motor | Removes motor output |
+| Stop motion | Stops incremental, absolute, hold-to-jog or continuous UART movement and retains position hold when verified healthy |
+| Disable | Removes motor output |
 
-A normal stop lets you move again without re-enabling the motor. If the normal stop cannot be confirmed, Studio requests output shutdown. Communication failures and expired continuous-motion leases also trigger the protective shutdown path. No motion resumes automatically after reconnecting.
+A normal stop lets you move again without re-enabling the motor. Experimental raw torque is stopped by inhibiting output instead of assuming a safe hold reference. Stop motion does not interrupt an external STEP/DIR source; use Disable or stop that source. If the normal stop cannot be confirmed, Studio requests output shutdown. Communication failures and expired continuous-motion leases also trigger the protective shutdown path. No motion resumes automatically after reconnecting.
 
 Support any mechanical load before disabling the motor. Use an independent hardware power cutoff during setup and tuning.
 
@@ -80,7 +80,7 @@ Support any mechanical load before disabling the motor. Use an independent hardw
 | Increment | Move a specified angle or number of microstep pulses per click. |
 | Hold-to-jog | Hold a direction button to move; release it to stop and hold position. |
 | Absolute | Move to a specified position relative to the local zero. |
-| Velocity (continuous rotation) | Click a direction button once to rotate continuously. Use Stop motion / Hold to stop rotation. |
+| Velocity (continuous rotation) | Click a direction button once to rotate continuously. Use Stop motion to stop rotation. |
 | Torque (experimental) | Apply a bounded, time-limited raw control demand. The value is not a calibrated torque in N·m. |
 
 For an increment, choose Degrees or Steps, then select a preset or enter a custom value. Steps are individual commanded microstep pulses, not full motor steps. Studio displays the pulse count, equivalent angle and pulses per revolution based on the controller's geometry and microstep setting.
@@ -136,7 +136,7 @@ OPEN Ma is stored as a native index from 0 to 12, corresponding to 0–2400 in s
 
 FOC and UART regulate current through the factory control loops. OPEN Ma is not a current limit for either of those modes. Position Kp, Ki and Kd use the factory Q9 format. Current-loop gain and PWM limit are separate native settings.
 
-Protection must be enabled for Studio-controlled movement. If protection is off, the UART Hold operation offers to enable it with confirmation. Studio does not silently turn protection off.
+Protection must be enabled for Studio-controlled movement. If protection is off, Enable in UART mode offers to turn it on with confirmation. Studio does not silently turn protection off.
 
 ### Changing baud rate or address
 
@@ -190,7 +190,7 @@ Custom scaling uses the selected graph's units and applies to that graph. Other 
 
 Use Freeze to inspect a captured view, Clear to remove the recorded trace, or Export CSV to save the available samples. Clearing the trace does not set the motor position to zero.
 
-Graph readings are obtained over UART, so the sample rate depends on serial communication rather than the firmware's internal control-loop frequency. The displayed sampling rate indicates the acquisition cadence.
+Live telemetry polls prioritize responsive feedback and check the controller's status on each cycle. Full settings are read on connection, explicit refresh or configuration changes. Studio reduces the normal inter-poll delay to 25 ms and requests finer Windows timer resolution during the serial session while retaining the required UART receive-turnaround interval. The actual sample rate depends on the serial adapter, controller and host; the graph caption reports measured acquisition cadence, not firmware control-loop frequency.
 
 Display units, graph range, window size and finite profile shape are remembered between sessions. Motion rate and raw demand start at conservative defaults.
 
