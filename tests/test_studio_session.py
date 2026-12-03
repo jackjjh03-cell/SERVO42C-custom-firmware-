@@ -52,7 +52,7 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(pref.load(location),pref.DEFAULTS)
             values={'port':'COM12','graph_range':'10 s','graph_view':'Error','torque':500}
             pref.save(location,values)
-            self.assertEqual(pref.load(location),dict(pref.DEFAULTS,**{k:v for k,v in values.items() if k!='torque'}))
+            self.assertEqual(pref.load(location),dict(pref.DEFAULTS,**{k:v for k,v in values.items() if k not in ('torque','port')}))
             self.assertEqual(pref.validate({"baud":"25000","address":"E9","graph_view":"Current feedback"})["baud"],"25000")
             self.assertEqual(pref.validate({"baud":"25000","address":"E9","graph_view":"Current feedback"})["address"],"E9")
             self.assertEqual(pref.validate({"baud":"wrong","address":"FF"})["baud"],"115200")
