@@ -799,6 +799,10 @@ class NativeDashboard:
             a.encoder_dial.create_line(39,39,39+25*math.sin(angle),39-25*math.cos(angle),fill="#66bdf7",width=3)
         a.unit_text.set("Position is encoder feedback. Speed is estimated from host samples; demand and current feedback are raw values.")
         self.pages.render(result,self.kind);self.units();self.controls();self.graph()
+        # Schedule from completed rendering, not its start. Otherwise a
+        # slow Tk redraw can consume the entire inter-poll window and
+        # immediately queue a new worker before the UI can process clicks.
+        self.next_poll=time.monotonic()+.025
     def unknown(self,exc):
         # Explicitly mark a failed acquisition. Even a brief serial failure
         # must break the plotted line; it must not become a fictitious ramp
