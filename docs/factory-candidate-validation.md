@@ -34,7 +34,7 @@ Use the matched package linked from the development checklist. Record one result
 | Gate | Test | Acceptance criterion |
 |---|---|---|
 | 1 | Stock controller and same-board backup | Stock calibration, holding and ordinary motion work; two independent full flash reads match |
-| 2 | Candidate application update | Studio Firmware update validates original reads; external programmer writes application only; separate full readback matches application and every reserved byte before boot |
+| 2 | Candidate application update | Compare two independent original reads; external programmer writes application only; separate full readback matches application and every reserved byte before boot |
 | 3 | Initial boot and connection | Original menu works; no unexplained fault; Studio reads the selected COM port, baud, address and mode without issuing enable or motion |
 | 4 | Calibration and native modes | Local calibration completes; encoder and LUT status valid; EN L/H/Hold and OPEN/FOC STEP/DIR behavior agree with stock; explicit release and hold work |
 | 5 | UART motion and profiles | 10-degree forward/reverse moves at native rate 1; repeat finite moves and local zero/absolute positioning; planner Apply sends no motion; independently verify angle and direction |
