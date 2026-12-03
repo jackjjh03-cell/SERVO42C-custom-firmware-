@@ -451,7 +451,8 @@ class NativePages:
         self.cal_export=self.button(filebar,"Export CSV",self.export_knots)
         self.cal_save=self.button(filebar,"Save calibration file",self.save_calibration_archive)
         self.cal_open=self.button(filebar,"Inspect saved file",self.inspect_calibration_archive)
-        self.cal_restore=self.button(filebar,"Restore saved file",self.restore_calibration_archive)
+        restorebar=ttk.Frame(cal);restorebar.pack(fill="x")
+        self.cal_restore=self.button(restorebar,"Restore selected file",self.restore_calibration_archive)
         self.cal_restore.configure(state="disabled");self.saved_calibration=None
         self.archive_note=tk.StringVar(value="Save or inspect an assembly-specific calibration archive. Disable output before restoring with matching firmware.")
         ttk.Label(cal,textvariable=self.archive_note,wraplength=620).pack(anchor="w",pady=3)

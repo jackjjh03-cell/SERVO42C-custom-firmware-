@@ -267,7 +267,7 @@ class NativeDashboard:
         self.app=app;self.device=device;self.opener=opener
         self.client=None;self.future=None;self.kind=None
         self.live=None;self.cached=None;self.full={};self.last_error=""
-        self.disable_pending=False;self.close_pending=False;self.reopen=False;self.exit_app=False;self.close_hold_pending=False
+        self.disable_pending=False;self.close_pending=False;self.reopen=False;self.exit_app=False;self.close_hold_pending=False;self.lost_stationary_hold=False
         self.next_poll=0;self.failures=0;self.initial_read_only=True;self.initial_connection_error=None;self.settings_poll_at=0
         self.previous=None;self.position=None;self.speed=None
         self.history=deque(maxlen=6000);self.frozen=[];self.frozen_origin=None
@@ -306,6 +306,7 @@ class NativeDashboard:
     def schedule(self,kind,work):
         assert self.future is None
         self.render_progress()
+        if kind!="poll":self.lost_stationary_hold=False
         self.kind=kind;self.future=self.app.worker.submit(work)
         if kind!="poll":
             self.app.operation_text.set(kind+"…")
@@ -689,6 +690,7 @@ class NativeDashboard:
         demand=self.live["data"].get(32)
         if demand is not None:a.metric_vars[4].set("{} raw".format(signed32(demand)))
     def render(self,result):
+        self.lost_stationary_hold=False
         a=self.app
         if result.get('cal_busy'):
             self.pages.invalidate_trial('Calibration changed the reference')
@@ -841,6 +843,9 @@ class NativeDashboard:
         # shorten the client's per-request receive-turnaround guard.
         self.next_poll=time.monotonic()+(.035 if getattr(self.client,"port",None) is not None and getattr(self.client.port,"baudrate",0)>=57600 else .1)
     def unknown(self,exc):
+        # A read-only link loss after verified stationary Hold is distinct
+        # from uncertainty after a write, active motion or a requested stop.
+        self.lost_stationary_hold=bool(self.kind=="poll" and not self.disable_pending and not self.hold_stop_pending and not self.pending_action and not self.cal_busy and self.velocity is None and not self.hold_active and (self.lost_stationary_hold or disconnect_hold_ready(self.live)))
         # Explicitly mark a failed acquisition. Even a brief serial failure
         # must break the plotted line; it must not become a fictitious ramp
         # between the last good sample and the first recovered sample.
@@ -874,7 +879,7 @@ class NativeDashboard:
     def disable(self):
         if self.client is None or self.close_pending:
             self.app.message.set("No active controller serial session. Use independent hardware stop.");return
-        self.initial_read_only=False
+        self.initial_read_only=False;self.lost_stationary_hold=False
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
         self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.disable_pending=True
         self.controls()
@@ -891,6 +896,11 @@ class NativeDashboard:
         # it cannot skip a pending Disable or silently close an owned session.
         self.disconnect(reopening=True)
         if self.close_pending:self.reopen=True
+    def can_leave_lost_hold(self):
+        return (self.lost_stationary_hold and self.live is None and disconnect_hold_ready(self.cached)
+                and not self.disable_pending and not self.hold_stop_pending and not self.pending_action
+                and not self.cal_busy and self.velocity is None and not self.hold_active
+                and (self.future is None or self.kind=="poll"))
     def disconnect(self,exit_app=False,reopening=False):
         if self.close_pending:
             # X during a queued disconnect/reconnect must still exit.
@@ -918,10 +928,13 @@ class NativeDashboard:
                     (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
         disabling=self.future is not None and self.kind=="disable"
         preserve_hold=bool(not reopening and not self.disable_pending and not disabling and not self.cal_busy and (self.future is None or self.kind=='poll') and disconnect_hold_ready(self.live))
-        stop_first=self.disable_pending or disabling or (owned and active and not preserve_hold)
+        leave_unknown=bool(not reopening and self.can_leave_lost_hold())
+        stop_first=self.disable_pending or disabling or (owned and active and not preserve_hold and not leave_unknown)
         if self.client is not None:
             if preserve_hold:
                 if not messagebox.askyesno("Disconnect","Leave the stationary motor energized in Hold mode after disconnecting? Use independent motor power removal if needed.",parent=self.app.root):return
+            elif leave_unknown:
+                if not messagebox.askyesno("UART unavailable","Last verified state was stationary Hold. Current motor state cannot be verified. Close the serial connection without sending motor commands? Use independent power removal if needed.",default="no",parent=self.app.root):return
             elif stop_first:
                 if not messagebox.askyesno("Disconnect","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
             elif (self.live is None or self.live["data"][24]) and not (self.cached is None and self.initial_read_only):
@@ -935,7 +948,8 @@ class NativeDashboard:
                     (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
         disabling=self.future is not None and self.kind=="disable"
         preserve_hold=bool(preserve_hold and not self.disable_pending and not disabling and not self.cal_busy and (self.future is None or self.kind=="poll") and disconnect_hold_ready(self.live))
-        if not stop_first and not preserve_hold and (self.disable_pending or disabling or (owned and active)):
+        leave_unknown=bool(leave_unknown and self.can_leave_lost_hold())
+        if not stop_first and not preserve_hold and not leave_unknown and (self.disable_pending or disabling or (owned and active)):
             self.app.message.set("Controller state changed during confirmation. Retry disconnect to verify shutdown.")
             return
         self.cancel.set();self.poll_cancel.set();self.pending_action=None

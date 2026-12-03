@@ -433,6 +433,24 @@ def main():
         a.disconnect();wait(lambda:a.native is None)
         assert c.events==['disable','close']
         assert c.gates==3 # Never treat an unverified shutdown as a valid state
+        # Healthy stationary EN Hold: close without writing Disable.
+        c.fail_stop=False;c.events.clear();c.inhibited=False;c.gates=3;c.motion=0
+        original_query=c.query
+        c.query=lambda i:2 if i==6 else original_query(i)
+        a.connect_native()
+        wait(lambda:a.native and a.native.live and a.native.future is None)
+        a.disconnect();wait(lambda:a.native is None)
+        assert c.events==['close'] and c.gates==3 and not c.inhibited
+        # Turning UART off locally loses readback, not the stationary hold.
+        # Explicit consent can close the unavailable link without a write.
+        c.events.clear();a.connect_native()
+        wait(lambda:a.native and a.native.live and a.native.future is None)
+        hold_query=c.query
+        c.query=lambda i:(_ for _ in ()).throw(IOError("UART off")) if i==0 else hold_query(i)
+        wait(lambda:a.native.live is None and a.native.lost_stationary_hold)
+        a.disconnect();wait(lambda:a.native is None)
+        assert c.events==['close'] and c.gates==3 and not c.inhibited
+        c.query=original_query
         # The window manager close must take the same safe path as Disconnect
         # when Studio owns a running motor, including failed shutdown consent.
         c.fail_stop=False;c.events.clear();c.inhibited=False;c.gates=3;c.motion=0
