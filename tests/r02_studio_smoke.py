@@ -97,6 +97,18 @@ def main():
         # Both graph surfaces use the same range and don't expose travel
         # conversion unless a linear display unit is selected.
         a.native.pages.navigate("Response trace");root.update()
+        assert len(a.native.pages.graph_cards)==len(a.graph_picker["values"])
+        assert sum(bool(card.winfo_manager()) for card,_,_,_ in a.native.pages.graph_cards.values())==5
+        a.native.pages.popout_graph("Position");root.update();a.native.graph()
+        win,cv,_,_=a.native.pages.graph_popouts["Position"]
+        assert cv.trace_view is not None
+        win.tk.call(win.protocol("WM_DELETE_WINDOW"))
+        assert "Position" not in a.native.pages.graph_popouts
+        a.native.pages.graph_scroll.yview_moveto(0);root.update()
+        before=a.native.pages.graph_scroll.yview()
+        a.scroll_workspace(SimpleNamespace(widget=a.native.pages.trace_canvas,delta=-120,num=0))
+        root.update()
+        assert a.native.pages.graph_scroll.yview()[0]>before[0]
         a.graph_scale.set("Minimum span");a.graph_span.set(".01");a.native.graph();root.update()
         assert a.native.pages.span_controls.winfo_ismapped()
         assert not a.native.pages.graph_linear.winfo_manager()
