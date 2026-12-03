@@ -132,31 +132,41 @@ class NativePages:
         self.redo_button=self.button(toolbar,"Redo",self.redo_selected)
         self.edit_scope=tk.StringVar(value="System settings")
         ttk.Label(toolbar,textvariable=self.edit_scope).pack(side="right",padx=4)
-        self.setup_tabs=ttk.Notebook(setup,style="TNotebook");self.setup_tabs.pack(fill="both",expand=True,pady=4)
-        footer=ttk.Frame(setup);footer.pack(fill="x",pady=(4,0))
+        self.setup_tabs=ttk.Notebook(setup,style="TNotebook",height=100,width=1)
+        footer=ttk.Frame(setup);footer.pack(side="bottom",fill="x",pady=(4,0))
         self.defaults_button=ttk.Button(footer,text="Restore defaults",command=self.defaults_selected)
         self.defaults_button.pack(side="left",padx=3)
         self.profile_import=ttk.Button(footer,text="Import profile",command=self.import_selected)
         self.profile_import.pack(side="left",padx=3)
         self.profile_export=ttk.Button(footer,text="Export profile",command=self.export_selected)
         self.profile_export.pack(side="left",padx=3)
-        ttk.Label(setup,textvariable=self.parameter_help,wraplength=640,justify="left").pack(fill="x",anchor="w",pady=(4,0))
+        # The tooltip itself carries full descriptions; reserve a fixed help
+        # area so hover and status text cannot steal the scroll viewport.
+        help_slot=ttk.Frame(setup,height=42);help_slot.pack(side="bottom",fill="x",pady=(4,0));help_slot.pack_propagate(False)
+        ttk.Label(help_slot,textvariable=self.parameter_help,wraplength=640,justify="left",anchor="nw").pack(fill="both",expand=True)
+        self.setup_tabs.pack(fill="both",expand=True,pady=4)
         self.setup_tabs.bind("<<NotebookTabChanged>>",lambda _:self.update_edit_toolbar())
         # The application hides top-level tabs using Workspace.TNotebook;
         # these ordinary tabs deliberately remain visible.
         system=ttk.Frame(self.setup_tabs,padding=6);self.setup_tabs.add(system,text="System")
         self.editor_tabs[str(system)]="System"
         self.system_status=tk.StringVar(value="Reading controller…")
+        buttons=ttk.Frame(system);buttons.pack(side="bottom",fill="x",pady=4)
         scroll=ttk.Frame(system);scroll.pack(fill="both",expand=True)
         canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0,height=120,width=1);bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
         bar.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True);canvas.configure(yscrollcommand=bar.set)
         inner=ttk.Frame(canvas);win=canvas.create_window((0,0),window=inner,anchor="nw")
         self.system_scroll=canvas
+        self.system_inner=inner
         def resize_system(event=None):
-            canvas.itemconfigure(win,width=max(1,canvas.winfo_width()))
-            canvas.configure(scrollregion=(0,0,max(1,canvas.winfo_width()),inner.winfo_reqheight()))
+            if not canvas.winfo_exists():return
+            width=max(1,canvas.winfo_width())
+            canvas.itemconfigure(win,width=width)
+            height=max(inner.winfo_reqheight(),inner.winfo_height())
+            canvas.configure(scrollregion=(0,0,width,height))
         inner.bind("<Configure>",resize_system)
         canvas.bind("<Configure>",resize_system)
+        canvas.bind("<Map>",lambda _:canvas.after_idle(resize_system))
         canvas.after_idle(resize_system)
         ttk.Label(inner,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
         ttk.Label(inner,text="Disable before editing settings. Apply writes changes; controller values are shown beside each field.",wraplength=620).pack(anchor="w",pady=(0,4))
@@ -222,7 +232,6 @@ class NativePages:
             value=ttk.Label(factory,text="—");value.grid(row=row,column=1,sticky="w",padx=6)
             ttk.Label(factory,text=reason,wraplength=290).grid(row=row,column=2,sticky="w",padx=4)
             self.factory_readback[i]=value
-        buttons=ttk.Frame(system);buttons.pack(fill="x",pady=6)
         self.system_apply=self.button(buttons,"Apply system settings",self.apply,True)
         self.refresh_settings=self.button(buttons,"Read current settings",self.reload)
         ttk.Label(inner,textvariable=self.system_edit_note,wraplength=620).pack(anchor="w")
