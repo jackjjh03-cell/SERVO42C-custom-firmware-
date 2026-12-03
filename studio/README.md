@@ -35,7 +35,7 @@ Connecting is read-only. Studio identifies the operating mode, loads the control
 
 ## Workspace
 
-The sidebar contains Dashboard, Motor setup, PID tuning, Live graphs, Calibration, Phase feedback and Diagnostics. Firmware programming and recovery utilities are available separately from the **Advanced tools** menu at the top of the window. Disconnect the controller before using those utilities.
+The sidebar contains Dashboard, Motor setup, PID tuning, Live graphs, Calibration, Phase feedback and Diagnostics.
 
 Use the mouse wheel or scrollbar to move through longer pages.
 
@@ -235,14 +235,8 @@ The Diagnostics page provides detailed controller status, native settings, fault
 | Motor will not enable | Check calibration, protection, fault status and EN configuration. |
 | Output state unknown | Use the independent hardware cutoff if needed; do not rely on the last displayed state. |
 
-## Advanced tools
+## Firmware installation
 
-Disconnect Studio from the controller and turn off motor power before opening the **Advanced tools** menu.
-
-**Firmware update and verification** helps you validate two matching full backups, open the installed HC32 ISP programming utility, locate the application HEX and verify an independent post-programming flash readback.
-
-**Create recovery HEX** combines a verified application image with the reserved regions from matching same-board backups. Both utilities work offline. Studio does not erase or program the controller; use the external ISP programmer for that.
-
-Follow the [firmware programming guide](../firmware/README.md) for the complete procedure. Keep your original flash backups private.
+Firmware is installed with an external HC32 ISP programmer. See the [firmware programming guide](../firmware/README.md) for the procedure. Keep original same-board flash backups private.
 
 [Project home](../README.md) · [Firmware](../firmware/README.md) · [Build instructions](../tools/factory_core/README.md)
