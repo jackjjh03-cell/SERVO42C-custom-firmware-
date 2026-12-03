@@ -342,11 +342,13 @@ class Studio:
         content.bind("<Configure>",lambda _:canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>",lambda e:canvas.itemconfigure(window,width=e.width))
         self.config_canvas=canvas;self.config_content=content
-        def wheel(event):
-            if tabs.select()==str(settings):
-                delta=-1 if getattr(event,"num",0)==4 else 1 if getattr(event,"num",0)==5 else -int(event.delta/120)
-                if delta:canvas.yview_scroll(delta,"units")
-        root.bind("<MouseWheel>",wheel,add="+");root.bind("<Button-4>",wheel,add="+");root.bind("<Button-5>",wheel,add="+")
+        # Route the wheel to the closest scrollable canvas under the mouse,
+        # including widgets embedded in a canvas window. Leave native
+        # text/tree scroll handling intact; comboboxes should not change motor
+        # parameters merely because the operator scrolls across them.
+        root.bind("<MouseWheel>",self.scroll_workspace,add="+")
+        root.bind("<Button-4>",self.scroll_workspace,add="+")
+        root.bind("<Button-5>",self.scroll_workspace,add="+")
         current_panel=ttk.LabelFrame(content,text="Motor current (Ma)",padding=(8,5))
         current_panel.pack(fill="x",pady=(0,7))
         self.motor_current_status=tk.StringVar(value="Settings load automatically when connected.")
@@ -1659,6 +1661,21 @@ class Studio:
             a=self.raw_angle*2*math.pi/16384
             self.encoder_dial.create_line(39,39,39+25*math.sin(a),39-25*math.cos(a),fill="#66bdf7",width=3)
         self.encoder_dial.create_oval(36,36,42,42,fill="#aebccd",outline="")
+
+    def scroll_workspace(self,event):
+        widget=event.widget
+        if isinstance(widget,(tk.Text,ttk.Treeview,tk.Listbox)):return None
+        delta=getattr(event,"delta",0)
+        number=getattr(event,"num",0)
+        direction=-1 if number==4 else 1 if number==5 else -max(1,abs(int(delta/120))) if delta>0 else max(1,abs(int(delta/120))) if delta<0 else 0
+        while widget is not None:
+            if isinstance(widget,tk.Canvas) and widget.cget("scrollregion"):
+                lo,hi=widget.yview()
+                if hi-lo<.999:
+                    if direction:widget.yview_scroll(direction*3,"units")
+                    return "break"
+            widget=getattr(widget,"master",None)
+        return None
 
     def show_linear_units(self):
         if self.display_unit.get() in ("Millimeters","Inches"):self.linear_units_frame.pack(side="left")
