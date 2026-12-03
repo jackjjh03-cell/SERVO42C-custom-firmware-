@@ -111,7 +111,7 @@ void render_telemetry(void){
         """uint32_t sysinfo_read(uint32_t index){
     extern volatile uint32_t studio_display_origin;
     extern volatile uint8_t studio_display_origin_ready;
-    if(index==0xe4u)return studio_display_origin_ready?0x5a455231u:0;
+    if(index==0xe4u)return studio_display_origin_ready?0x5a455231u:0x5a455230u;
     if(index==0xe5u)return studio_display_origin;""")
     replace(root,"factory/src/commands.c","        }else if(v<=3 && studio_inhibit",
         """        }else if(v==6 && studio_owned && LIVE->control_mode && !MOTION_MODE &&
@@ -122,7 +122,7 @@ void render_telemetry(void){
             studio_display_origin_ready=0;result=1;
         }else if(v<=3 && studio_inhibit""")
     replace(root,"tools/test_sysinfo.py","  assert value==want,(idx,payload.hex(),hex(want))",
-        """  if idx==0xe4:want=0x5a455231 if w.ram[syms['studio_display_origin_ready']-BASE] else 0
+        """  if idx==0xe4:want=0x5a455231 if w.ram[syms['studio_display_origin_ready']-BASE] else 0x5a455230
   if idx==0xe5:want=int.from_bytes(w.ram[syms['studio_display_origin']-BASE:syms['studio_display_origin']-BASE+4],'little')
   assert value==want,(idx,payload.hex(),hex(want))""")
     # The factory main and first-calibration menus already dispatch to
