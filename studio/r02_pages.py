@@ -255,14 +255,30 @@ class NativePages:
         ttk.Label(displaybar,text="Position units").pack(side="left")
         pick=ttk.Combobox(displaybar,textvariable=a.display_unit,values=units.UNITS,state="readonly",width=14)
         pick.pack(side="left",padx=4);pick.bind("<<ComboboxSelected>>",lambda _:(a.position.set(""),a.update_units()))
-        ttk.Label(displaybar,text="Travel / rev (mm)").pack(side="left",padx=(6,2))
-        ttk.Entry(displaybar,textvariable=a.travel_per_rev,width=9).pack(side="left")
-        ttk.Label(displaybar,text="Y scale").pack(side="left",padx=(10,2))
-        scaling=ttk.Combobox(displaybar,textvariable=a.graph_scale,values=("Auto","Include zero"),state="readonly",width=12)
+        self.graph_linear=ttk.Frame(displaybar)
+        ttk.Label(self.graph_linear,text="Travel / rev (mm)").pack(side="left",padx=(6,2))
+        ttk.Entry(self.graph_linear,textvariable=a.travel_per_rev,width=9).pack(side="left")
+        self.scale_label=ttk.Label(displaybar,text="Y scale")
+        self.scale_label.pack(side="left",padx=(10,2))
+        scaling=ttk.Combobox(displaybar,textvariable=a.graph_scale,values=native_graph.SCALE_MODES,state="readonly",width=15)
         scaling.pack(side="left",padx=3);scaling.bind("<<ComboboxSelected>>",lambda _:session.graph())
+        self.axis_bar=ttk.Frame(trace)
+        self.span_controls=ttk.Frame(self.axis_bar)
+        ttk.Label(self.span_controls,text="Minimum Y span (graph units)").pack(side="left",padx=3)
+        ttk.Entry(self.span_controls,textvariable=a.graph_span,width=10).pack(side="left")
+        self.range_controls=ttk.Frame(self.axis_bar)
+        for label,var in (("Y minimum",a.graph_lower),("Y maximum",a.graph_upper)):
+            ttk.Label(self.range_controls,text=label).pack(side="left",padx=3)
+            ttk.Entry(self.range_controls,textvariable=var,width=10).pack(side="left")
+        self.axis_apply=ttk.Button(self.axis_bar,text="Apply scale",command=session.graph)
+        self.axis_apply.pack(side="right",padx=3)
+        self.axis_before=None
+        self.axis_mode=None
+        self.axis_unit=None
         self.trace_caption=tk.StringVar(value="Waiting for samples")
         self.trace_stats=tk.StringVar(value="No samples in this window.")
-        ttk.Label(trace,textvariable=self.trace_caption,wraplength=680).pack(anchor="w",pady=4)
+        self.axis_before=ttk.Label(trace,textvariable=self.trace_caption,wraplength=680)
+        self.axis_before.pack(anchor="w",pady=4)
         self.trace_canvas=tk.Canvas(trace,background="#151a21",highlightthickness=0,height=300)
         self.trace_canvas.pack(fill="both",expand=True)
         self.trace_canvas.bind("<Configure>",lambda _:session.graph())
@@ -1034,6 +1050,24 @@ class NativePages:
         values.update(zip(("Kp raw","Ki raw","Kd raw"),self.recommendation))
         self.set_editor("UART",values)
         self.navigate("Motor setup");self.setup_tabs.select(3)
+    def update_graph_controls(self):
+        a=self.a
+        linear=a.display_unit.get() in ("Millimeters","Inches")
+        if linear!=self.axis_unit:
+            self.axis_unit=linear
+            if linear:self.graph_linear.pack(side="left",before=self.scale_label)
+            else:self.graph_linear.pack_forget()
+        mode=a.graph_scale.get()
+        if mode!=self.axis_mode:
+            self.axis_mode=mode
+            self.span_controls.pack_forget();self.range_controls.pack_forget()
+            if mode=="Minimum span":
+                self.span_controls.pack(side="left")
+                self.axis_bar.pack(fill="x",pady=3,before=self.axis_before)
+            elif mode=="Manual range":
+                self.range_controls.pack(side="left")
+                self.axis_bar.pack(fill="x",pady=3,before=self.axis_before)
+            else:self.axis_bar.pack_forget()
     def close(self):
         if self.current_cal_window is not None and self.current_cal_window.winfo_exists():self.current_cal_window.destroy()
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
