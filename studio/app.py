@@ -292,8 +292,11 @@ class Studio:
         ttk.Label(unit_bar,text="Position units").pack(side="left")
         unit_menu=ttk.Combobox(unit_bar,textvariable=self.display_unit,values=units.UNITS,state="readonly",width=14)
         unit_menu.pack(side="left",padx=4);unit_menu.bind("<<ComboboxSelected>>",lambda _:(self.position.set(""),self.update_units()))
-        ttk.Label(unit_bar,text="Travel per motor rev (mm)").pack(side="left",padx=4)
-        ttk.Entry(unit_bar,textvariable=self.travel_per_rev,width=10).pack(side="left")
+        self.linear_units_frame=ttk.Frame(unit_bar)
+        ttk.Label(self.linear_units_frame,text="Travel per motor rev (mm)").pack(side="left",padx=4)
+        ttk.Entry(self.linear_units_frame,textvariable=self.travel_per_rev,width=10).pack(side="left")
+        self.display_unit.trace_add("write",lambda *_:self.show_linear_units())
+        self.show_linear_units()
         self.travel_per_rev.trace_add("write",lambda *_:self.update_units())
         self.unit_text=tk.StringVar(value="Monitor units are independent of motion inputs. CSV uses counts.")
 
@@ -301,6 +304,9 @@ class Studio:
         self.graph_view=tk.StringVar(value=prefs["graph_view"] if prefs["graph_view"] in native_graph.VIEWS else "Drive demand")
         self.graph_range=tk.StringVar(value=prefs["graph_range"])
         self.graph_scale=tk.StringVar(value=prefs["graph_scale"])
+        self.graph_span=tk.StringVar(value="1")
+        self.graph_lower=tk.StringVar(value="-1");self.graph_upper=tk.StringVar(value="1")
+        self.graph_scale_context=None
         self.graph_paused=tk.BooleanVar(value=False);self.frozen_history=[]
         for var,options in ((self.graph_view,native_graph.VIEWS),(self.graph_range,preferences.RANGES)):
             picker=ttk.Combobox(graph_bar,textvariable=var,values=options,state="readonly",width=16)
@@ -1653,6 +1659,10 @@ class Studio:
             a=self.raw_angle*2*math.pi/16384
             self.encoder_dial.create_line(39,39,39+25*math.sin(a),39-25*math.cos(a),fill="#66bdf7",width=3)
         self.encoder_dial.create_oval(36,36,42,42,fill="#aebccd",outline="")
+
+    def show_linear_units(self):
+        if self.display_unit.get() in ("Millimeters","Inches"):self.linear_units_frame.pack(side="left")
+        else:self.linear_units_frame.pack_forget()
 
     def update_units(self):
         if self.native is not None:self.native.units();self.native.graph();return
