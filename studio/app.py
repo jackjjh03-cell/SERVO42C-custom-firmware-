@@ -649,8 +649,9 @@ class Studio:
         self.mode_picker.configure(values=("OPEN","FOC","UART"),state="disabled")
         self.mode_choice.set("FOC")
         self.save_mode_button.pack_forget()
-        self.apply_mode_button.configure(text="Switch mode",state="disabled")
-        self.dashboard_enable.configure(text="Enable motor",state="disabled")
+        self.apply_mode_button.configure(text="Apply mode",state="disabled")
+        self.dashboard_enable.configure(text="Enable",style="Enable.TButton",state="disabled")
+        self.dashboard_stop.configure(text="Stop motion",state="disabled")
         self.dashboard_ack.configure(state="disabled")
         self.increment_row.pack_forget()
         for panel in self.motion_panels.values():panel.grid_remove()
@@ -1509,7 +1510,7 @@ class Studio:
             except Exception as exc:
                 self.log_ui_exception(type(exc),exc,exc.__traceback__)
             finally:
-                self.root.after(50,self.pump)
+                self.root.after(20,self.pump)
             return
         if self.future is not None and self.future.done():
             failed = False
