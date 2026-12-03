@@ -178,7 +178,7 @@ class NativeDashboard:
         self.client=None;self.future=None;self.kind=None
         self.live=None;self.cached=None;self.full={};self.last_error=""
         self.disable_pending=False;self.close_pending=False;self.reopen=False;self.exit_app=False
-        self.next_poll=0;self.failures=0
+        self.next_poll=0;self.failures=0;self.initial_read_only=True;self.initial_connection_error=None
         self.previous=None;self.position=None;self.speed=None
         self.history=deque(maxlen=2400);self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
@@ -229,6 +229,8 @@ class NativeDashboard:
         self.pages.navigate("Dashboard");self.controls()
         a.native_report_button.pack(side="left",padx=4);a.native_save_button.pack(side="left",padx=4)
         a.connection_text.set("CONNECTING")
+        a.connect_button.configure(text="Connecting…",state="disabled")
+        self.initial_read_only=True;self.initial_connection_error=None;self.failures=0
         a.graph_picker.configure(values=native_graph.VIEWS)
         if a.graph_view.get() not in native_graph.VIEWS:a.graph_view.set("Drive demand" if a.graph_view.get()=="Load" else "Position")
         a.demand_label.configure(text="Drive demand")
@@ -567,6 +569,7 @@ class NativeDashboard:
             self.cal_busy=True;self.pages.knots=[];self.pages.draw_knots();self.live=None;self.previous=None;self.position=self.speed=None;self.origin=self.target=None
             self.failures=0;self.next_poll=time.monotonic()+.4
             ext=result['extension'];a.connection_text.set('CALIBRATING');a.setup_state.set('Native calibration in progress')
+            a.connect_button.configure(text='Connected',state='disabled')
             a.workspace_status.set("Calibrating: {}/400".format(ext["cal_progress"]))
             a.setup_detail.set('Sweep {}/400; gate bits {}. Disable cancels before commit; independent stop remains essential.'.format(ext['cal_progress'],ext['gates']))
             self.pages.cal_info.set(a.setup_detail.get());self.pages.cal_progress.set(ext['cal_progress']);self.controls();self.units();self.graph();return
@@ -620,6 +623,7 @@ class NativeDashboard:
             self.timing.observe(result["pulse_stamp"],data[28],*self.velocity)
         else:self.timing.end_segment()
         a.connection_text.set("CONNECTED" if result.get("verified") else "CONNECTED · READ ONLY")
+        a.connect_button.configure(text="Connected",state="disabled")
         if result.get("warnings"):
             self.last_error="; ".join(result["warnings"])
             a.message.set("Connected; optional readback unavailable: "+result["warnings"][0])
@@ -697,6 +701,7 @@ class NativeDashboard:
         self.timing.clear();self.pages.planner.clear_confirmed_timing()
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
         a.connection_text.set("SERIAL LINK UNKNOWN");a.setup_state.set("Controller state unknown")
+        a.connect_button.configure(text="Reconnect",state="disabled" if self.close_pending else "normal")
         self.hold_active=False
         a.setup_detail.set("Use independent stop if necessary. "+str(exc))
         a.telemetry_text.set("No valid current snapshot.")
@@ -712,6 +717,7 @@ class NativeDashboard:
     def disable(self):
         if self.client is None or self.close_pending:
             self.app.message.set("No active R02 serial session. Use independent hardware stop.");return
+        self.initial_read_only=False
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
         self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.disable_pending=True
         self.controls()
@@ -722,6 +728,7 @@ class NativeDashboard:
             self.app.message.set("Already connected to native R02.");return
         if self.client is not None and self.future is None and not self.close_pending and not self.disable_pending and self.cached is None:
             self.cancel.clear();self.failures=0
+            self.app.connection_text.set("CONNECTING");self.app.connect_button.configure(text="Connecting…",state="disabled")
             self.schedule("open",self.read_initial);return
         # Reconnect uses the same confirmed shutdown path as disconnect;
         # it cannot skip a pending Disable or silently close an owned session.
@@ -746,7 +753,7 @@ class NativeDashboard:
         if self.client is not None:
             if stop_first:
                 if not messagebox.askyesno("Disconnect R02","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
-            elif self.live is None or self.live["data"][24]:
+            elif (self.live is None or self.live["data"][24]) and not (self.cached is None and self.initial_read_only):
                 if not messagebox.askyesno("Disconnect R02","Standalone motor operation may continue. Disconnect without taking control?",parent=self.app.root):return
         # Tk confirmation dialogs run a nested event loop. An in-flight
         # action can acquire ownership or start motion while the dialog is
@@ -820,6 +827,15 @@ class NativeDashboard:
                 if kind=="close":
                     self.finish();return
                 if kind=="open":self.app.message.set(connection_hint(str(exc))+" Initial connection failed; copy report in Diagnostics.")
+                # Opening a nonexistent/busy port never established a session.
+                # Release the UI immediately. For an open handle, allow the
+                # existing bounded read retries (startup/calibration may take
+                # time), then close only a never-controlled, read-only session.
+                if not self.close_pending and self.cached is None and self.initial_read_only and not self.disable_pending and (
+                        (kind=="open" and self.client is None) or (kind in ("open","poll") and self.failures>=3)):
+                    self.initial_connection_error=connection_hint(str(exc))+" Select a port and try again."
+                    self.close_pending=True;self.reopen=False
+                    self.app.connect_button.configure(text="Connecting…",state="disabled")
                 if kind=="disable" and self.close_pending:
                     # A broken cable or powered-off board cannot acknowledge.
                     # Do not trap the operator in an unusable COM session.
@@ -894,7 +910,10 @@ class NativeDashboard:
         a.save_mode_button.pack(side="left",padx=4,after=a.apply_mode_button)
         a.increment_picker.configure(values=("Hold","1","5","10","25","50","100","200"))
         a.native_report_button.pack_forget();a.native_save_button.pack_forget()
-        a.on_disconnected(None);a.native_disconnected_ui();a.message.set("Disconnected; motor state not inferred.")
+        a.on_disconnected(None);a.native_disconnected_ui()
+        if self.initial_connection_error:
+            a.port.set("");a.message.set(self.initial_connection_error)
+        else:a.message.set("Disconnected; motor state not inferred.")
         if self.exit_app:a.close()
     def graph(self):
         a=self.app
