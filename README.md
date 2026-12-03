@@ -14,7 +14,7 @@ OpenSERVO42C is custom firmware and a desktop application for the MKS SERVO42C c
 - Onboard and PC-controlled encoder calibration, validated same-assembly calibration backup and restore, synchronized position zero and live raw/calibrated encoder readings.
 - Stationary EN Hold retained on confirmed serial disconnect; local UART Disable does not release an idle motor.
 - Performance testing with the existing PID gains, shared motor controls and optional stall acknowledgement.
-- Live graph overview, resizable graph windows, adjustable scaling, electrical feedback, CSV export and diagnostic reports.
+- Fast capability-negotiated UART telemetry, live graph overview, resizable graph windows, adjustable scaling, electrical feedback, CSV export and diagnostic reports.
 
 ## Hardware
 

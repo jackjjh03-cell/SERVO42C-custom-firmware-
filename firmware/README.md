@@ -46,6 +46,8 @@ The OLED and Studio share a volatile position reference, initialized after valid
 
 Raw encoder diagnostics expose the last valid sample already acquired by the control path, without initiating additional SPI reads.
 
+The MON1 read-only telemetry extension groups existing diagnostics into normal four-byte UART replies. It preserves all scalar selectors and returns an overflow sentinel if a value cannot fit exactly; Studio then reads the original field. This reduces host requests and UART interrupts without requesting additional encoder or ADC conversions. The motor-control loops and flash boundaries remain unchanged.
+
 ## Calibration archives
 
 Studio can restore a checked archive for the same motor, controller, encoder and magnet alignment with matching geometry and compatible firmware. Output must remain inhibited. The controller stages all 200 knots in RAM, validates the complete sequence and regenerates the original lookup table after explicit commit. Studio verifies the staged records before commit and reads the committed records back afterward. Keep a separate backup. A cancelled transfer before commit leaves the stored calibration unchanged; interrupted flash programming may invalidate calibration and require an onboard sweep. Do not remove power during programming.

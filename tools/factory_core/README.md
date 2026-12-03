@@ -23,7 +23,7 @@ The workflow:
 7. Compares the compiled current and position interrupt routines with the stock reference.
 8. Runs the Studio regression tests on Linux and Windows.
 
-The sine lookup table is stored as packed two-bit second differences for one quarter of the waveform and expanded into RAM at startup. The reconstructed table retains every original value. The compact settings transfer preserves the original record fields, access widths and reserved bytes. This makes space for validated calibration staging and commitment without changing the application boundary. Memory reports are included in the build output; consult BUILD.json for the current remaining space.
+The sine lookup table is stored as packed two-bit second differences for one quarter of the waveform and expanded into RAM at startup. The reconstructed table retains every original value. The compact settings transfer and constant blank-record defaults preserve the original record fields, access widths, default values and reserved bytes. This makes space for validated calibration staging and commitment without changing the application boundary. Memory reports are included in the build output; consult BUILD.json for the current remaining space.
 
 ## Build outputs
 
