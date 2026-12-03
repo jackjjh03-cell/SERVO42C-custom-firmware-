@@ -293,12 +293,14 @@ class MotionPlanner:
         self.a.rate.set(str(self.native_rate.get()))
         self.pages.curve.set(self.native_curve.get());self.pages.ramp.set(str(self.native_ramp.get()))
         self.pages.decel.set(self.native_decel.get() if self.requires_independent() else "Same")
+        self.pages.increment_unit.set("Degrees")
+        self.pages.increment_units_changed()
+        self.pages.increment_custom.set(True)
         self.pages.jog_distance.set(str(self.native_distance.get()))
-        self.pages.jog_kind.set("Planned distance")
         if self.pages.s.live["data"][0]==2 and self.a.mode_choice.get()=="UART":
-            self.pages.s.motion_choice.set("Jog")
-            self.a.message.set("Planned jog applied. Hold motor if released, then use Forward or Reverse. No command sent.")
-        else:self.a.message.set("Planned jog saved in Dashboard controls. Explicitly select UART before moving. No command sent.")
+            self.pages.s.motion_choice.set("Increment")
+            self.a.message.set("Increment applied. Enable the motor if released, then use a direction button. No command sent.")
+        else:self.a.message.set("Increment saved in Dashboard controls. Select UART before moving. No command sent.")
         self.pages.hide_planner()
         self.pages.s.controls()
     def export(self):
