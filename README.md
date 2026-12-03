@@ -1,64 +1,62 @@
 # OpenSERVO42C
 
-Custom firmware and desktop software for the MKS SERVO42C closed-loop stepper driver. OpenSERVO42C extends the original firmware with PC-based configuration, motion control, tuning and monitoring while retaining its factory control and encoder calibration routines.
+OpenSERVO42C is custom firmware and desktop software for the MKS SERVO42C closed-loop stepper motor driver. It adds serial motor control, configuration, PID tuning and live monitoring while retaining the original motor-control and encoder calibration routines.
 
-## Downloads and quick start
+OpenSERVO42C Studio brings these features together in a single desktop application, allowing the controller to be configured and operated without navigating the onboard menu.
 
-| Download / guide | What you need |
+## Downloads
+
+| Download | Description |
 | --- | --- |
-| **[Firmware HEX](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/raw/refs/heads/main/firmware/OpenSERVO42C-application.hex)** | Application image for UART ISP programming |
-| **[Firmware + Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml)** | Matching firmware, Python application and user guides. Open the latest successful run and download its OpenSERVO42C-matched artifact. |
-| [Firmware installation](firmware/README.md) | BOOT0, compatible hardware, flash layout and backup precautions |
-| [Studio user guide](studio/README.md) | Setup, controls, configuration, calibration and tuning |
-| [Commissioning checklist](docs/factory-candidate-validation.md) | Ordered checks for the first bench test |
-| [Build information](firmware/BUILD.json) | Exact source revision, checksums and memory use |
+| [OpenSERVO42C firmware](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/raw/refs/heads/main/firmware/OpenSERVO42C-application.hex) | Ready-to-flash HEX file |
+| [OpenSERVO42C Studio](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) | Desktop application with matching firmware and documentation |
 
-The matching package is a Python source distribution, not an installer. Extract it before launching Studio; on Windows install Python with Tcl/Tk support, run `setup_studio.cmd`, then open `Start Studio.vbs`. Windows 7 requires Python 3.8. Linux instructions are in the Studio guide. GitHub may require sign-in to download workflow artifacts. The package includes a SHA-256 inventory.
+For Studio, open the latest successful build and download the `OpenSERVO42C-matched` archive under **Artifacts**. GitHub may require you to sign in.
+
+[Flashing instructions](firmware/README.md) · [Studio user guide](studio/README.md)
 
 ## OpenSERVO42C Studio
 
 ![OpenSERVO42C Studio dashboard with motor controls, live encoder feedback and position graph](docs/assets/studio-dashboard.png)
 
-*Actual Studio dashboard with simulated telemetry and an example position trace, not a physical hardware test.*
+*Studio dashboard displaying example telemetry.*
 
 ## Features
 
-- OPEN, FOC and UART modes, with UART monitoring and configuration in all three.
-- External STEP/DIR, incremental and absolute moves, hold-to-jog, continuous rotation and independent acceleration/deceleration profiles.
-- PC-based motion planning, reusable motion presets and named motor-configuration profiles.
-- Automatic and manual PID tuning, response graphs and performance tests.
-- Encoder calibration, same-assembly calibration archive backup and restoration, shared zero and live encoder readback.
-- Confirmed stationary EN Hold on disconnect; separate Stop motion and Disable output controls.
-- Grouped UART telemetry, live graphs, CSV export, fault information and diagnostic reports.
+- **Motor control:** OPEN, FOC and UART modes, with serial configuration and monitoring available in all three.
+- **Motion:** Incremental and absolute positioning, continuous rotation, hold-to-jog, and constant-speed, trapezoidal and S-curve profiles with independent acceleration and deceleration.
+- **Configuration:** Separate settings for each operating mode, with reusable motor and motion profiles saved on the PC.
+- **PID tuning:** Automatic tuning, manual gain adjustment, response graphs and motor performance tests.
+- **Encoder calibration:** Onboard and PC-controlled calibration, calibration backup and restoration for the same motor assembly, live encoder position and synchronized position zero.
+- **Motor hold:** Stationary position hold when disconnecting with EN set to Hold, with separate controls for stopping motion and disabling output.
+- **Live monitoring:** High-speed UART telemetry, configurable graphs, CSV export, fault information and diagnostic reports.
 
-## Hardware and setup
+## Hardware compatibility
 
-The firmware targets the original SERVO42C with the HC32L130F8UA MCU and MT6816 magnetic encoder. Check the controller revision before programming; other models and revisions are not interchangeable. See the [hardware reference](docs/hardware.md).
+OpenSERVO42C is intended for the original MKS SERVO42C with the HC32L130F8UA microcontroller and MT6816 magnetic encoder. Check your board revision before flashing; other SERVO models are not interchangeable.
 
-1. Preserve a full same-board backup and program only the application region using the UART ISP bootloader.
-2. Complete the onboard encoder calibration if necessary.
-3. Connect a 3.3 V logic USB-to-UART adapter with common ground and crossed TX/RX.
-4. Open Studio and select the serial port, baud rate and address (normally 115200 and E0). Click **Connect controller**; connection is read-only.
-5. Use the commissioning checklist with a secured, unloaded motor, appropriate current-limited supply and independent hardware power cutoff.
+A 3.3 V USB-to-UART adapter is required for serial communication. See the [hardware reference](docs/hardware.md) for additional information.
 
-The firmware is experimental. Automated build and model verification do not replace physical controller testing.
+## Getting started
 
-## Repository layout
+1. Follow the [flashing instructions](firmware/README.md) to back up the controller and install the firmware without overwriting its reserved flash regions.
+2. Complete the onboard encoder calibration if required.
+3. Extract the Studio archive. On Windows, install Python with Tcl/Tk support, run `setup_studio.cmd` and open `Start Studio.vbs`.
+4. Connect the USB-to-UART adapter using a common ground and crossed TX/RX connections.
+5. Select the serial port, baud rate and address in Studio (normally 115200 baud and E0), then click **Connect controller**.
 
-| Folder | Contents |
-| --- | --- |
-| [firmware](firmware/) | Ready-to-flash HEX, build manifest and installation guide |
-| [studio](studio/) | Desktop application and its user guide |
-| [docs](docs/) | Hardware reference, commissioning procedure and dashboard preview |
-| [tools](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/main/tools) | Studio runtime support and backup inspection |
-| [development](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/main/development) | Build scripts, regression tests and internal implementation notes |
+Studio supports Windows and Linux. Use Python 3.8 on Windows 7. See the [Studio user guide](studio/README.md) for Linux setup and detailed operating instructions.
 
-## Development and support
+Connecting Studio does not enable the motor. Secure the motor before enabling output and keep an independent means of disconnecting motor power.
 
-The [developer guide](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/main/development) and [build instructions](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/blob/main/development/firmware/README.md) describe the pinned original source and verification workflow. Generated C source, linker map and detailed test logs are available in the separate factory-core artifact of successful builds. The main user package contains only runtime files, firmware and user documentation.
+**Note:** The firmware is experimental; physical hardware validation is still pending.
 
-Report bugs or request features in [Issues](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues). Include the firmware build revision, controller revision, reproduction steps and a Studio diagnostic report if available. Keep full controller backups private.
+## Support
+
+If you encounter a problem, open an [issue](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/issues) with your controller revision, firmware version and a Studio diagnostic report if available.
+
+The [firmware folder](firmware/) contains the current HEX and [build information](firmware/BUILD.json). Source and build details are available in the [development directory](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/tree/main/development).
 
 ## License
 
-Released under the [MIT License](LICENSE). The project uses the [OpenSERVO42C factory firmware reconstruction](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation); see [NOTICE](NOTICE.md) for attribution. OpenSERVO42C is independent and is not affiliated with Makerbase.
+Released under the [MIT License](LICENSE). Based on the [OpenSERVO42C factory firmware reconstruction](https://github.com/jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation); see [NOTICE](NOTICE.md) for attribution. OpenSERVO42C is independent and is not affiliated with Makerbase.
