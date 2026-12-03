@@ -585,7 +585,11 @@ class NativeDashboard:
             if kind=="Mode":
                 value,note=value
                 result["mode_hold_note"]=note
-                if not result.get("verified") or result.get("warnings") or (note.endswith("hold confirmed.") and not uart_hold_state(result,True)):
+                d=result.get("data",{});ext=result.get("extension") or {}
+                held=note.endswith("hold confirmed.")
+                disabled=(result.get("verified") and result.get("owner")==1 and result.get("inhibit")==1
+                          and d.get(24)==d.get(25)==d.get(31)==0 and ext.get("gates")==0)
+                if not result.get("verified") or result.get("warnings") or not (uart_hold_state(result,True) if held else disabled):
                     self.client.stop_disable()
                     result=confirm_shutdown(self.client,read_snapshot(self.client,full=True))
                     result["mode_hold_note"]="Mode selected; output inhibited because final hold readback was not confirmed."
@@ -1147,7 +1151,7 @@ class NativeDashboard:
                 # Attempt one inhibit for an owned motion/enable failure;
                 # do not retry the original command or disturb read-only
                 # standalone operation. A failed Disable is not retried.
-                was_owned=bool(self.cached and self.cached.get("owner")==1)
+                was_owned=kind=="Mode" or bool(self.cached and self.cached.get("owner")==1)
                 # A finite jog may still be running when a subsequent
                 # read fails. Unlike continuous velocity it has no lease.
                 # An owned active motion or calibration gets one inhibit,

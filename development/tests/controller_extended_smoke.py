@@ -355,6 +355,12 @@ def main():
         before=list(c.writes);a.position.set("45");a.native.absolute_move()
         wait(lambda:a.native.kind=="Move" and a.native.future is None)
         assert c.writes==before and a.native.target==8192
+        # A multi-turn coordinate from +45 degrees must use one bounded FD,
+        # not the old one-revolution restriction or an unintended extra move.
+        a.position.set("765");a.native.absolute_move()
+        wait(lambda:a.native.kind=="Move" and a.native.future is None)
+        assert c.writes[-1]==(0xfd,[131,0,0,25,0])
+        assert a.native.target==139264
         a.native.motion_choice.set("Velocity (continuous rotation)");a.choose_mode();root.update()
         a.native.disable()
         wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
