@@ -94,6 +94,23 @@ def main():
         assert not c.writes
         a.native.graph()
         assert a.graph.trace_view is not None
+        # Both graph surfaces use the same range and don't expose travel
+        # conversion unless a linear display unit is selected.
+        a.native.pages.navigate("Response trace");root.update()
+        a.graph_scale.set("Minimum span");a.graph_span.set(".01");a.native.graph();root.update()
+        assert a.native.pages.span_controls.winfo_ismapped()
+        assert not a.native.pages.graph_linear.winfo_manager()
+        lo,hi=a.native.pages.trace_canvas.trace_view[-2:]
+        assert hi-lo>=.01-1e-12
+        a.graph_scale.set("Manual range");a.graph_lower.set("0");a.graph_upper.set("2")
+        a.native.graph();root.update()
+        assert a.native.pages.range_controls.winfo_ismapped()
+        assert a.native.pages.trace_canvas.trace_view[-2:]==(0,2)
+        a.travel_per_rev.set("8");a.display_unit.set("Millimeters");a.update_units();root.update()
+        assert a.graph_scale.get()=="Auto" and a.native.pages.graph_linear.winfo_ismapped()
+        a.display_unit.set("Revolutions");a.update_units();root.update()
+        assert not a.native.pages.graph_linear.winfo_manager()
+        a.native.pages.navigate("Dashboard");root.update()
         # Actual FOC mode: no UART jog panel or direction controls.
         assert not a.native.motion_selector.winfo_manager()
         assert not a.dashboard_forward.winfo_manager() and not a.dashboard_reverse.winfo_manager()
