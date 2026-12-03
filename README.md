@@ -11,7 +11,8 @@ OpenSERVO42C is custom firmware and a desktop application for the MKS SERVO42C c
 - PC-based motion planning and reusable motion presets.
 - Separate motor settings and named profiles for OPEN, FOC and UART.
 - Quick and thorough automatic PID tuning with response comparisons and manual gain adjustment.
-- Onboard and PC-controlled encoder calibration.
+- Onboard and PC-controlled encoder calibration, synchronized position zero and live raw/calibrated encoder readings.
+- Performance testing with the existing PID gains, shared motor controls and optional stall acknowledgement.
 - Live graph overview, resizable graph windows, adjustable scaling, electrical feedback, CSV export and diagnostic reports.
 
 ## Hardware
