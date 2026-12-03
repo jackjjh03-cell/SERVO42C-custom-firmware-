@@ -70,7 +70,7 @@ class TestModes(unittest.TestCase):
             self.assertEqual(c.data[0],1)
             self.assertFalse(any(isinstance(x,tuple) for x in c.calls))
             path.unlink()
-            library={mode:{} for mode in m.MODES}
+            library=m.load_library(path)
             m.save_library(path,library)
             newer=m.copy_library(library);newer["UART"]["Fast"]=values
             m.save_library(path,newer,expected=library)
