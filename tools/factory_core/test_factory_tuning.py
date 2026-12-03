@@ -35,6 +35,14 @@ class Tuning(unittest.TestCase):
         self.assertEqual(r["trials"][-1]["gains"],r["recommended"]["gains"])
         self.assertEqual(c.gains,c.saved);self.assertFalse(c.enabled or c.active)
         self.assertEqual(r["context"],tuning_context(c.report()))
+    def test_quick_trials_bound_and_restore(self):
+        c=Fake();r=run_trials(c,"Balanced",threading.Event(),response,depth="Quick")
+        self.assertLessEqual(len(r["trials"]),5)
+        self.assertTrue(all(t["gains"][1:]==c.saved[1:] for t in r["trials"]))
+        self.assertEqual(r["recommended"]["gains"],(1842,1,1638))
+        self.assertEqual(c.gains,c.saved)
+        self.assertFalse(c.enabled or c.active)
+        with self.assertRaises(ValueError):run_trials(c,"Balanced",threading.Event(),response,depth="invalid")
     def test_independent_candidates_and_zero_terms(self):
         base=(1638,1,1638)
         for item in candidates(base)[1:]:
