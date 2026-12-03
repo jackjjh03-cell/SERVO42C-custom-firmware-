@@ -5,6 +5,7 @@ import time, pathlib,sys,tempfile
 from threading import Event
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from studio.app import Studio
+from studio import r02_mode_profiles as modes
 from tools.factory_core.factory_studio import FactoryClient
 from test_studio_r02_extensions import Client
 class Port:
@@ -87,8 +88,8 @@ def main():
         pages=a.native.pages
         assert pages.factory_readback[11].cget("text")=="25"
         assert pages.factory_readback[19].cget("text")=="65535"
-        assert all(not v.get() for v in pages.mode_vars["FOC"].values())
-        assert all(not v.get() for v in pages.mode_vars["OPEN"].values())
+        assert pages.mode_draft("FOC")==modes.factory_defaults()
+        assert pages.mode_draft("OPEN")==modes.factory_defaults()
         pages.navigate("Motor setup");pages.setup_tabs.select(3);root.update()
         pages.mode_vars["UART"]["Kp raw"].set("2000")
         assert pages.setup_tabs.tab(3,"text")=="UART *"
@@ -110,23 +111,25 @@ def main():
         pages.undo_button.invoke()
         assert pages.mode_vars["UART"]["Kp raw"].get()=="2100"
         pages.setup_tabs.select(2);root.update()
+        pages.mode_vars["FOC"]["Kp raw"].set("1700")
         pages.defaults_button.invoke()
         assert pages.mode_vars["FOC"]["Kp raw"].get()=="1638"
-        pages.undo_button.invoke()
-        assert all(not v.get() for v in pages.mode_vars["FOC"].values())
+        pages.undo_button.invoke();assert pages.mode_vars["FOC"]["Kp raw"].get()=="1700"
+        pages.redo_button.invoke()
+        assert pages.mode_draft("FOC")==modes.factory_defaults()
         pages.setup_tabs.select(3);root.update()
         pages.redo_button.invoke()
         assert pages.mode_vars["UART"]["Kp raw"].get()=="1638"
-        assert all(not v.get() for v in pages.mode_vars["FOC"].values())
+        assert pages.mode_draft("FOC")==modes.factory_defaults()
         # The shared footer targets the selected view, including OPEN.
         untouched_uart=pages.editor_values("UART")
         untouched_foc=pages.editor_values("FOC")
         pages.setup_tabs.select(1);root.update()
         assert pages.defaults_button.cget("text")=="Restore OPEN defaults"
+        pages.mode_vars["OPEN"]["Kp raw"].set("1700")
         pages.defaults_button.invoke()
         assert pages.mode_vars["OPEN"]["Kp raw"].get()=="1638"
-        pages.undo_button.invoke()
-        assert all(not v.get() for v in pages.mode_vars["OPEN"].values())
+        pages.undo_button.invoke();assert pages.mode_vars["OPEN"]["Kp raw"].get()=="1700"
         pages.redo_button.invoke()
         assert pages.mode_vars["OPEN"]["Kp raw"].get()=="1638"
         assert pages.editor_values("UART")==untouched_uart
@@ -231,7 +234,8 @@ def main():
         a.dashboard_scroll.yview_moveto(0)
         root.geometry("1100x780");root.update()
         a.native.pages.navigate("Response trace");root.update()
-        a.graph_view.set("Current feedback");a.graph_scale.set("Include zero");a.native.graph()
+        pages.graph_tabs.select(list(pages.graph_options).index("Current feedback"));root.update()
+        pages.graph_options["Current feedback"]["scale"].set("Include zero");a.native.graph()
         assert "min" in a.native.pages.trace_stats.get()
         assert a.native.pages.trace_canvas.trace_view is not None
         a.native.pages.navigate("Dashboard")
@@ -386,8 +390,10 @@ def main():
         # an in-flight start finishes. Renewal must cease after release.
         a.native.motion_choice.set("Hold-to-jog");a.choose_mode()
         for direction in (1,-1):
+            root.update();before_geometry=(a.dashboard_motion.winfo_height(),a.dashboard_forward.winfo_width(),a.dashboard_forward.winfo_rooty())
             assert a.native.hold_press(direction)=="break"
             wait(lambda:a.native.velocity is not None and a.native.future is None)
+            root.update();assert (a.dashboard_motion.winfo_height(),a.dashboard_forward.winfo_width(),a.dashboard_forward.winfo_rooty())==before_geometry
             assert a.native.hold_release()=="break"
             wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
             assert c.gates==3 and not c.inhibited and not c.motion
