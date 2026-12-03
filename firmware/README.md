@@ -23,7 +23,7 @@ Use a compatible HC32 ISP programmer, such as the HDSC/XHSC programming utility.
 
 **Do not mass erase the chip.** The HEX does not contain board identity or encoder calibration data. If a previous firmware used a different flash layout, restore the original same-board backup before installing OpenSERVO42C.
 
-Studio's Firmware update workflow helps check backups, locate the programmer, select the application image and verify a post-programming readback. Programming itself is performed by the external ISP utility. The recovery image tool can combine the application with verified backups from the same board.
+With Studio disconnected and motor power off, open **Advanced tools > Firmware update and verification** to check backups, locate the programmer, select the application image and verify a post-programming readback. Programming itself is performed by the external ISP utility. **Advanced tools > Create recovery HEX** combines the application with verified backups from the same board.
 
 ## Operating modes
 
