@@ -21,13 +21,20 @@ def apply(root):
     assert expected==original
     digest=hashlib.sha256(struct.pack('<1280h',*original)).hexdigest()
     print('Exact factory sine table SHA256:',digest)
-    rows=',\n'.join('    '+','.join(str(x) for x in q[i:i+12]) for i in range(0,257,12))
-    file.write_text(s[:m.start()]+'''static const int16_t sine_quarter[257] = {\n'''+rows+'''\n};
+    # Exact first differences fit in one byte, so retain the complete
+    # factory waveform with 258 fewer bytes of constant storage.
+    delta=[b-a for a,b in zip(q,q[1:])]
+    assert q[0]==0 and len(delta)==256 and all(0<=d<=255 for d in delta)
+    rows=',\n'.join('    '+','.join(str(x) for x in delta[i:i+16]) for i in range(0,256,16))
+    file.write_text(s[:m.start()]+'''static const uint8_t sine_delta[256] = {\n'''+rows+'''\n};
 _Alignas(4) __attribute__((section(".sine_ram"))) int16_t sine_q14[1280];
 __attribute__((used,noinline)) void initialize_sine_table(void){
-    for(unsigned i=0;i<1280;i++){
+    sine_q14[0]=0;
+    for(unsigned i=1;i<=256;i++)
+        sine_q14[i]=sine_q14[i-1]+sine_delta[i-1];
+    for(unsigned i=257;i<1280;i++){
         unsigned index=i&255u;
-        int16_t v=sine_quarter[(i&256u)?256u-index:index];
+        int16_t v=sine_q14[(i&256u)?256u-index:index];
         sine_q14[i]=(i&512u)?-v:v;
     }
 }
