@@ -157,6 +157,81 @@ class ControllerTests(unittest.TestCase):
         for selector in (34,35,36,37):
             self.assertEqual(sum(frame[1:3]==bytes((0x8d,selector)) for frame in p.writes),1)
         self.assertEqual(sum(frame[1]==0x30 for frame in p.writes),1)
+    def test_grouped_wire_monitor_reduces_traffic_and_retains_guard(self):
+        from unittest.mock import patch
+        from tools.factory_core import factory_studio as transport
+        from studio.controller_dashboard import MONITOR_GROUPS
+        from studio.controller_native import MONITOR_SIGNATURE,SIGNATURE
+
+        class Clock:
+            now=0.
+            def monotonic(self):return self.now
+            def sleep(self,seconds):self.now+=seconds
+
+        class Port:
+            timeout=.5
+            baudrate=115200
+            def __init__(self,clock):
+                self.clock=clock;self.rx=b"";self.frames=[];self.last_reply=None
+                self.corrupt=None;self.overflow=False
+            def reset_input_buffer(self):self.rx=b""
+            def scalar(self,i):
+                return {0:2,2:0xe0,3:16,6:2,7:1,11:25,19:65535,24:1,31:1,
+                        35:1,36:1,37:1,42:0x12345678 if self.overflow else 2048,43:2051,
+                        0xfe:0x4f533432,0xfd:0x00010004,0xed:SIGNATURE,
+                        0xcf:MONITOR_SIGNATURE,0xfb:1,0xf6:3,0xe4:0x5a455233,
+                        0xe5:123,0xe3:0x10001}.get(i,0)
+            def write(self,frame):
+                if self.last_reply is not None:
+                    assert self.clock.now-self.last_reply>=.003-1e-9
+                assert frame[0]==0xe0 and sum(frame[:-1])&255==frame[-1]
+                self.frames.append(frame)
+                self.clock.now+=len(frame)*10/self.baudrate
+                if frame[1]==0x30:
+                    value=65536;width=6
+                else:
+                    assert frame[1]==0x8d
+                    i=frame[2];width=4
+                    if 0xd0<=i<=0xd7:
+                        fields=MONITOR_GROUPS[i-0xd0];bits=8 if i<0xd5 else 16
+                        values=[self.scalar(f) for f in fields]
+                        value=sum(v<<(bits*j) for j,v in enumerate(values)) if max(values)<1<<bits else 0xffffffff
+                    else:value=self.scalar(i)
+                body=bytes((0xe0,))+value.to_bytes(width,"big")
+                self.rx=body+bytes(((sum(body)+int(frame[1]==0x8d and frame[2]==self.corrupt))&255,))
+                return len(frame)
+            def read(self,n):
+                out,self.rx=self.rx[:n],self.rx[n:]
+                self.clock.now+=.001+len(out)*10/self.baudrate
+                self.last_reply=self.clock.now
+                return out
+
+        clock=Clock();port=Port(clock)
+        with patch.object(transport,"time",clock):
+            c=transport.FactoryClient(port,echo=False)
+            full=read_snapshot(c,True)
+            self.assertTrue(c.packed_monitor)
+            port.frames.clear();start=clock.now
+            c.packed_monitor=False
+            scalar=read_snapshot(c,monitor=True,settings_cache=full["data"],progress_cache=full["extension"])
+            scalar_count=len(port.frames);scalar_time=clock.now-start
+            self.assertEqual(scalar["transactions"],scalar_count)
+            port.frames.clear();start=clock.now;c.packed_monitor=True
+            fast=read_snapshot(c,monitor=True,settings_cache=full["data"],progress_cache=full["extension"])
+            self.assertEqual(fast["transactions"],len(port.frames))
+            self.assertEqual(fast["data"],scalar["data"])
+            self.assertEqual(fast["sample"][1],scalar["sample"][1])
+            self.assertEqual(fast["display_origin"],scalar["display_origin"])
+            self.assertLessEqual(len(port.frames),scalar_count*.7)
+            self.assertLessEqual(clock.now-start,scalar_time*.7)
+            port.overflow=True
+            self.assertEqual(read_snapshot(c,monitor=True)["data"][42],0x12345678)
+            port.corrupt=0xd2;port.frames.clear()
+            with self.assertRaisesRegex(IOError,"checksum"):
+                read_snapshot(c,monitor=True)
+            self.assertEqual(port.frames[-1][1:3],bytes((0x8d,0xd2)))
+            self.assertTrue(all(f[1] in (0x8d,0x30) for f in port.frames))
+
     def test_windows_timer_balanced_on_close(self):
         from studio import controller_dashboard as d
         from unittest.mock import patch,Mock
