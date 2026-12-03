@@ -147,25 +147,35 @@ class NativePages:
         system=ttk.Frame(self.setup_tabs,padding=6);self.setup_tabs.add(system,text="System")
         self.editor_tabs[str(system)]="System"
         self.system_status=tk.StringVar(value="Reading controller…")
-        ttk.Label(system,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
-        ttk.Label(system,text="Shared controller settings. Disable output to apply changes. UART transport changes use the separate controls below; older firmware requires the OLED menu.",wraplength=620).pack(anchor="w",pady=(0,4))
-        modebar=ttk.Frame(system);modebar.pack(fill="x",pady=4)
+        scroll=ttk.Frame(system);scroll.pack(fill="both",expand=True)
+        canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0,height=120,width=1);bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
+        bar.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True);canvas.configure(yscrollcommand=bar.set)
+        inner=ttk.Frame(canvas);win=canvas.create_window((0,0),window=inner,anchor="nw")
+        self.system_scroll=canvas
+        def resize_system(event=None):
+            canvas.itemconfigure(win,width=max(1,canvas.winfo_width()))
+            canvas.configure(scrollregion=(0,0,max(1,canvas.winfo_width()),inner.winfo_reqheight()))
+        inner.bind("<Configure>",resize_system)
+        canvas.bind("<Configure>",resize_system)
+        canvas.after_idle(resize_system)
+        ttk.Label(inner,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
+        ttk.Label(inner,text="Disable before editing settings. Apply writes changes; controller values are shown beside each field.",wraplength=620).pack(anchor="w",pady=(0,4))
+        modebar=ttk.Frame(inner);modebar.pack(fill="x",pady=4)
         ttk.Label(modebar,text="Operating mode").pack(side="left")
         self.system_mode=ttk.Combobox(modebar,textvariable=a.mode_choice,values=modes.MODES,width=12,state="readonly")
         self.system_mode.pack(side="left",padx=5);self.system_mode.bind("<<ComboboxSelected>>",lambda _:self.s.controls())
         self.system_mode_apply=ttk.Button(modebar,text="Apply mode",command=self.s.apply_mode)
         self.system_mode_apply.pack(side="left")
-        scroll=ttk.Frame(system);scroll.pack(fill="both",expand=True)
-        canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0);bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
-        bar.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True);canvas.configure(yscrollcommand=bar.set)
-        inner=ttk.Frame(canvas);win=canvas.create_window((0,0),window=inner,anchor="nw")
-        inner.bind("<Configure>",lambda _:canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>",lambda e:canvas.itemconfigure(win,width=e.width))
-        motor=ttk.LabelFrame(inner,text="Drive and protection",padding=8);motor.pack(fill="x",pady=4)
-        ttk.Label(motor,text="Parameter").grid(row=0,column=0,sticky="w",padx=4)
-        ttk.Label(motor,text="Edit value").grid(row=0,column=1,sticky="w",padx=5)
-        ttk.Label(motor,text="Controller").grid(row=0,column=2,sticky="w",padx=5)
-        for row,key in enumerate(modes.SYSTEM_KEYS,1):self.field(motor,row,key,LABELS[key])
+
+        groups=(("Motor and motion",("Microsteps","Interpolation","Direction")),
+                ("Enable and protection",("EN ","Protection")),("Display",("Display sleep",)))
+        for title,prefixes in groups:
+            group=ttk.LabelFrame(inner,text=title,padding=8);group.pack(fill="x",pady=4)
+            for col,label in enumerate(("Parameter","Edit value","Controller")):
+                ttk.Label(group,text=label).grid(row=0,column=col,sticky="w",padx=4)
+            keys=[key for key in modes.SYSTEM_KEYS if key.startswith(prefixes)]
+            for row,key in enumerate(keys,1):self.field(group,row,key,LABELS[key])
+        if set(self.fields)!=set(modes.SYSTEM_KEYS):raise ValueError("System settings group coverage incomplete")
         direction=ttk.LabelFrame(inner,text="Shaft direction labels (Studio session)",padding=8);direction.pack(fill="x",pady=4)
         self.native_positive=tk.StringVar(value="Unverified")
         selector=ttk.Combobox(direction,textvariable=self.native_positive,values=("Unverified","CW","CCW"),state="readonly",width=15)
@@ -190,7 +200,14 @@ class NativePages:
         self.transport_address_apply=ttk.Button(transport,text="Change address",command=lambda:self.change_transport("address"),state="disabled")
         self.transport_address_apply.grid(row=1,column=2,padx=4)
         ttk.Label(transport,text="Change one setting at a time. Output remains inhibited.",wraplength=540).grid(row=2,column=0,columnspan=3,sticky="w",pady=4)
-        factory=ttk.LabelFrame(inner,text="Factory-only and derived settings",padding=8);factory.pack(fill="x",pady=4)
+        factory=ttk.LabelFrame(inner,text="Additional read-only controller settings",padding=8)
+        detail_toggle=ttk.Button(inner,text="Show additional settings")
+        detail_toggle.pack(anchor="w",pady=4)
+        def toggle_details():
+            if factory.winfo_manager():factory.pack_forget();detail_toggle.configure(text="Show additional settings")
+            else:factory.pack(fill="x",pady=4);detail_toggle.configure(text="Hide additional settings")
+            inner.after_idle(resize_system)
+        detail_toggle.configure(command=toggle_details)
         self.factory_readback={}
         for row,(i,label,reason) in enumerate(((10,"Alternate microsteps","Factory custom-step memory"),
                 (11,"Motor geometry","Set onboard; recalibration required"),
@@ -208,7 +225,7 @@ class NativePages:
         buttons=ttk.Frame(system);buttons.pack(fill="x",pady=6)
         self.system_apply=self.button(buttons,"Apply system settings",self.apply,True)
         self.refresh_settings=self.button(buttons,"Read current settings",self.reload)
-        ttk.Label(system,textvariable=self.system_edit_note,wraplength=620).pack(anchor="w")
+        ttk.Label(inner,textvariable=self.system_edit_note,wraplength=620).pack(anchor="w")
         for var in self.fields.values():var.trace_add("write",lambda *_:self.system_edited())
         for index,name in enumerate(modes.MODES):
             frame=ttk.Frame(self.setup_tabs,padding=8);self.setup_tabs.add(frame,text=name)
