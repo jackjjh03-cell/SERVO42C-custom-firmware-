@@ -243,22 +243,6 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
     except (IOError,ValueError) as exc:
         if monitor:raise
         sample=None;warnings.append("Encoder position: "+str(exc))
-    if packed:
-        for group in (0xd0,0xd1,0xd4):groups.pop(group,None)
-    if query(0)!=data[0] or query(24)!=data[24] or query(5)!=data[5]:
-        raise IOError("Native mode/output/direction changed during snapshot; read again")
-    # A sweep can be queued between the first extension read and the normal
-    # report. Discard ordinary telemetry instead of presenting temporary
-    # calibration settings as a normal snapshot.
-    if ext:
-        final_state=exchange(0x8d,[0xf1],4)
-        if final_state in native.CAL_BUSY_STATES:
-            current=native.read_extension(client,exchange)
-            if current and current['cal_state'] in native.CAL_BUSY_STATES:
-                return metrics({"cal_busy":True,"extension":current,"received":time.monotonic()})
-            raise IOError("Native calibration state changed during snapshot; read again")
-        if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
-        if packed and exchange(0x8d,[0xf6],4)!=ext['gates']:raise IOError("Native physical gate state changed during snapshot; read again")
     # Older firmware returns 0xffffffff for unknown diagnostic selectors.
     display_origin=None
     if ext and (full or getattr(client,"display_origin_capable",None) is not False):
@@ -287,6 +271,38 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
         except (IOError,ValueError) as exc:
             if monitor:raise
             warnings.append("Raw encoder: "+str(exc))
+    # Final state checks belong after the reference and raw encoder reads,
+    # so the UI does not publish an earlier status after a delayed reply.
+    if packed:
+        for group in (0xd0,0xd1,0xd4):groups.pop(group,None)
+    if query(0)!=data[0] or query(24)!=data[24] or query(5)!=data[5]:
+        raise IOError("Native mode/output/direction changed during snapshot; read again")
+    if packed:
+        # The end-of-acquisition groups already include these fields.
+        # Use them rather than the older first group; a finite move may
+        # finish normally during acquisition. Do not issue extra grouped
+        # requests unless the existing overflow sentinel requires scalars.
+        for i in (6,7):
+            if query(i)!=data[i]:
+                raise IOError("Native enable/protection changed during snapshot; read again")
+        for i in (25,26,31):
+            value=query(i)
+            if value not in ((0,1,2) if i==25 else (0,1)):
+                raise IOError("Invalid final controller readback: "+FIELDS[i])
+            data[i]=value
+    # A sweep can be queued during ordinary telemetry. Never expose the
+    # temporary settings or an earlier calibration state as current.
+    if ext:
+        final_state=exchange(0x8d,[0xf1],4)
+        if final_state in native.CAL_BUSY_STATES:
+            current=native.read_extension(client,exchange)
+            if current and current['cal_state'] in native.CAL_BUSY_STATES:
+                return metrics({"cal_busy":True,"extension":current,"received":time.monotonic()})
+            raise IOError("Native calibration state changed during snapshot; read again")
+        if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
+        if packed:
+            if exchange(0x8d,[0xf6],4)!=ext['gates']:raise IOError("Native physical gate state changed during snapshot; read again")
+            if query(39)!=data[39]:raise IOError("Native startup state changed during snapshot; read again")
     check()
     return metrics({"direction_capable":getattr(client,"direction_capable",False),"raw_encoder":raw_encoder,"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable})
 
@@ -787,6 +803,7 @@ class NativeDashboard:
         previous_mode=self.cached["data"][0] if self.cached else None
         previous_drive=self.cached["data"][24] if self.cached else None
         previous_owner=self.cached.get("owner") if self.cached else None
+        previously_moving=bool(self.velocity is not None or (self.cached and self.cached["data"].get(25)))
         changed=previous_mode is not None and previous_mode!=data[0]
         drive_changed=previous_drive is not None and previous_drive!=data[24]
         if drive_changed:
@@ -825,7 +842,7 @@ class NativeDashboard:
         active=data[0]==2 and bool(data[25]) and owned
         if result.get("verified") and not data[25] and not result.get("warnings"):
             self.auto_stop_sent=False
-        if (self.velocity is not None or active) and (direction_changed or not result.get("verified") or result.get("warnings") or
+        if (self.velocity is not None or active or (owned and previously_moving)) and (direction_changed or not result.get("verified") or result.get("warnings") or
                 not result.get("extension") or result["extension"]["gates"]!=3 or
                 data[26] or data[34] or result["storage"] or result["calibration"]):
             self.request_motion_inhibit()

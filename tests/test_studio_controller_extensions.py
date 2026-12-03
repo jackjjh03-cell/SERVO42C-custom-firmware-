@@ -111,6 +111,55 @@ class ExtensionTests(unittest.TestCase):
         with self.assertRaisesRegex(IOError,"direction changed"):
             read_snapshot(c,monitor=True)
 
+    def test_packed_monitor_uses_final_motion_and_stall_fields(self):
+        c=PackedClient();read_snapshot(c,True)
+        original=c.exchange;reads=0
+        def exchange(op,args,count):
+            nonlocal reads
+            if op==0x8d and args==[0xd1]:
+                reads+=1
+                if reads==2:c.motion=0
+            value=original(op,args,count)
+            if op==0x8d and args==[0xd1] and reads==2:
+                value|=1<<16
+            return value
+        c.motion=2;c.exchange=exchange
+        snap=read_snapshot(c,monitor=True)
+        self.assertEqual(snap["data"][25],0)
+        self.assertEqual(snap["data"][26],1)
+        self.assertEqual(reads,2)
+        self.assertEqual(c.writes,[])
+    def test_packed_monitor_rejects_late_enable_protection_change(self):
+        for shift in (16,24):
+            c=PackedClient();read_snapshot(c,True)
+            original=c.exchange;reads=0
+            def exchange(op,args,count):
+                nonlocal reads
+                value=original(op,args,count)
+                if op==0x8d and args==[0xd0]:
+                    reads+=1
+                    if reads==2:value^=1<<shift
+                return value
+            c.exchange=exchange
+            with self.assertRaisesRegex(IOError,"enable/protection changed"):
+                read_snapshot(c,monitor=True)
+            self.assertEqual(c.writes,[])
+    def test_packed_monitor_final_check_follows_encoder_reference(self):
+        c=PackedClient();read_snapshot(c,True)
+        c.display_origin_capable=True;c.raw_encoder_capable=True
+        original=c.exchange;calls=[]
+        def exchange(op,args,count):
+            if op==0x8d:calls.append(args[0])
+            if op==0x8d and args==[0xe4]:return 0x5a455233
+            if op==0x8d and args==[0xe5]:return 0
+            if op==0x8d and args==[0xe3]:return 0x10001
+            return original(op,args,count)
+        c.exchange=exchange
+        read_snapshot(c,monitor=True)
+        self.assertGreater(len(calls)-1-calls[::-1].index(0xd1),calls.index(0xe3))
+        self.assertEqual(calls.count(0xd1),2)
+        self.assertEqual(c.writes,[])
+
     def test_restore_stages_reads_and_commits_once(self):
         from studio.calibration_archive import document
         knots=[i*16384//200 for i in range(200)]
