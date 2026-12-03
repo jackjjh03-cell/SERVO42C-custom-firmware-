@@ -9,6 +9,7 @@ except ImportError:
     from factory_motion import plan_increment,nominal_encoder_delta
 
 PROFILES=("Precision","Balanced","Speed","Quiet (effort proxy)")
+DEPTHS=("Quick","Thorough")
 WEIGHTS=((5,4,1,1),(3,3,2,1),(2,1,5,1),(2,2,1,5))
 
 def signed32(n):
@@ -143,8 +144,9 @@ def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
             "rms_demand":math.sqrt(sum(r[2]**2 for r in rows)/len(rows)),
             "samples":len(rows),"trace":rows,"target":target}
 
-def run_trials(c,profile,cancel,measure_move=measure,progress=None):
+def run_trials(c,profile,cancel,measure_move=measure,progress=None,depth="Thorough"):
     if profile not in PROFILES:raise ValueError("Unknown tuning objective")
+    if depth not in DEPTHS:raise ValueError("Unknown tuning depth")
     c.disabled()
     if c.identify()!=2 or not c.trial_supported():
         raise ValueError("Select UART with RAM-only tuning support and disable output")
@@ -158,7 +160,10 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
     if context is None:raise ValueError("Incomplete native tuning configuration")
     trials=[]
     options=list(candidates(baseline))
-    max_trials=len(options)+3
+    # Quick assesses the dominant proportional term, repeats the baseline
+    # and promising candidate. Thorough also explores I/D and interactions.
+    if depth=="Quick":options=[g for g in options if g[1:]==baseline[1:]]
+    max_trials=len(options)+(2 if depth=="Quick" else 3)
     reference=None
     def require_context(gains):
         expected=tuple(gains[i-21] if 21<=i<=23 else v for i,v in zip(CONTEXT_FIELDS,context))
@@ -208,7 +213,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None):
         return trial
     for gains in options:run_one(gains)
     initial=trials[0]
-    combined=combined_candidate(trials,baseline,profile)
+    combined=combined_candidate(trials,baseline,profile) if depth=="Thorough" else None
     if combined is not None:run_one(combined)
     candidate_trials=list(trials[1:])
     baseline_repeat=run_one(baseline)
