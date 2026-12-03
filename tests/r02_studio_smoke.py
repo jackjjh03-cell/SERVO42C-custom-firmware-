@@ -127,4 +127,43 @@ def main():
         a.worker.shutdown(wait=True)
     root.destroy()
     print("PASS: pinned R02 connection in full dashboard; no motion or write on connect; verified Disable, clean close and independent UI retained.")
-if __name__=="__main__":main()
+def test_window_close():
+    # Invoke the actual registered window-manager close command, not a
+    # synthetic destroy. Check both the Tk window and serial worker exit.
+    for scenario in ("disconnected","opening","failed-open","closing","connected"):
+        root=tk.Tk();errors=[];destroyed=[]
+        root.report_callback_exception=lambda *args:errors.append(args)
+        root.bind("<Destroy>",lambda event:destroyed.append(True) if event.widget is root else None)
+        c=Client();c.read_errors=0 if scenario=="connected" else 100
+        def opener(device):
+            time.sleep(.05)
+            if scenario=="failed-open":raise IOError("could not open port")
+            return c
+        with tempfile.TemporaryDirectory() as folder:
+            a=Studio(root,preferences_path=pathlib.Path(folder)/"prefs.json",native_opener=opener)
+            def wait(predicate):
+                deadline=time.monotonic()+6
+                while not predicate():
+                    root.update();time.sleep(.01)
+                    if errors:raise AssertionError(errors)
+                    if time.monotonic()>deadline:raise AssertionError(scenario+" did not finish")
+            messagebox.askyesno=lambda *args,**kwargs:(_ for _ in ()).throw(AssertionError("unexpected confirmation"))
+            if scenario!="disconnected":
+                a.port.set("COM12");a.connect_native()
+                if scenario=="connected":
+                    wait(lambda:a.native and a.native.live is not None and a.native.future is None)
+                elif scenario=="closing":
+                    a.disconnect()
+                    assert a.native.close_pending
+            root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+            wait(lambda:bool(destroyed))
+            assert not errors and not c.writes
+            assert a.native is None
+            if scenario in ("opening","closing","connected"):assert c.port.closed
+            assert a.worker._shutdown
+            a.worker.shutdown(wait=True)
+    print("PASS: actual window close exits Studio and its serial worker from disconnected, connecting, failed, closing and connected states.")
+if __name__=="__main__":
+    main()
+    test_window_close()
+
