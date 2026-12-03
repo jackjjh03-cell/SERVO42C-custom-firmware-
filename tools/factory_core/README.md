@@ -23,7 +23,7 @@ The workflow:
 7. Compares the compiled current and position interrupt routines with the stock reference.
 8. Runs the Studio regression tests on Linux and Windows.
 
-The sine lookup table is expanded into RAM at startup to reduce application flash usage while retaining its original values. Memory reports are included in the build output.
+The sine lookup table is stored as byte differences for one quarter of the waveform and expanded into RAM at startup. The reconstructed table retains every original value. Memory reports are included in the build output.
 
 ## Build outputs
 
@@ -39,7 +39,7 @@ The application is limited to addresses `0x0000–0x79FF`. Identity, settings, c
 | --- | --- |
 | `factory_studio.py` | Serial transport, native UART commands, controller configuration and motion admission |
 | `factory_motion.py` | Motor geometry, pulse conversion and finite movement calculations |
-| `factory_tuning.py` | Temporary PID trials, response measurements and gain recommendations |
+| `factory_tuning.py` | Quick and thorough temporary PID trials, response measurements and gain recommendations |
 
 Studio uses these modules directly. Native diagnostic reads use the factory 0x8D selector interface with additional status and capability selectors. Setting writes require output inhibit and controller readback; failed writes are not automatically repeated.
 
