@@ -413,21 +413,23 @@ class NativePages:
         ttk.Label(tune,textvariable=self.trial_stats,wraplength=650).pack(anchor="w")
         self.trial_export=self.button(tune,"Export trial samples",self.export_trials);self.trial_export.configure(state="disabled")
         cal=self.frames["Calibration"]
-        ttk.Label(cal,text="Factory encoder calibration",style="Heading.TLabel").pack(anchor="w")
+        ttk.Label(cal,text="Encoder calibration",style="Heading.TLabel").pack(anchor="w")
         ttk.Label(cal,textvariable=self.cal_info,wraplength=650).pack(anchor="w",pady=8)
         encoder=ttk.LabelFrame(cal,text="Live encoder",padding=6);encoder.pack(fill="x",pady=4)
         ttk.Label(encoder,textvariable=self.encoder_info,wraplength=620,justify="left").pack(anchor="w")
         ttk.Label(encoder,text="Raw sensor and calibrated shaft readings are sampled separately over UART; they are not a synchronized calibration-error measurement.",wraplength=620).pack(anchor="w",pady=3)
-        ttk.Label(cal,text="Initial calibration is performed on the controller before UART startup. Studio uses the same native sweep. Do not import another board's LUT.",wraplength=650).pack(anchor="w")
+        ttk.Label(cal,text="Calibration measures the encoder against the motor. Use this controller and motor together; changing magnet alignment requires recalibration.",wraplength=650).pack(anchor="w")
         self.cal_progress=tk.IntVar(value=0)
         ttk.Progressbar(cal,maximum=400,variable=self.cal_progress,length=350).pack(anchor='w',pady=4)
-        self.cal_start=self.button(cal,'Start native calibration',session.start_calibration,True)
-        self.cal_read=self.button(cal,'Read calibration table',session.read_knots,True)
+        self.cal_start=self.button(cal,'Calibrate encoder',session.start_calibration,True)
+        self.cal_read=self.button(cal,'Read calibration',session.read_knots)
+        self.cal_read_note=tk.StringVar(value='Connect a controller to inspect calibration.')
+        ttk.Label(cal,textvariable=self.cal_read_note,wraplength=620).pack(anchor='w')
         self.cal_export=self.button(cal,'Export calibration CSV',self.export_knots)
         self.knots=[]
         self.cal_canvas=tk.Canvas(cal,height=155,background='#151a21',highlightthickness=0);self.cal_canvas.pack(fill='x',pady=6)
         self.cal_canvas.bind('<Configure>',lambda _:self.draw_knots())
-        self.button(cal,"Refresh native calibration status",self.reload)
+        self.button(cal,"Refresh calibration status",lambda:self.s.action("Read settings",lambda c:None,full=True))
         self.button(cal,"Disable output",session.disable)
         self.button(cal,"Save calibration/status report",lambda:session.report(True))
         phase=self.graph_cards["Electrical phase"][0]
@@ -700,8 +702,17 @@ class NativePages:
             ext=self.s.live.get('extension') if self.s.live else None
             cal_ok=bool(disabled and ext and self.s.live['data'][0]!=0 and not self.s.live['storage'] and not ext['gates'])
             self.cal_start.configure(state='normal' if cal_ok else 'disabled')
-            readable=bool(cal_ok and ext['cal_state'] not in (1,2,3,5) and not self.s.live['calibration'] and
-                          self.s.live['data'][34]==0 and all(self.s.live['data'][i]==1 for i in (35,36,37)))
+            live=self.s.live;d=live["data"] if live else {}
+            readable=bool(online and live.get("verified") and ext and d.get(0) in (1,2) and not d.get(25) and
+                          (not ext["gates"] or d.get(0)==2 and self.s.velocity is None) and
+                          ext["cal_state"] not in (1,2,3,5) and not live["calibration"] and not live["storage"] and
+                          d.get(34)==0 and all(d.get(i)==1 for i in (35,36,37)))
+            reason="Ready to read; no movement or writes." if readable else "Stop motion; select FOC or UART with a valid encoder calibration. Disable output for a FOC read."
+            if self.s.cal_busy:reason="Calibration running; wait for completion."
+            elif not live:reason="Waiting for controller readback."
+            elif live.get("calibration") or d.get(34) or any(d.get(i)!=1 for i in (35,36,37)):reason="Calibration or encoder validity not confirmed."
+            elif live.get("storage"):reason="Storage fault prevents reading."
+            self.cal_read_note.set(reason)
             if self.s.live and not readable and (self.s.live['calibration'] or self.s.live['storage'] or
                                                self.s.live['data'][34] or (ext and ext['cal_state']==5)):
                 self.knots=[];self.draw_knots()
@@ -776,7 +787,7 @@ class NativePages:
         if ext:
             self.cal_progress.set(ext['cal_progress'])
             self.cal_info.set(self.cal_info.get()+' | Last sweep: '+('idle','queued','sweeping','cancelling','completed','failed/cancelled')[ext['cal_state']])
-        if kind=='Read knots':self.knots=result['action_value'];self.draw_knots()
+        if kind=='Read knots':self.knots=result['action_value'];self.draw_knots();self.cal_info.set(self.cal_info.get()+' | 200 records read successfully')
         elif kind=='Calibration' or ext and ext['cal_state'] in (4,5) and self.s.cal_busy:self.knots=[];self.draw_knots()
         self.planner.refresh_if_changed()
         self.phase_info.set("Current feedback 1: {} raw\nCurrent feedback 2: {} raw\nElectrical phase: {} / 1024\nNative closed-loop demand: {} raw\nStored OPEN Ma: {} (not measured current)".format(show(42,data[42]),show(43,data[43]),data[44],show(32,data[32]),data[4]))
