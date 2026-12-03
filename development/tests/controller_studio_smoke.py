@@ -3,7 +3,7 @@ import pathlib,sys,tempfile,time,tkinter as tk
 from unittest.mock import patch
 from types import SimpleNamespace
 from tkinter import ttk,messagebox
-sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[2]))
 from studio.app import Studio
 from test_studio_controller_dashboard import Fake
 

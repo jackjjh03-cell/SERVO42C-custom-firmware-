@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from studio.motion_plan import native_plan
 
-ROOT=pathlib.Path(__file__).resolve().parents[1]
-SOURCE=ROOT/"tools"/"factory_core"
+ROOT=pathlib.Path(__file__).resolve().parents[2]
+SOURCE=ROOT/"development"/"firmware"
 
 class Profile(ctypes.Structure):
     _fields_=[(key,ctypes.c_uint32) for key in

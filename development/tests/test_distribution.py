@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/factory_core"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "development/firmware"))
 from verify_distribution import validate, REQUIRED
 from export_application import encode, LIMIT
 

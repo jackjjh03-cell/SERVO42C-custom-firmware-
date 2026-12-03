@@ -4,7 +4,7 @@ import _tkinter
 from tkinter import messagebox,simpledialog
 import time, pathlib,sys,tempfile
 from threading import Event
-sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[2]))
 from studio.app import Studio
 from studio import mode_profiles as modes
 from tools.factory_core.factory_studio import FactoryClient

@@ -20,7 +20,7 @@ class PreviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):motion_presets.validate(dict(p,decel=13))
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("clang"),"requires clang")
     def test_compiled_candidate_parity(self):
-        source=pathlib.Path(__file__).resolve().parents[1]/"tools"/"factory_core"
+        source=pathlib.Path(__file__).resolve().parents[2]/"development"/"firmware"
         with tempfile.TemporaryDirectory() as folder:
             lib=pathlib.Path(folder)/"profile.so"
             subprocess.run(["clang","-shared","-fPIC","-O2",str(source/"research_asymmetric_profile.c"),"-o",str(lib)],check=True)
