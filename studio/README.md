@@ -27,11 +27,17 @@ Your user account needs permission to access the serial device. Studio uses pySe
 
 ## Connecting the controller
 
-Connect a compatible USB-to-UART adapter using the appropriate logic levels, a common ground and crossed TX/RX connections. Select the serial port, baud rate and address in Studio, then click **Connect controller**.
+Connect a compatible USB-to-UART adapter using the appropriate logic levels, a common ground and crossed TX/RX connections. Select the serial port, baud rate and address in Studio, then click **Connect controller**. The port selector starts blank; use **Refresh ports** if your adapter is not listed.
 
 The usual settings are 115200 baud and address E0. The available rates are 9600, 19200, 25000, 38400, 57600 and 115200; addresses range from E0 to E9. Match the settings shown on the controller. Some serial adapters do not support 25000 baud.
 
 Connecting is read-only. Studio identifies the operating mode, loads the controller settings and begins monitoring without starting a movement or enabling output. If the controller requires its initial encoder calibration, complete that using the OLED menu first.
+
+## Workspace
+
+The sidebar contains Dashboard, Motor setup, PID tuning, Live graphs, Calibration, Phase feedback and Diagnostics. Firmware programming and recovery utilities are available separately from the **Advanced tools** menu at the top of the window. Disconnect the controller before using those utilities.
+
+Use the mouse wheel or scrollbar to move through longer pages.
 
 ## Dashboard
 
@@ -69,16 +75,19 @@ Support any mechanical load before disabling the motor. Use an independent hardw
 
 | Movement | Description |
 | --- | --- |
-| Position | Move by a selected number of full steps per click. Select Hold to move while a direction button is pressed. An absolute target can also be entered. |
+| Increment | Move a specified angle or number of microstep pulses per click. |
+| Hold-to-jog | Hold a direction button to move; release it to stop and hold position. |
+| Absolute | Move to a specified position relative to the local zero. |
 | Velocity (continuous rotation) | Click a direction button once to rotate continuously. Use Stop motion / Hold to stop rotation. |
-| Jog | Choose a planned distance with a motion profile or a timed movement at a constant rate. |
-| Torque (raw) | Apply a bounded, time-limited raw control demand. This is an experimental torque command, not a calibrated N·m setting. |
+| Torque (experimental) | Apply a bounded, time-limited raw control demand. The value is not a calibrated torque in N·m. |
 
-Finite movements are limited to one revolution per command. Native speed is entered in pulses per auxiliary timer tick, and timed movements use native timer ticks. Invalid movement parameters disable the direction buttons until corrected.
+For an increment, choose Degrees or Steps, then select a preset or enter a custom value. Steps are individual commanded microstep pulses, not full motor steps. Studio displays the pulse count, equivalent angle and pulses per revolution based on the controller's geometry and microstep setting.
+
+Finite movements are limited to one revolution per command. Speed is entered in pulses per auxiliary timer tick. Torque duration uses native timer ticks. Invalid movement parameters disable the movement controls until corrected.
 
 To use absolute positioning, disable output and select **Set local zero**. Enter the desired position using the selected position units. The local zero is retained across ordinary enable/disable transitions; it is separate from encoder calibration and does not change the OLED position reference. Re-establish the local reference after a calibration, mode change or loss of valid position data.
 
-The position display supports degrees, revolutions, millimeters, inches and encoder counts. Set travel per revolution to match your mechanical setup when using linear units.
+The position display supports degrees, revolutions, millimeters, inches and encoder counts. Travel per revolution is the distance your mechanism moves during one motor revolution, in millimeters. For example, enter 8 for an 8 mm lead screw driven directly by the motor. This field appears when millimeters or inches are selected and is only used to convert display and position-command units.
 
 ## Motor setup
 
@@ -135,7 +144,7 @@ The native preview uses the connected motor geometry, microsteps and the firmwar
 
 Available profiles include Constant, Trapezoid and S-curve. Independent acceleration and deceleration are supported by the current firmware; older versions use linked ramps.
 
-Select **Apply to motion / jog** to copy the preview settings to the dashboard and select Planned distance in Jog mode. Applying a preview does not enable output or move the shaft. Click a direction button to execute the move. The direction button determines the direction, regardless of the direction shown in the preview.
+Select **Apply to motion / jog** to copy the preview settings to the dashboard and select Increment. Applying a preview does not enable output or move the shaft. Click a direction button to execute the move. The direction button determines the direction, regardless of the direction shown in the preview.
 
 Save frequently used distance, rate and ramp settings as named motion presets. Selecting a preset loads a preview without moving the motor.
 
@@ -160,13 +169,22 @@ The Dashboard and Live graphs page share the same recorded samples. Select a vie
 - Both ADC feedback channels.
 - Electrical phase index.
 
-The expanded graph page provides cursor readouts and minimum, maximum, mean and peak-to-peak statistics. Axis scaling can be automatic or include zero. Grid spacing and numerical precision adapt to the visible data. Missing or invalid readings are not treated as zero, and communication gaps interrupt the trace.
+Live graphs shows the selected trace and an optional scrollable overview of the other traces. Use **Pop out** to open any graph in its own resizable window. All views use the same recorded samples. Hover over a graph for cursor readouts and inspect the minimum, maximum, mean and peak-to-peak statistics below it.
+
+| Y scale | Behavior |
+| --- | --- |
+| Auto | Fits the recorded values. |
+| Include zero | Keeps zero within the visible range. |
+| Minimum span | Sets a minimum vertical range so small variations are not magnified excessively. |
+| Manual range | Uses the entered minimum and maximum. |
+
+Custom scaling uses the selected graph's units and applies to that graph. Other traces in the overview use automatic scaling. Grid spacing and numerical precision adapt to the visible data. Missing readings interrupt the trace rather than being treated as zero.
 
 Use Freeze to inspect a captured view, Clear to remove the recorded trace, or Export CSV to save the available samples. Clearing the trace does not set the motor position to zero.
 
 Graph readings are obtained over UART, so the sample rate depends on serial communication rather than the firmware's internal control-loop frequency. The displayed sampling rate indicates the acquisition cadence.
 
-Display units, graph range, window size, movement increment and finite profile shape are remembered between sessions. Motion rate, timed duration and raw demand start at conservative defaults.
+Display units, graph range, window size and finite profile shape are remembered between sessions. Motion rate and raw demand start at conservative defaults.
 
 ## Phase feedback
 
@@ -188,7 +206,7 @@ The calibration procedure moves the shaft even while normal output is inhibited.
 
 ## PID tuning
 
-Select UART mode, disable output and open PID tuning. The motor must be calibrated and protection enabled.
+Select UART mode, disable output and open PID tuning. The page shows the current Kp, Ki and Kd values and explains any conditions that prevent automatic tuning. The motor must be calibrated, protected and under Studio control. **Edit gains** opens the active mode's settings for manual adjustment.
 
 Choose an optimization objective:
 
@@ -199,15 +217,15 @@ Choose an optimization objective:
 | Speed | Faster response and settling |
 | Quiet (effort proxy) | Reduced corrective control effort |
 
-Select **Run bounded trials** and review the movement confirmation. Studio tests the baseline gains, nearby Kp/Ki/Kd adjustments and a combined candidate where appropriate. Forward and reverse trials are compared, and promising results are repeated. The sequence uses up to ten pairs of 10-degree movements.
+Choose **Quick** to compare proportional gain adjustments in up to five pairs of moves, or **Thorough** to compare P, I, D and combined adjustments in up to ten pairs. Select **Start automatic tuning** and review the movement confirmation. Each pair consists of forward and reverse 10-degree moves. Baseline and promising results are repeated.
 
 The results include position, error and demand traces, RMS error, overshoot, settling time and control effort. Select a trial and direction to compare it with the original response. Export the trial samples if you want to retain them.
 
-Trial gains are temporary. The original gains are restored and the motor remains disabled after the procedure. Use **Copy recommended gains to setup** to transfer the recommendation into the UART editor after verifying the tested settings are still applicable. Review, apply and save the profile separately. Manual gain adjustments are available in Motor setup.
+Trial gains are temporary. The original gains are restored and the motor remains disabled after the procedure. Use **Review recommended gains** to transfer the recommendation into the UART editor after verifying the tested settings are still applicable. Review, apply and save the profile separately. Manual gain adjustments are available in Motor setup.
 
 ## Diagnostics
 
-The Diagnostics page provides detailed controller status, native settings, fault information, a read-only serial console and recent UART traffic. Copy or save a report to share when troubleshooting.
+The Diagnostics page provides detailed controller status, native settings, fault information, a read-only serial console and recent UART traffic. Copy or save a report to share when troubleshooting. **Copy connection error** beside the connection controls captures the last connection or interface error.
 
 | Symptom | Checks |
 | --- | --- |
@@ -217,11 +235,13 @@ The Diagnostics page provides detailed controller status, native settings, fault
 | Motor will not enable | Check calibration, protection, fault status and EN configuration. |
 | Output state unknown | Use the independent hardware cutoff if needed; do not rely on the last displayed state. |
 
-## Firmware update and recovery
+## Advanced tools
 
-Studio includes an offline Firmware update workflow that helps you validate two matching full backups, open the installed HC32 ISP programming utility, locate the application HEX and verify an independent post-programming flash readback.
+Disconnect Studio from the controller and turn off motor power before opening the **Advanced tools** menu.
 
-The recovery tool can combine a verified application image with the reserved regions from matching same-board backups. It does not operate the external programmer or erase the controller.
+**Firmware update and verification** helps you validate two matching full backups, open the installed HC32 ISP programming utility, locate the application HEX and verify an independent post-programming flash readback.
+
+**Create recovery HEX** combines a verified application image with the reserved regions from matching same-board backups. Both utilities work offline. Studio does not erase or program the controller; use the external ISP programmer for that.
 
 Follow the [firmware programming guide](../firmware/README.md) for the complete procedure. Keep your original flash backups private.
 
