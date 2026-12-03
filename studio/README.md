@@ -190,7 +190,7 @@ Custom scaling uses the selected graph's units and applies to that graph. Other 
 
 Use Freeze to inspect a captured view, Clear to remove the recorded trace, or Export CSV to save the available samples. Clearing the trace does not set the motor position to zero.
 
-Live telemetry polls prioritize responsive feedback and check the controller's status on each cycle. Full settings are read on connection, explicit refresh or configuration changes. Studio reduces the normal inter-poll delay to 25 ms and requests finer Windows timer resolution during the serial session while retaining the required UART receive-turnaround interval. The actual sample rate depends on the serial adapter, controller and host; the graph caption reports measured acquisition cadence, not firmware control-loop frequency.
+Live telemetry polls prioritize responsive feedback and check the controller's status on each cycle. Full settings are read on connection, explicit refresh or configuration changes. Studio reduces the normal inter-poll delay to 100 ms and requests finer Windows timer resolution during the serial session while retaining the required UART receive-turnaround interval. The actual sample rate depends on the serial adapter, controller and host; the graph caption reports measured acquisition cadence, not firmware control-loop frequency.
 
 Display units, graph range, window size and finite profile shape are remembered between sessions. Motion rate and raw demand start at conservative defaults.
 
