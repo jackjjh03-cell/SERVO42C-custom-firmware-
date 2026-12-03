@@ -1,32 +1,42 @@
-"""Nonmodal contextual help; no motor commands or focus changes."""
+"""Contextual help for Tk widgets, including read-only and disabled fields."""
 import tkinter as tk
 
-def attach(widget,text,delay=600):
-    timer=[None];popup=[None]
+def attach(widget,text,delay=450):
+    timer=None;popup=None
+    root=widget.winfo_toplevel()
+    # Do not use a focus-taking Toplevel. A small in-window overlay stays
+    # above ordinary widgets without disturbing motion's focus-loss guard.
     def hide(_=None):
-        if timer[0] is not None:
-            try:widget.after_cancel(timer[0])
+        nonlocal timer,popup
+        if timer is not None:
+            try:widget.after_cancel(timer)
             except tk.TclError:pass
-            timer[0]=None
-        if popup[0] is not None:
-            try:popup[0].destroy()
+            timer=None
+        if popup is not None:
+            try:popup.destroy()
             except tk.TclError:pass
-            popup[0]=None
+            popup=None
     def show():
-        timer[0]=None
+        nonlocal timer,popup
+        timer=None
         if not widget.winfo_exists() or not widget.winfo_ismapped():return
-        win=tk.Toplevel(widget);popup[0]=win
-        win.withdraw();win.overrideredirect(True)
-        label=tk.Label(win,text=text,justify="left",wraplength=360,
+        popup=tk.Label(root,text=text,justify="left",wraplength=350,
                        bg="#26313e",fg="#edf2f7",padx=9,pady=7,relief="solid",borderwidth=1)
-        label.pack()
-        win.update_idletasks()
-        x=min(widget.winfo_rootx(),max(0,widget.winfo_screenwidth()-win.winfo_reqwidth()-8))
-        y=widget.winfo_rooty()+widget.winfo_height()+5
-        if y+win.winfo_reqheight()>widget.winfo_screenheight():y=max(0,widget.winfo_rooty()-win.winfo_reqheight()-5)
-        win.geometry("+{}+{}".format(max(0,x),y));win.deiconify()
-    def enter(_):
-        hide();timer[0]=widget.after(delay,show)
+        popup.update_idletasks()
+        width=popup.winfo_reqwidth();height=popup.winfo_reqheight()
+        x=widget.winfo_rootx()-root.winfo_rootx()
+        y=widget.winfo_rooty()-root.winfo_rooty()+widget.winfo_height()+5
+        if y+height>root.winfo_height():y-=widget.winfo_height()+height+10
+        popup.place(x=max(0,min(x,root.winfo_width()-width-4)),y=max(0,y))
+        popup.lift()
+        # Overlay never captures keyboard focus or performs any action.
+    def enter(_=None):
+        nonlocal timer
+        hide();timer=widget.after(delay,show)
     widget.bind("<Enter>",enter,add="+")
-    for event in ("<Leave>","<ButtonPress>","<Unmap>","<Destroy>"):
+    widget.bind("<FocusIn>",enter,add="+")
+    for event in ("<Leave>","<FocusOut>","<ButtonPress>","<Unmap>","<Destroy>"):
         widget.bind(event,hide,add="+")
+    # Accessible explicit help for widgets that do not receive mouse events.
+    widget.bind("<F1>",lambda _: (hide(),show(),"break")[-1],add="+")
+    return hide
