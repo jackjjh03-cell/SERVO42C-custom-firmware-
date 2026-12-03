@@ -5,6 +5,7 @@ from pathlib import Path
 import time
 import traceback
 import math
+import sys
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
@@ -42,6 +43,27 @@ NATIVE_BAUDS=tuple(str(x) for x in (9600,19200,25000,38400,57600,115200))
 NATIVE_ADDRESSES=tuple("{:02X}".format(x) for x in range(0xe0,0xea))
 
 
+# Keep the controller's 3 ms receive-turnaround guard. Windows 7's
+# default timer granularity can stretch every short sleep to ~15.6 ms.
+# Request a finer timer only while a Studio serial session is open.
+def request_serial_timer():
+    if sys.platform!="win32":return None
+    try:
+        import ctypes
+        winmm=ctypes.WinDLL("winmm")
+        if winmm.timeBeginPeriod(1)==0:
+            return lambda:winmm.timeEndPeriod(1)
+    except (OSError,AttributeError):pass
+    return None
+
+def close_r02(client):
+    release=getattr(client,"serial_timer_release",None)
+    try:client.port.close()
+    finally:
+        if release is not None:
+            client.serial_timer_release=None
+            release()
+
 def open_r02(device,baud=115200,address=0xe0):
     import serial
     if baud not in (9600,19200,25000,38400,57600,115200) or address not in range(0xe0,0xea):
@@ -49,7 +71,9 @@ def open_r02(device,baud=115200,address=0xe0):
     port=serial.Serial(port=None,baudrate=baud,timeout=.5,write_timeout=.5)
     try:
         port.dtr=False;port.rts=False;port.port=device;port.open()
-        return FactoryClient(port,address=address,echo=None)
+        client=FactoryClient(port,address=address,echo=None)
+        client.serial_timer_release=request_serial_timer()
+        return client
     except Exception:
         port.close()
         raise
@@ -218,7 +242,7 @@ class NativeDashboard:
         self.disable_pending=False;self.close_pending=False;self.reopen=False;self.exit_app=False
         self.next_poll=0;self.failures=0;self.initial_read_only=True;self.initial_connection_error=None
         self.previous=None;self.position=None;self.speed=None
-        self.history=deque(maxlen=2400);self.frozen=[];self.frozen_origin=None
+        self.history=deque(maxlen=6000);self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
         self.timing=TimingObservation()
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
@@ -675,7 +699,7 @@ class NativeDashboard:
         # A continuous-motion lease is finite in native timer ticks. Avoid
         # an additional half-second idle delay after a potentially slow
         # serial snapshot. Never renew once control/feedback is uncertain.
-        self.next_poll=time.monotonic()+(.1 if self.velocity is not None else .5)
+        self.next_poll=time.monotonic()+.025
         owned=result["owner"]==1 or (result["owner"] is None and previous_owner==1)
         active=data[0]==2 and bool(data[25]) and owned
         if result.get("verified") and not data[25] and not result.get("warnings"):
@@ -884,7 +908,7 @@ class NativeDashboard:
                 if kind=="manual-read":
                     self.app.message.set(result);self.pages.diagnostic_result.set(result);self.controls()
                     if self.live is None:self.failures=0;self.first=True
-                    self.next_poll=time.monotonic()+.5
+                    self.next_poll=time.monotonic()+.025
                 else:
                     if kind=="UART transport":self.sync_transport()
                     self.render(result)
@@ -961,7 +985,7 @@ class NativeDashboard:
             self.pending_action=None
             def close():
                 c=self.client;self.client=None
-                if c is not None:c.port.close()
+                if c is not None:close_r02(c)
             self.schedule("close",close);return
         if self.client is None:return
         if self.hold_stop_pending:
