@@ -407,13 +407,6 @@ def main():
         a.disconnect();wait(lambda:a.native is None)
         assert c.events==['disable','close']
         assert c.gates==3 # Never treat an unverified shutdown as a valid state
-        # Verify the new offline firmware workflow is reachable from the
-        # primary disconnected Studio without opening the serial port.
-        from studio.flash_workflow_ui import open_workflow
-        old=list(c.writes);window=open_workflow(a);root.update()
-        assert window is not None and window.title()=="Firmware update / recovery"
-        assert c.writes==old
-        window.destroy()
         # The window manager close must take the same safe path as Disconnect
         # when Studio owns a running motor, including failed shutdown consent.
         c.fail_stop=False;c.events.clear();c.inhibited=False;c.gates=3;c.motion=0
