@@ -157,7 +157,8 @@ def main():
         a.mode_choice.set("FOC");a.native.controls()
         assert not c.writes
         assert a.metric_vars[0].get()=="1.000 rev" or a.metric_vars[0].get()=="1.000 rev"
-        assert a.metric_vars[1].get()=="—" and a.metric_vars[4].get()=="0 raw"
+        assert a.metric_vars[1].get()=="—" and a.metric_vars[4].get()=="—"
+        assert a.demand_reference.get()=="Output disabled"
         assert str(a.baud_picker.cget("state"))=="disabled" and str(a.address_picker.cget("state"))=="disabled"
         assert "Load" not in a.graph_picker.cget("values")
         assert not a.workspace_buttons["Travel limits"].winfo_manager()

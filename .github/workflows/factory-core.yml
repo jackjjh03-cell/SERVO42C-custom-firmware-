@@ -127,11 +127,7 @@ jobs:
       - name: Prepare Studio dashboard preview
         run: |
           mkdir -p dashboard-preview
-          if test -f docs/assets/studio-dashboard.png; then
-            cp docs/assets/studio-dashboard.png dashboard-preview/studio-dashboard.png
-          else
-            xvfb-run -a -s '-screen 0 1440x1280x24' /usr/bin/python3 development/capture_dashboard.py dashboard-preview/studio-dashboard.png
-          fi
+          xvfb-run -a -s '-screen 0 1440x1280x24' /usr/bin/python3 development/capture_dashboard.py dashboard-preview/studio-dashboard.png
       - uses: actions/upload-artifact@v4
         with:
           name: studio-dashboard-${{ github.sha }}

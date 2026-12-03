@@ -45,6 +45,8 @@ Use the mouse wheel or scrollbar to move through longer pages.
 
 ## Dashboard
 
+**Drive demand** shows the magnitude of the signed native control output as a percentage of the position-loop ceiling (±8,000 raw), with the signed raw value and maximum underneath. For example, 84 raw is 1.1%. This is a control-effort indicator, not measured torque, motor load, winding current or PWM duty. Direct torque requests have a separate ±1,000 raw command limit; the display always uses the same PID reference scale. OPEN mode does not use the closed-loop demand, and disabled or unconfirmed output is shown without a percentage. Graphs and CSV exports retain the raw telemetry.
+
 ### Operating modes
 
 | Mode | Purpose |

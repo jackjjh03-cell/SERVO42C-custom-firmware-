@@ -269,6 +269,7 @@ class Studio:
         hint_slot.bind("<Configure>",lambda e:hint_slot.winfo_children()[0].configure(wraplength=max(160,e.width-8)))
         metrics=ttk.Frame(monitor);metrics.pack(fill="x",pady=(0,8))
         self.metric_vars=[]
+        self.demand_reference=tk.StringVar(value="PID max 8,000 raw")
         for i,label in enumerate(("Actual position","Target position","Following error","Speed","Load")):
             metrics.columnconfigure(i,weight=1,uniform="metric")
             tile=ttk.Frame(metrics,style="Metric.TFrame",padding=8)
@@ -276,7 +277,13 @@ class Studio:
             metric_label=ttk.Label(tile,text=label,style="MetricLabel.TLabel");metric_label.pack(anchor="w")
             if i==4:self.demand_label=metric_label
             var=tk.StringVar(value="—");self.metric_vars.append(var)
-            ttk.Label(tile,textvariable=var,style="MetricValue.TLabel").pack(anchor="w")
+            value_label=ttk.Label(tile,textvariable=var,style="MetricValue.TLabel");value_label.pack(anchor="w")
+            if i==4:
+                from .tooltips import attach
+                reference=ttk.Label(tile,textvariable=self.demand_reference,style="MetricLabel.TLabel",width=19)
+                reference.pack(anchor="w")
+                helptext="Magnitude of signed drive demand relative to the native PID limit of ±8,000 raw. Negative raw values indicate opposite control effort. This is not PWM duty, current, torque or motor load. Experimental direct torque requests have their own ±1,000 raw command limit; the percentage still uses the PID scale. OPEN mode does not use this PID value."
+                for widget in (metric_label,value_label,reference):attach(widget,helptext)
         # Full native status remains in Diagnostics/report, not repeated here.
         self.action_hint=tk.StringVar(value="Connect to inspect the controller.")
         self.setup_state=tk.StringVar(value="Not connected")
@@ -671,6 +678,7 @@ class Studio:
         self.active_mode.set("No controller connected")
         self.dashboard_hint.set("Select the COM port, baud and address above, then Connect controller. Connecting does not change motor settings.")
         self.demand_label.configure(text="Drive demand")
+        self.demand_reference.set("PID max 8,000 raw")
         self.graph_picker.configure(values=native_graph.VIEWS)
         self.port_picker.configure(state="normal");self.baud_picker.configure(state="readonly");self.address_picker.configure(state="readonly")
         self.disconnect_button.configure(state="disabled");self.connect_button.configure(text="Connect controller",state="normal")

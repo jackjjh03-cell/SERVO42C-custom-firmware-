@@ -20,6 +20,22 @@ class Fake:
     def encoder_sample(self,mode):return (1.0,65536) if mode else None
 
 class ControllerTests(unittest.TestCase):
+    def test_drive_demand_display_uses_native_pid_limit(self):
+        from studio.controller_dashboard import drive_demand_display
+        def snapshot(value,mode=2,drive=1,gates=3,inhibit=0):
+            return {"data":{0:mode,24:drive,32:value},"inhibit":inhibit,"extension":{"gates":gates}}
+        self.assertEqual(drive_demand_display(snapshot(84)),("1.1%","84 / 8,000 raw"))
+        self.assertEqual(drive_demand_display(snapshot((1<<32)-4000)),("50.0%","-4,000 / 8,000 raw"))
+        self.assertEqual(drive_demand_display(snapshot(8000)),("100.0%","8,000 / 8,000 raw"))
+        self.assertEqual(drive_demand_display(snapshot(0)),("0.0%","0 / 8,000 raw"))
+        self.assertEqual(drive_demand_display(snapshot(8001)),("—","Demand out of range"))
+        self.assertEqual(drive_demand_display(snapshot(None)),("—","Demand unavailable"))
+        self.assertEqual(drive_demand_display(snapshot(84,mode=0)),("—","Not used in OPEN"))
+        self.assertEqual(drive_demand_display(snapshot(84,drive=0)),("—","Output disabled"))
+        self.assertEqual(drive_demand_display(snapshot(84,inhibit=1)),("—","Output disabled"))
+        self.assertEqual(drive_demand_display(snapshot(84,gates=0)),("—","Output unconfirmed"))
+        self.assertEqual(drive_demand_display(None),("—","PID max 8,000 raw"))
+
     def test_full_and_monitor_no_write(self):
         c=Fake()
         self.assertEqual(len(read_snapshot(c,True)["data"]),45)

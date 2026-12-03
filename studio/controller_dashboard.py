@@ -49,6 +49,27 @@ MONITOR_FIELDS={selector:(0xd0+group,width*i,width)
                 for width in (8 if group<5 else 16,)
                 for i,selector in enumerate(fields)}
 
+# Native position-loop CONTROL_OUTPUT is clamped to +/-8000 in
+# motion_timer_irq. This is not PWM duty, measured phase current or torque.
+PID_DEMAND_LIMIT=8000
+
+def drive_demand_display(result):
+    """Percentage of the native PID ceiling, with signed raw readback."""
+    if not result or result.get("cal_busy"):
+        return "—","PID max 8,000 raw"
+    d=result.get("data",{})
+    if d.get(0)==0:return "—","Not used in OPEN"
+    if d.get(0) not in (1,2):return "—","Mode unknown"
+    if d.get(24)==0 or result.get("inhibit")==1:return "—","Output disabled"
+    ext=result.get("extension")
+    if d.get(24)!=1 or (ext is not None and ext.get("gates")!=3):
+        return "—","Output unconfirmed"
+    value=d.get(32)
+    if type(value) is not int or not -(1<<31)<=value<1<<32:return "—","Demand unavailable"
+    value=signed32(value)
+    if abs(value)>PID_DEMAND_LIMIT:return "—","Demand out of range"
+    return "{:.1f}%".format(100*abs(value)/PID_DEMAND_LIMIT),"{:,} / {:,} raw".format(value,PID_DEMAND_LIMIT)
+
 def monitor_gap(baud,elapsed,leased=False):
     """Bound background acquisition duty without extending leased-motion gaps."""
     minimum=.035 if baud>=57600 else .1
@@ -760,6 +781,8 @@ class NativeDashboard:
     def units(self):
         a=self.app
         for var in a.metric_vars:var.set("—")
+        demand,reference=drive_demand_display(self.live)
+        a.metric_vars[4].set(demand);a.demand_reference.set(reference)
         if self.live is None:return
         if self.position is not None:
             try:a.metric_vars[0].set(position_text(self.direction_factor()*(self.position-(self.origin or 0)),a.display_unit.get(),a.travel_per_rev.get()))
@@ -771,8 +794,6 @@ class NativeDashboard:
         if self.position is not None and self.live["data"][27] is not None:
             try:a.metric_vars[2].set(position_text(self.direction_factor()*signed32(self.live["data"][27]),a.display_unit.get(),a.travel_per_rev.get()))
             except ValueError:pass
-        demand=self.live["data"].get(32)
-        if demand is not None:a.metric_vars[4].set("{} raw".format(signed32(demand)))
     def render(self,result):
         self.lost_stationary_hold=False
         a=self.app
@@ -927,7 +948,7 @@ class NativeDashboard:
         if sample is not None:
             angle=(self.position%65536)*2*math.pi/65536
             a.encoder_dial.create_line(39,39,39+25*math.sin(angle),39-25*math.cos(angle),fill="#66bdf7",width=3)
-        a.unit_text.set("Position is encoder feedback. "+("Shared zero not yet confirmed; showing native position. " if result.get("display_origin_capable") and self.origin is None else "")+"Speed is estimated from host samples; demand and current feedback are raw values.")
+        a.unit_text.set("Position is encoder feedback. "+("Shared zero not yet confirmed; showing native position. " if result.get("display_origin_capable") and self.origin is None else "")+"Speed is estimated from host samples; demand is relative to the PID limit, not measured load or current.")
         self.pages.render(result,self.kind)
         self.units();self.controls();self.graph(force=self.kind!="poll")
         # Schedule from completed rendering, not its start. Otherwise a
