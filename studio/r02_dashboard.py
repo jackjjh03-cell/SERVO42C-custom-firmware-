@@ -3,6 +3,7 @@ import csv
 import json
 from pathlib import Path
 import time
+import traceback
 import math
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
@@ -30,9 +31,11 @@ def package_build_info(path=None):
         pass
     return "not available"
 # Missing optional telemetry is not evidence that the controller is offline.
-OPTIONAL_FIELDS = (1,2,4,5,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,32,33,38,40,41,42,43,44)
+OPTIONAL_FIELDS = (1,2,4,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,32,33,38,40,41,42,43,44)
 LIVE_FIELDS = (0,3,4,5,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
 FLAG_FIELDS = (5,7,24,26,31,35)
+# Motion-critical flags must be present before validation in every snapshot.
+assert set(FLAG_FIELDS).issubset(LIVE_FIELDS) and not set(FLAG_FIELDS).intersection(OPTIONAL_FIELDS)
 MODE_LABELS = ("OPEN","FOC","UART")
 MOTION_LABELS = ("Increment","Velocity (continuous rotation)","Hold-to-jog","Torque (experimental)","Absolute")
 NATIVE_BAUDS=tuple(str(x) for x in (9600,19200,25000,38400,57600,115200))
@@ -139,8 +142,8 @@ def read_snapshot(client,full=False,cancel=None):
         else:sample=client.encoder_sample(data[0])
     except (IOError,ValueError) as exc:
         sample=None;warnings.append("Encoder position: "+str(exc))
-    if query(0)!=data[0] or query(24)!=data[24]:
-        raise IOError("Native mode/output changed during snapshot; read again")
+    if query(0)!=data[0] or query(24)!=data[24] or query(5)!=data[5]:
+        raise IOError("Native mode/output/direction changed during snapshot; read again")
     # A sweep can be queued between the first extension read and the normal
     # report. Discard ordinary telemetry instead of presenting temporary
     # calibration settings as a normal snapshot.
@@ -773,7 +776,7 @@ class NativeDashboard:
         stamp=time.monotonic()-self.start_time
         if self.history and any(v is not None for v in self.history[-1][1:]):
             self.history.append((max(stamp,self.history[-1][0]),)+(None,)*8)
-        a=self.app;self.last_error=str(exc);a.last_connection_error="Port: {}\nBaud: {}\nAddress: {}\nOperation: {}\n{}".format(self.device,a.native_baud.get(),a.native_address.get(),self.kind,self.last_error);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
+        a=self.app;self.last_error="{}: {}".format(type(exc).__name__,exc);detail="".join(traceback.format_exception(type(exc),exc,exc.__traceback__));a.last_connection_error="Port: {}\nBaud: {}\nAddress: {}\nOperation: {}\n{}".format(self.device,a.native_baud.get(),a.native_address.get(),self.kind,detail);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
         # A failed action may have changed persistent settings before the
         # acknowledgement was lost. A recovered link needs a complete fresh
         # baseline, not just the previous values plus live telemetry.
