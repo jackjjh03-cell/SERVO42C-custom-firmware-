@@ -62,6 +62,15 @@ def apply(root):
  w.execute(addr('auxiliary_timer_irq'))
  assert word(0x10,2)==stopped
  assert command(0xf6,0)==0 and command(0xf6,0x81)==0
+ # Finite trajectories use F7; no lease is active. Exercise the actual
+ # stop routine and timer IRQ rather than a mocked stop.
+ w.ram[0x13]=2
+ assert command(0xf7,0)==1
+ assert w.ram[0x13]==0 and w.ram[latch]==0 and w.ram[0x607]==w.ram[0x5e2]==1
+ assert [w.mmio.get(a0,0) for a0 in gates]==gate_before
+ stopped=word(0x10,2)
+ w.execute(addr('auxiliary_timer_irq'))
+ assert word(0x10,2)==stopped
  assert cmd16(0xa0,3)==1 and command(0xf6,0x81)==1
  if stop_stub is not None:w.callbacks[addr('factory_stop')]=stop_stub
  # Run the native shutdown''')
