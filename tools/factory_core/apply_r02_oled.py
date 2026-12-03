@@ -111,13 +111,11 @@ void render_telemetry(void){
         """uint32_t sysinfo_read(uint32_t index){
     extern volatile uint32_t studio_display_origin;
     extern volatile uint8_t studio_display_origin_ready;
-    if(index==0xe4u)return studio_display_origin_ready?0x5a455231u:0x5a455230u;
+    if(index==0xe4u)return 0x5a455230u|studio_display_origin_ready;
     if(index==0xe5u)return studio_display_origin;""")
     replace(root,"factory/src/commands.c","        }else if(v<=3 && studio_inhibit",
         """        }else if(v==6 && studio_owned && LIVE->control_mode && !MOTION_MODE &&
-                 !magnet_lock && !studio_cal_fault && !studio_storage_fault &&
-                 !studio_trial_active && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) &&
-                 !RAM8(WORK_RAM(WS_ENCODER_STATUS))){
+                 !studio_hard_fault() && !studio_trial_active){
             extern volatile uint8_t studio_display_origin_ready;
             studio_display_origin_ready=0;result=1;
         }else if(v<=3 && studio_inhibit""")
