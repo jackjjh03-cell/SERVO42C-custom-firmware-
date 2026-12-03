@@ -440,7 +440,7 @@ class NativeDashboard:
                 not self.live["storage"] and self.available()):
             self.app.message.set("Controller state changed; release and verify encoder before setting zero.");return
         self.origin=self.position;self.target=None;self.clear();self.units()
-    def move(self,degrees,target=None):
+    def move(self,degrees,target=None,expected_geometry=None):
         try:
             value=Decimal(str(degrees))
             if not value.is_finite() or not 0<abs(value)<=360:raise ValueError("Finite increments must be nonzero and no more than one revolution")
@@ -448,7 +448,7 @@ class NativeDashboard:
         except (ValueError,ArithmeticError) as exc:self.app.message.set(str(exc));return
         def work(c):
             # Native finite dispatch verifies ownership, calibration, protection, idle and output before writing.
-            count=c.start_increment(value,speed,profile,self.cancel)
+            count=c.start_increment(value,speed,profile,self.cancel,expected_geometry=expected_geometry)
             return (str(value),count,target)
         self.action("Move",work)
     def move_steps(self,direction):
@@ -461,11 +461,13 @@ class NativeDashboard:
             self.start_leased(selected,direction);return
         try:distance=self.pages.planned_jog_values()
         except ValueError as exc:self.app.message.set(str(exc));return
-        self.move(direction*distance)
+        self.move(direction*distance,expected_geometry=(self.live["data"].get(11),self.full.get(3)))
     def hold_press(self,direction):
         a=self.app
         if a.mode_choice.get()!=MODE_LABELS[2] or self.motion_choice.get()!="Hold-to-jog":return None
-        if self.hold_active or not self.ready() or self.live['data'].get(0)!=2 or self.pages.motion_input_error(4):return 'break'
+        if self.hold_active or not self.ready() or self.live["data"].get(0)!=2 or self.pages.motion_input_error(4):return "break"
+        d=self.live["data"]
+        if not self.live.get("owner") or self.live.get("inhibit") or d[24]!=1 or d[25] or d[31]!=1 or not self.live.get("extension") or self.live["extension"]["gates"]!=3:return "break"
         self.hold_active=True
         if not self.start_leased(3,direction,hold=True):self.hold_active=False
         return 'break'
