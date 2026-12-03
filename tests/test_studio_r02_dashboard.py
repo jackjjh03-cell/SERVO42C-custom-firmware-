@@ -122,6 +122,14 @@ class R02Tests(unittest.TestCase):
         snap=read_snapshot(c)
         self.assertTrue(snap["display_origin_capable"])
         self.assertIsNone(snap["display_origin"])
+        state[0]=0x5a455233
+        snap=read_snapshot(c)
+        self.assertTrue(snap["direction_capable"])
+        self.assertEqual(snap["display_origin"],origin[0])
+        state[0]=0x5a455232
+        snap=read_snapshot(c)
+        self.assertTrue(snap["direction_capable"])
+        self.assertIsNone(snap["display_origin"])
         state[0]=0xffffffff
         snap=read_snapshot(c)
         self.assertTrue(snap["display_origin_capable"])
