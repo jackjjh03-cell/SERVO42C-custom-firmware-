@@ -869,7 +869,9 @@ class NativeDashboard:
             angle=(self.position%65536)*2*math.pi/65536
             a.encoder_dial.create_line(39,39,39+25*math.sin(angle),39-25*math.cos(angle),fill="#66bdf7",width=3)
         a.unit_text.set("Position is encoder feedback. "+("Shared zero not yet confirmed; showing native position. " if result.get("display_origin_capable") and self.origin is None else "")+"Speed is estimated from host samples; demand and current feedback are raw values.")
-        self.pages.render(result,self.kind);self.units();self.controls();self.graph(force=self.kind!="poll")
+        self.pages.render(result,self.kind)
+        if len(data)==len(FIELDS) and (self.pages.baseline is None or self.pages.system_baseline is None):self.first=True
+        self.units();self.controls();self.graph(force=self.kind!="poll")
         # Schedule from completed rendering, not its start. Otherwise a
         # slow Tk redraw can consume the entire inter-poll window and
         # immediately queue a new worker before the UI can process clicks.
@@ -1086,11 +1088,12 @@ class NativeDashboard:
         # A queued explicit shutdown takes priority over port closure.
         if self.client is not None and self.disable_pending:
             self.disable_pending=False;self.hold_stop_pending=False;self.pending_action=None;self.close_hold_pending=False
+            refresh_baseline=self.first or self.pages.baseline is None or self.pages.system_baseline is None
             def stop():
                 # During calibration the logical drive flag remains zero even
                 # while the sweep gates are open. Check physical gate bits too.
                 self.client.stop_disable()
-                return confirm_shutdown(self.client,read_snapshot(self.client))
+                return confirm_shutdown(self.client,read_snapshot(self.client,full=refresh_baseline))
             self.schedule("disable",stop);return
         if self.close_pending:
             self.pending_action=None
@@ -1148,7 +1151,8 @@ class NativeDashboard:
             self.cancel.clear();self.poll_cancel.clear()
             refresh_settings=time.monotonic()>=self.settings_poll_at
             full=self.cal_busy or self.first
-            settings_cache=None if refresh_settings or velocity is not None or full else dict(self.full)
+            active_motion=bool(self.live and self.live["data"].get(25))
+            settings_cache=None if refresh_settings or velocity is not None or active_motion or full else dict(self.full)
             progress_cache=None if refresh_settings or full or not self.live else self.live.get("extension")
             if refresh_settings:self.settings_poll_at=time.monotonic()+1.0
             def poll():
