@@ -49,6 +49,68 @@ uint32_t menu_enable(uint32_t v) {""")
     if(LIVE->uart_address<0xe0 || LIVE->uart_address>0xe9)LIVE->uart_address=0xe0;
 }
 __attribute__((used,noinline)) void factory_startup_diagnostics(void) {""")
+    # Local UartBaud Disable is a session-only transport switch. The
+    # stored baud/address and motor authorization remain untouched.
+    # A reconnect at the existing baud does not require a flash write.
+    replace(root,"factory/src/board_io.c","void factory_apply_uart(void) {",
+        "volatile uint8_t studio_uart_disabled;\nvoid factory_apply_uart(void) {")
+    replace(root,"factory/src/board_io.c","if (magnet_lock || !LIVE->uart_baud)",
+        "if (magnet_lock || studio_uart_disabled || !LIVE->uart_baud)")
+    replace(root,"factory/src/peripherals.c","void factory_uart_tx_end(void) {",
+        "extern volatile uint8_t studio_uart_disabled;\nvoid factory_uart_tx_end(void) {\n    if(studio_uart_disabled)return;")
+    replace(root,"factory/src/menu.c","uint32_t menu_uart_baud(uint32_t v) {",
+        """extern volatile uint8_t studio_uart_disabled;
+extern void uart_disable(void),factory_apply_uart(void);
+uint32_t menu_uart_baud(uint32_t v) {
+    if(studio_local_busy){
+        if(v==QUERY && studio_uart_disabled)return 0;
+        if(!v){
+            if(!RAM8(WORK_RAM(WS_UART_MOTION_STATE))){
+                studio_uart_disabled=1;
+                uart_disable();
+            }
+            return 0;
+        }
+    }""")
+    replace(root,"factory/src/menu.c","    if (LIVE->uart_baud!=b) {",
+        """    uint8_t was_disabled=studio_uart_disabled;
+    studio_uart_disabled=0;
+    if (LIVE->uart_baud!=b) {""")
+    replace(root,"factory/src/menu.c","        RECORD->runtime.uart_baud=b;\n        factory_commit();\n    }",
+        """        RECORD->runtime.uart_baud=b;
+        factory_commit();
+    }else if(was_disabled)factory_apply_uart();""")
+    # Exercise the actual menu callback and UART peripheral, not a simulated
+    # disconnect. Disable must not touch drive, request, or inhibit latches.
+    replace(root,"tools/test_sysinfo.py",
+        " print('PASS: compiled native UART setup and complete RX/TX IRQ replies in OPEN, FOC and UART at all six baud rates.')",
+        """ transport=VM(flash,ins,bytearray(8192),{},callbacks={
+   addr('peripheral_clock_frequency'):('clock',lambda v:v.r.__setitem__(0,48000000))})
+ put(transport.ram,0x73c,115200,4);put(transport.ram,0x740,0xe0,2)
+ transport.ram[0x735]=2;transport.ram[0x734]=2
+ transport.ram[owner]=1;transport.ram[0x5e2]=1;transport.ram[0x607]=1
+ transport.ram[syms['studio_local_busy']-BASE]=1
+ transport.execute(addr('factory_apply_uart'))
+ def baud_menu(v):
+  transport.r[0]=v;transport.execute(addr('menu_uart_baud'));return transport.r[0]
+ # QUERY is the original menu sentinel 255.
+ transport.ram[0x13]=2;baud_menu(0)
+ assert transport.mmio.get(0x40000004,0)&1
+ transport.ram[0x13]=0
+ for gate in (0x40000c30,0x40000d30):transport.mmio[gate]=0x1000
+ baud_menu(0)
+ assert not transport.mmio.get(0x40000004,0)&3
+ assert baud_menu(255)==0
+ assert int.from_bytes(transport.ram[0x73c:0x740],'little')==115200
+ assert transport.ram[owner]==transport.ram[0x5e2]==transport.ram[0x607]==1 and transport.ram[latch]==0
+ assert all(transport.mmio[a]&0x1000 for a in (0x40000c30,0x40000d30))
+ transport.execute(addr('factory_apply_uart'))
+ assert not transport.mmio.get(0x40000004,0)&3
+ baud_menu(6)
+ assert transport.mmio.get(0x40000004,0)&1 and baud_menu(255)==6
+ assert transport.ram[0x5e2]==transport.ram[0x607]==1
+ print('PASS: local UART off/on preserves stationary motor hold and stored baud; active motion cannot disable transport.')
+ print('PASS: compiled native UART setup and complete RX/TX IRQ replies in OPEN, FOC and UART at all six baud rates.')""")
     # An incomplete/invalid frame may leave rx[0] holding the previous
     # address. Only count==1 constitutes a received address. Once an
     # opcode is known, payload and checksum bytes may equal the address.
