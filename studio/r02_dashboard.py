@@ -34,7 +34,7 @@ OPTIONAL_FIELDS = (1,2,4,5,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,3
 LIVE_FIELDS = (0,3,4,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
 FLAG_FIELDS = (7,24,26,31,35)
 MODE_LABELS = ("OPEN","FOC","UART")
-MOTION_LABELS = ("Position","Velocity","Jog","Torque (raw)")
+MOTION_LABELS = ("Position","Velocity (continuous rotation)","Jog","Torque (raw)")
 NATIVE_BAUDS=tuple(str(x) for x in (9600,19200,25000,38400,57600,115200))
 NATIVE_ADDRESSES=tuple("{:02X}".format(x) for x in range(0xe0,0xea))
 
@@ -190,8 +190,9 @@ class NativeDashboard:
         self.motion_choice=tk.StringVar(value="Position")
         self.motion_selector=ttk.Frame(app.dashboard_motion)
         ttk.Label(self.motion_selector,text="UART movement").pack(side="left")
-        self.motion_picker=ttk.Combobox(self.motion_selector,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=15)
+        self.motion_picker=ttk.Combobox(self.motion_selector,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=28)
         self.motion_picker.pack(side="left",padx=4);self.motion_picker.bind("<<ComboboxSelected>>",lambda _:(self.hold_release(abort=True),self.controls()))
+        self.normal_stop=ttk.Button(app.dashboard_stop.master,text="Stop motion / Hold",command=self.stop_motion)
         self.pages=NativePages(self)
         for cv in (app.graph,self.pages.trace_canvas):
             cv.bind("<Motion>",lambda e,c=cv:native_graph.cursor(c,e),add="+")
@@ -303,6 +304,12 @@ class NativeDashboard:
             else:b.grid_remove()
         # STOP is independent of the UART panel and must remain accessible.
         a.dashboard_stop.grid_configure(column=2 if uart_visible else 0,columnspan=1 if uart_visible else 3)
+        if uart_visible and selected==3:
+            self.normal_stop.grid(row=1,column=0,columnspan=3,sticky="ew",pady=(4,0))
+            stopping=self.hold_stop_pending or self.disable_pending or self.close_pending
+            requested=self.velocity is not None or (self.future is not None and self.kind=="Velocity") or (self.pending_action and self.pending_action[0]=="Velocity")
+            self.normal_stop.configure(state="normal" if requested and not stopping else "disabled")
+        else:self.normal_stop.grid_remove()
         a.zero_button.configure(state="normal" if disabled and calibrated and self.position is not None else "disabled")
         for mode,panel in a.motion_panels.items():
             if visible_motion==2 and mode==1:panel.grid()
@@ -317,7 +324,7 @@ class NativeDashboard:
         a.arm_button.configure(state="disabled");a.motor_current_picker.configure(state="disabled")
         a.dashboard_stop.configure(text="STOP / Disable",state="normal" if self.client is not None and not self.close_pending else "disabled")
         a.dashboard_ack.configure(state="normal" if disabled and d.get(26) else "disabled")
-        hints=("External STEP/DIR; native EN mode applies.","External STEP/DIR; native EN mode applies.","Finite moves with native profiles. Set zero for absolute moves.","Continuous velocity; controller stops on lease expiry or Disable.","Timed jog; controller stops on lease expiry.","Experimental bounded raw torque request; not calibrated N·m. Direction buttons apply the demand.")
+        hints=("External STEP/DIR; native EN mode applies.","External STEP/DIR; native EN mode applies.","Finite moves with native profiles. Set zero for absolute moves.","Continuous rotation: click a direction to start; Stop motion / Hold retains holding torque. STOP / Disable removes output. Lease expiry disables output.","Timed jog; controller stops on lease expiry.","Experimental bounded raw torque request; not calibrated N·m. Direction buttons apply the demand.")
         if self.client is None:hint="Connecting — select mode after readback."
         elif self.cal_busy:hint="Calibration in progress. Disable cancels the sweep."
         elif not self.available():hint="Controller busy — Disable remains available."
@@ -632,7 +639,7 @@ class NativeDashboard:
         a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC feedback raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43])))
         if faults:state="FAULT / CHECK OUTPUT"
         elif not result.get("verified"):state="Read only / control unknown"
-        elif data[25] and data[24]:state="Moving (UART)"
+        elif data[25] and data[24]:state="Continuous rotation active" if self.velocity and not self.hold_active else "Moving (UART)"
         elif data[24]:state="Holding / ready (UART)" if data[0]==2 and result["owner"] and not result["inhibit"] else "Motor enabled"
         elif result["inhibit"]:state="Output inhibited"
         elif not result["owner"]:state="Monitoring standalone controller"
@@ -881,7 +888,7 @@ class NativeDashboard:
         try:a.save_ui_preferences()
         except OSError as exc:a.message.set("Preferences not saved: "+str(exc))
         a.graph.unbind("<Motion>");a.graph.unbind("<Leave>")
-        self.pages.close();a.native=None
+        self.normal_stop.destroy();self.pages.close();a.native=None
         a.mode_picker.configure(values=__import__("studio.presentation",fromlist=["MODE_LABELS"]).MODE_LABELS)
         a.apply_mode_button.configure(text="Apply")
         a.save_mode_button.pack(side="left",padx=4,after=a.apply_mode_button)
