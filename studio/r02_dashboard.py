@@ -943,6 +943,12 @@ class NativeDashboard:
         history=self.frozen if a.graph_paused.get() else list(self.history)
         origin=self.frozen_origin if a.graph_paused.get() else self.origin
         view=a.graph_view.get()
+        context=(view,a.display_unit.get() if view in ("Position","Error") else None,
+                 a.travel_per_rev.get() if view in ("Position","Error") and a.display_unit.get() in ("Millimeters","Inches") else None)
+        if a.graph_scale_context is not None and context!=a.graph_scale_context and a.graph_scale.get() in ("Manual range","Minimum span"):
+            a.graph_scale.set("Auto")
+        a.graph_scale_context=context
+        self.pages.update_graph_controls()
         try:
             rows,series,label=native_graph.window(history,int(a.graph_range.get().split()[0]),view,
                 a.display_unit.get(),a.travel_per_rev.get(),origin)
@@ -955,7 +961,7 @@ class NativeDashboard:
         for cv in (a.graph,self.pages.trace_canvas):
             if cv.winfo_ismapped():
                 try:
-                    native_graph.draw(cv,rows,series,label,int(a.graph_range.get().split()[0]),a.graph_scale.get())
+                    native_graph.draw(cv,rows,series,label,int(a.graph_range.get().split()[0]),a.graph_scale.get(),span=a.graph_span.get(),lower=a.graph_lower.get(),upper=a.graph_upper.get())
                 except Exception as exc:
                     # Rendering failures must not invalidate serial feedback
                     # or invoke the link-loss path (which redraws the graph).
