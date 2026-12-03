@@ -58,7 +58,7 @@ def main():
     manifest={"source_repository":"jackjjh03-cell/OpenSERVO42C-Firmware-Decompilation","upstream_commit":a.upstream,
               "integration_commit":a.commit,"application_sha256":digest,
               "hex_sha256":hashlib.sha256(hex_bytes).hexdigest(),"application_extent":extent,
-              "application_limit":LIMIT,"reserved_start":LIMIT,"status":"Factory-derived R02 candidate; physical motor operation unverified"}
+              "application_limit":LIMIT,"reserved_start":LIMIT,"status":"OpenSERVO42C application; physical motor operation unverified"}
     if a.profiled_candidate:
         manifest.update(trajectory_profiles=True, travel_limits=False, compiler_configuration=a.compiler_configuration, control_model_parity=True)
     if a.independent_ramps:manifest["independent_ramps"]=True
@@ -80,7 +80,7 @@ def main():
         "stack_high_water_measured":False})
     # A failed resource check must leave previously published files alone.
     a.output.mkdir(parents=True,exist_ok=True)
-    (a.output/"FACTORY-CORE-R02-application.hex").write_bytes(hex_bytes)
+    (a.output/"OpenSERVO42C-application.hex").write_bytes(hex_bytes)
     (a.output/"FACTORY-CORE-BUILD.json").write_text(json.dumps(manifest,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(manifest,indent=2))
 

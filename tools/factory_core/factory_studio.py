@@ -234,7 +234,7 @@ class FactoryClient:
         self.identify()
         data=[self.query(i) for i in range(len(FIELDS))]
         if data[0] not in (0,1,2) or data[2]!=self.address or data[6] not in (0,1,2):
-            raise IOError("Not a verified R02 diagnostic response")
+            raise IOError("Not a verified controller diagnostic response")
         return data
     def pc_inhibited(self):
         self.identify()

@@ -1,4 +1,4 @@
-"""Native R02 pages within the original Studio notebook.
+"""Native controller pages within the original Studio notebook.
 
 Native factory settings persist immediately. Never translate Q9 gains into the
 archived MOTOR Q12 configuration or manufacture unsupported fault data.
@@ -116,7 +116,7 @@ class NativePages:
         # Put the native controls in the same sidebar and main notebook,
         # not an overlay replacing the original Studio.
         for name in ("Motor setup","PID tuning","Calibration","Response trace","Diagnostics"):
-            frame=ttk.Frame(a.workspace_book,padding=12);a.workspace_book.add(frame,text="R02 "+name)
+            frame=ttk.Frame(a.workspace_book,padding=12);a.workspace_book.add(frame,text=name)
             self.frames[name]=frame
         setup=self.frames["Motor setup"]
         heading=ttk.Frame(setup);heading.pack(fill="x")
@@ -691,7 +691,7 @@ class NativePages:
         if self.s.hold_active:self.s.hold_release(abort=True)
         if name=="Dashboard":self.a.workspace_book.select(self.a.workspace_routes[name][1])
         elif name in self.frames:self.a.workspace_book.select(self.frames[name])
-        else:self.a.message.set("Travel limits are excluded from native R02.")
+        else:self.a.message.set("Travel limits are excluded from native controller.")
     def change_transport(self,which):
         live=self.s.live
         if not live or not live.get("verified") or not (live.get("extension") or {}).get("transport_config") or not live["inhibit"]:return

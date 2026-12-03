@@ -754,7 +754,7 @@ class Studio:
 
     def submit(self, action, done=None, quiet=False, urgent=False, internal=False):
         if getattr(self,"native",None) is not None:
-            if not quiet:self.message.set("This operation has not yet been migrated to native R02. No command sent.")
+            if not quiet:self.message.set("This operation has not yet been migrated to native controller. No command sent.")
             return False
         if urgent:
             self.cancel_trial.set()
@@ -858,7 +858,7 @@ class Studio:
 
     def open_factory_core(self):
         """Explicit protocol choice: never probe legacy by sending framed motion bytes."""
-        if self.native is not None:self.message.set("Disconnect R02 first.");return
+        if self.native is not None:self.message.set("Disconnect controller first.");return
         if self.factory_window is not None:
             self.factory_window.lift();return
         if self.connected or self.future is not None or self.client is not None:
@@ -893,14 +893,14 @@ class Studio:
                 except Exception:pass
             self.connection_text.set("DISCONNECTED")
             detail=("Could not identify factory-core on "+device+" at 115200 baud, address E0.\n\n"
-                    "Use firmware/r02-development/R02-application.hex. "
+                    "Use firmware/application/OpenSERVO42C-application.hex. "
                     "Check controller UART settings, TX/RX/GND and the selected COM port.\n\n"
                     "Serial error: "+str(exc))
             self.message.set("Factory-core connection failed: "+str(exc))
             messagebox.showerror("Connection failed",detail,parent=self.root)
 
     def connect(self):
-        if self.native is not None:self.message.set("Disconnect R02 first.");return
+        if self.native is not None:self.message.set("Disconnect controller first.");return
         if self.factory_window is not None:
             self.message.set("Close the Factory core panel before connecting custom firmware.");return
         if self.closing:return
@@ -1213,7 +1213,7 @@ class Studio:
     def command(self, opcode, *values):
         if getattr(self,'native',None) is not None:
             if opcode==p.ACK:self.native.ack();return True
-            self.message.set('Use the native R02 controls for this command. No independent MOTOR packet sent.');return False
+            self.message.set('Use the native controller controls for this command. No independent MOTOR packet sent.');return False
         # Validate locally before queueing; malformed edits must not invalidate
         # a healthy monitor snapshot or send a partial configuration.
         try:

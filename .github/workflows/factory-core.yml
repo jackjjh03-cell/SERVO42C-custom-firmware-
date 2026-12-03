@@ -77,7 +77,7 @@ jobs:
           grep -F 'PASS: 96 motion_timer_irq comparisons' control-parity.log
           grep -F 'PASS: 96 current_adc_irq comparisons' control-parity.log
           grep -F 'PASS: 192 exact stock-machine-code comparisons' control-parity.log
-      - name: Export R02 application and native protocol client
+      - name: Export OpenSERVO42C application and native protocol client
         run: |
           set -eu
           src='factory-upstream/Firmware Releases/R02/SERVO42C_Custom_R02_Source'
@@ -94,7 +94,7 @@ jobs:
           PY
           cp "$src/build/custom/servo42c.map" "$src/build/custom/build_report.json" control-parity.log factory-source-audit.log factory-core-artifacts/
           # Preserve source for direct local inspection, including generated patches and tests.
-          tar --exclude=build -czf factory-core-artifacts/r02-generated-source.tar.gz -C "$src" .
+          tar --exclude=build -czf factory-core-artifacts/OpenSERVO42C-source.tar.gz -C "$src" .
           cp "$src/tools/config_editor.py" factory-core-artifacts/
           cp tools/factory_core/factory_studio.py tools/factory_core/factory_tuning.py tools/factory_core/factory_motion.py tools/factory_core/apply_studio_interface.py tools/factory_core/apply_trajectory_research.py tools/factory_core/factory_profile.c tools/factory_core/factory_profile.h tools/factory_core/research_asymmetric_profile.c tools/factory_core/research_asymmetric_profile.h tools/factory_core/qualify_asymmetric_target.py tools/factory_core/research_lto.py tools/factory_core/compare_factory_control.py tools/factory_core/README.md factory-core-artifacts/
           python3 tools/factory_core/test_factory_studio.py
@@ -147,28 +147,28 @@ jobs:
         with:
           name: factory-core-${{ github.sha }}
           path: factory-core-artifacts
-      - name: Assemble matched development package
+      - name: Assemble matched distribution package
         run: |
           set -eu
-          mkdir -p package/firmware/r02-development
-          git archive HEAD studio tools docs README.md LICENSE NOTICE.md firmware/README.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
+          mkdir -p package/firmware/application
+          git archive HEAD studio tools/inspect_factory_backup.py tools/factory_core/factory_studio.py tools/factory_core/factory_motion.py tools/factory_core/factory_tuning.py tools/factory_core/README.md docs README.md LICENSE NOTICE.md firmware/README.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
           # Verify the actual application and its runtime modules in the distributed tree.
           cmp studio/app.py package/studio/app.py
           cmp studio/r02_dashboard.py package/studio/r02_dashboard.py
           cmp tools/factory_core/factory_studio.py package/tools/factory_core/factory_studio.py
-          cp factory-core-artifacts/FACTORY-CORE-R02-application.hex package/firmware/r02-development/R02-application.hex
-          cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/r02-development/R02-BUILD.json
-          cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log package/firmware/r02-development/
-          cp factory-core-artifacts/r02-generated-source.tar.gz package/firmware/r02-development/
+          cp factory-core-artifacts/OpenSERVO42C-application.hex package/firmware/application/OpenSERVO42C-application.hex
+          cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/application/BUILD.json
+          cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log package/firmware/application/
+          cp factory-core-artifacts/OpenSERVO42C-source.tar.gz package/firmware/application/
           test "$(git ls-files '*.hex' | wc -l)" -eq 1
           test "$(find package -iname '*.hex' | wc -l)" -eq 1
           printf '%s\n' 'OpenSERVO42C firmware and Studio' 'Read README.md and firmware/README.md before flashing.' 'Use the included HEX and Studio. Do not mass erase or overwrite reserved pages.' 'Set UART baud/address to match the controller (normally 115200 / E0).' 'Initial calibration is performed onboard.' 'Run setup_studio.cmd, then Start Studio.vbs.' 'Use an independent hardware power cutoff during motor tests.' > package/START-HERE.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: R02-matched-development-${{ github.sha }}
+          name: OpenSERVO42C-matched-${{ github.sha }}
           path: package/
           if-no-files-found: error
-      - name: Verify R02 application and publish only after regression checks
+      - name: Verify OpenSERVO42C application and publish only after regression checks
         run: |
           set -eu
           python3 - <<'PY'
@@ -177,7 +177,7 @@ jobs:
           from export_application import decode
           p=pathlib.Path('factory-core-artifacts')
           m=json.loads((p/'FACTORY-CORE-BUILD.json').read_text())
-          h=p/'FACTORY-CORE-R02-application.hex'
+          h=p/'OpenSERVO42C-application.hex'
           assert m['integration_commit']==os.environ['GITHUB_SHA']
           assert m['trajectory_profiles'] is True and m['travel_limits'] is False
           assert m['independent_ramps'] is True
@@ -198,11 +198,11 @@ jobs:
             exit 0
           fi
           git checkout -B main origin/main
-          mkdir -p firmware/r02-development
-          cp factory-core-artifacts/FACTORY-CORE-R02-application.hex firmware/r02-development/R02-application.hex
-          cp factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/r02-development/R02-BUILD.json
-          git add -f firmware/r02-development/R02-application.hex
-          git add firmware/r02-development/R02-BUILD.json
+          mkdir -p firmware/application
+          cp factory-core-artifacts/OpenSERVO42C-application.hex firmware/application/OpenSERVO42C-application.hex
+          cp factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/application/BUILD.json
+          git add -f firmware/application/OpenSERVO42C-application.hex
+          git add firmware/application/BUILD.json
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if ! git diff --cached --quiet; then

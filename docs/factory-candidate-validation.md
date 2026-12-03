@@ -6,7 +6,7 @@ This sequence is for the primary factory-derived application, not the older MOTO
 
 - Use an unloaded, securely mounted motor with independent power removal and a suitable current-limited supply. Do not install on a working mechanism.
 - Verify a complete original backup from the **same controller**, including settings, identity, calibration knots and LUT. Restore and confirm stock operation first if the independent custom layout was previously used.
-- Use the candidate application HEX only; do not mass erase or program another board's identity/calibration. Verify the HEX hash and application limit in R02-BUILD.json.
+- Use the candidate application HEX only; do not mass erase or program another board's identity/calibration. Verify the HEX hash and application limit in BUILD.json.
 - Retain the same motor, magnet, supply and stock settings for comparison. Stock startup may energize or move the motor depending on saved settings.
 - Record the actual build commit, controller revision and motor wiring.
 

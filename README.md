@@ -23,8 +23,8 @@ The firmware is designed for the original SERVO42C with the HC32L130F8UA microco
 
 | File | Description |
 | --- | --- |
-| [Firmware HEX](firmware/r02-development/R02-application.hex) | Application image for the controller |
-| [Build information](firmware/r02-development/R02-BUILD.json) | Source revision, SHA-256 checksums and memory usage |
+| [Firmware HEX](firmware/application/OpenSERVO42C-application.hex) | Application image for the controller |
+| [Build information](firmware/application/BUILD.json) | Source revision, SHA-256 checksums and memory usage |
 | [Firmware and Studio packages](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) | Matching firmware, Studio and build files |
 
 Open the latest successful workflow and download its matched development package from the Artifacts section. GitHub may require you to sign in to download an artifact.

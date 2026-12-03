@@ -4,8 +4,8 @@ The firmware is intended for the original MKS SERVO42C with an HC32L130F8UA micr
 
 ## Downloads
 
-- [Application HEX](r02-development/R02-application.hex)
-- [Build manifest and checksums](r02-development/R02-BUILD.json)
+- [Application HEX](application/OpenSERVO42C-application.hex)
+- [Build manifest and checksums](application/BUILD.json)
 - [Matching firmware and Studio packages](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml)
 
 Use the firmware and Studio from the same successful build. The manifest identifies the exact source revision, image checksums and memory usage.

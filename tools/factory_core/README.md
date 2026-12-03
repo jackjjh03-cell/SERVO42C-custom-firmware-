@@ -27,7 +27,7 @@ The sine lookup table is stored as packed two-bit second differences for one qua
 
 ## Build outputs
 
-The application HEX and build manifest are published in [firmware/r02-development](../../firmware/r02-development/) when the verification workflow succeeds.
+The application HEX and build manifest are published in [firmware/application](../../firmware/application/) when the verification workflow succeeds.
 
 The Actions artifacts contain the matching firmware and Studio package, generated source archive, linker map, build report and factory-control comparison logs. The manifest identifies the original source revision, integration commit, application checksum, HEX checksum and memory usage.
 

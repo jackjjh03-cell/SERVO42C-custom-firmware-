@@ -1,6 +1,6 @@
 # Current integration status
 
-The active project is on `main`. The application is built from the pinned factory reconstruction with the integration scripts in [tools/factory_core](../tools/factory_core/). The current firmware and exact build information are in [firmware/r02-development](../firmware/r02-development/). Use the manifest rather than a hardcoded application size or historical commit when identifying the latest build.
+The active project is on `main`. The application is built from the pinned factory reconstruction with the integration scripts in [tools/factory_core](../tools/factory_core/). The current firmware and exact build information are in [firmware/application](../firmware/application/). Use the manifest rather than a hardcoded application size or historical commit when identifying the latest build.
 
 ## Firmware
 

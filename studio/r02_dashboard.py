@@ -22,7 +22,7 @@ from . import r02_native as native
 def package_build_info(path=None):
     """Identify the local matched package, not the controller's flashed image."""
     if path is None:
-        path=Path(__file__).resolve().parent.parent/"firmware"/"r02-development"/"R02-BUILD.json"
+        path=Path(__file__).resolve().parent.parent/"firmware"/"application"/"BUILD.json"
     try:
         doc=json.loads(path.read_text(encoding="utf-8"))
         value=doc["integration_commit"]
@@ -153,7 +153,7 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
     if data[0] not in (0,1,2):invalid["Control mode"]=data[0]
     if data[6] not in (0,1,2):invalid["Enable mode"]=data[6]
     if data[25] not in (0,1,2):invalid["UART motion state"]=data[25]
-    if invalid:raise IOError("Invalid R02 readback: "+", ".join("{}={}".format(k,v) for k,v in invalid.items()))
+    if invalid:raise IOError("Invalid controller readback: "+", ".join("{}={}".format(k,v) for k,v in invalid.items()))
     for i in fields:
         if i not in OPTIONAL_FIELDS:continue
         if i in cached_fields and settings_cache.get(i) is not None:
@@ -862,7 +862,7 @@ class NativeDashboard:
             self.auto_stop_sent=True;self.disable_pending=True
     def disable(self):
         if self.client is None or self.close_pending:
-            self.app.message.set("No active R02 serial session. Use independent hardware stop.");return
+            self.app.message.set("No active controller serial session. Use independent hardware stop.");return
         self.initial_read_only=False
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
         self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.disable_pending=True
@@ -871,7 +871,7 @@ class NativeDashboard:
     def reconnect(self):
         if self.future is not None and self.kind=="open":return
         if self.live is not None:
-            self.app.message.set("Already connected to native R02.");return
+            self.app.message.set("Already connected to native controller.");return
         if self.client is not None and self.future is None and not self.close_pending and not self.disable_pending and self.cached is None:
             self.cancel.clear();self.failures=0
             self.app.connection_text.set("CONNECTING");self.app.connect_button.configure(text="Connecting…",state="disabled")
@@ -914,7 +914,7 @@ class NativeDashboard:
             elif stop_first:
                 if not messagebox.askyesno("Disconnect","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
             elif (self.live is None or self.live["data"][24]) and not (self.cached is None and self.initial_read_only):
-                if not messagebox.askyesno("Disconnect R02","Standalone motor operation may continue. Disconnect without taking control?",parent=self.app.root):return
+                if not messagebox.askyesno("Disconnect controller","Standalone motor operation may continue. Disconnect without taking control?",parent=self.app.root):return
         # Tk confirmation dialogs run a nested event loop. An in-flight
         # action can acquire ownership or start motion while the dialog is
         # displayed. Re-evaluate before closing rather than using stale consent.
@@ -1172,14 +1172,14 @@ class NativeDashboard:
                           "", "Last 40 raw traffic records:", "\n".join(self.client.traffic_text(True).splitlines()[-40:])))
         report="\n".join(lines)
         if save:
-            path=filedialog.asksaveasfilename(defaultextension=".txt",initialfile="R02-report.txt",filetypes=[("Text","*.txt")])
+            path=filedialog.asksaveasfilename(defaultextension=".txt",initialfile="OpenSERVO42C-report.txt",filetypes=[("Text","*.txt")])
             if path:
                 try:
                     with open(path,"w",encoding="utf-8") as f:f.write(report+"\n")
                 except OSError as exc:a.message.set(str(exc));return
             else:return
         else:a.root.clipboard_clear();a.root.clipboard_append(report)
-        a.message.set("Cached native R02 report "+("saved." if save else "copied."))
+        a.message.set("Cached native controller report "+("saved." if save else "copied."))
     def export(self):
         path=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
         if path:
