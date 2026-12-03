@@ -35,7 +35,7 @@ Connecting is read-only. Studio identifies the operating mode, loads the control
 
 ## Workspace
 
-The sidebar contains Dashboard, Motor setup, PID tuning, Live graphs, Calibration, Phase feedback and Diagnostics.
+The sidebar contains Dashboard, Motor setup, PID tuning, Live graphs, Calibration and Diagnostics.
 
 Use the mouse wheel or scrollbar to move through longer pages.
 
@@ -102,7 +102,7 @@ The settings page is divided into four tabs.
 | FOC | FOC motor and control-loop settings |
 | UART | UART motor and control-loop settings |
 
-Disable output before writing controller settings. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over or focus a setting for its description and accepted range.
+Disable output before writing controller settings. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over, focus or press F1 on a setting for its description and accepted range. The System tab groups motor, enable/protection, display and communications settings; additional read-only details can be expanded.
 
 **Apply** writes the selected settings and verifies controller readback. The controller's factory settings are stored in flash. Saving a PC profile is a separate operation.
 
@@ -114,7 +114,7 @@ Stall recovery defaults to Manual. The optional one-shot acknowledgement clears 
 
 ### Named profiles
 
-Each operating mode has its own profile library on the PC. Use the profile selector to load a saved configuration, create a new profile from factory defaults, or save and rename your own settings. Profiles can also be imported, exported and deleted.
+Each operating mode has its own profile library on the PC, with a default profile if no saved profile exists. Connection readback is not replaced by default values. Use the profile selector to load a saved configuration, create a new profile from factory defaults, or save and rename your own settings. Profiles can also be imported, exported and deleted.
 
 For example, to retain your FOC configuration while adjusting UART:
 
@@ -177,7 +177,7 @@ The Dashboard and Live graphs page share the same recorded samples. Select a vie
 - Both ADC feedback channels.
 - Electrical phase index.
 
-Live graphs shows the selected trace and an optional scrollable overview of the other traces. Use **Pop out** to open any graph in its own resizable window. All views use the same recorded samples. Hover over a graph for cursor readouts and inspect the minimum, maximum, mean and peak-to-peak statistics below it.
+Live graphs has individual tabs for each trace. Each tab has its own time window and Y-axis scaling. Position and following error also have independent display units; the other graphs use their appropriate fixed units. Use **Pop out** to open the same view in a resizable window. All views share recorded samples. Hover for cursor readouts; statistics appear below each graph.
 
 | Y scale | Behavior |
 | --- | --- |
@@ -186,7 +186,7 @@ Live graphs shows the selected trace and an optional scrollable overview of the 
 | Minimum span | Sets a minimum vertical range so small variations are not magnified excessively. |
 | Manual range | Uses the entered minimum and maximum. |
 
-Custom scaling uses the selected graph's units and applies to that graph. Other traces in the overview use automatic scaling. Grid spacing and numerical precision adapt to the visible data. Missing readings interrupt the trace rather than being treated as zero.
+Custom scaling uses each graph's own units and affects only that graph. Grid spacing and numerical precision adapt to the visible data. Missing readings interrupt the trace rather than being treated as zero.
 
 Use Freeze to inspect a captured view, Clear to remove the recorded trace, or Export CSV to save the available samples. Clearing the trace does not set the motor position to zero.
 
@@ -194,9 +194,9 @@ Live telemetry polls prioritize responsive feedback and check the controller's s
 
 Display units, graph range, window size and finite profile shape are remembered between sessions. Motion rate and raw demand start at conservative defaults.
 
-## Phase feedback
+### Electrical and current feedback
 
-The Phase feedback page displays raw ADC channel readings, electrical phase, native control demand and the stored OPEN Ma setting. The Live graphs page provides the corresponding feedback traces.
+The Electrical phase tab includes electrical phase, raw ADC channels, control demand and stored OPEN Ma readouts. The Current feedback tab includes the electrical-reference capture and current calibration worksheet.
 
 Use **Read electrical reference** to capture the factory ADC zero offsets and signed offset-minus-sample values on compatible firmware. The latest explicit capture is included in the diagnostic report.
 
@@ -208,7 +208,7 @@ This worksheet is a PC-side analysis tool. It does not change the controller's c
 
 For initial calibration, use the controller's onboard Calibrate menu if serial communication is unavailable.
 
-Once connected, the Calibration page can start the native sweep, display its progress and read the stored calibration knots. The table can be graphed and exported to CSV. Calibration is specific to the motor and encoder alignment; do not import another controller's calibration table.
+Once connected, the Calibration page can start the sweep, display progress and read the 200 stored records with output disabled or during idle UART hold. Read errors identify the failed condition or record. Save the table as CSV or a checked JSON calibration archive with assembly label and geometry. Inspect a saved archive to validate its structure and checksum. Controller restore is not available in the current firmware; inspecting a file never writes to the controller. Calibration is specific to the exact motor, controller and encoder alignment.
 
 The live encoder panel shows the raw 14-bit sensor reading, calibrated angle and native multi-turn position when available. These are sequential UART readings, not simultaneous measurements of calibration accuracy.
 
@@ -216,9 +216,9 @@ The calibration procedure moves the shaft even while normal output is inhibited.
 
 ## PID tuning
 
-Select UART mode and open PID tuning with output inhibited or in a confirmed stationary Studio-owned hold. The page shows the current Kp, Ki and Kd values and explains any conditions that prevent automatic tuning. The motor must be calibrated, protected and under Studio control. **Edit gains** opens the active mode's settings for manual adjustment.
+The PID tuning page shows current gains and directly edits the same Kp, Ki and Kd values as the active FOC or UART profile. Disable output, edit the gains and use **Apply PID gains**. Other pending mode settings must be reviewed in Motor setup first. Automatic tuning requires UART mode, calibrated protected output and PC ownership; use inhibited output or confirmed stationary hold.
 
-Choose an optimization objective:
+Choose what the tuning tests should prioritize:
 
 | Objective | Emphasis |
 | --- | --- |
@@ -229,9 +229,9 @@ Choose an optimization objective:
 
 Choose **Quick** to compare proportional gain adjustments in up to five pairs of moves, or **Thorough** to compare P, I, D and combined adjustments in up to ten pairs. Select **Start automatic tuning** and review the movement confirmation. Each pair consists of forward and reverse 10-degree moves. Baseline and promising results are repeated.
 
-The results include position, error and demand traces, RMS error, overshoot, settling time and control effort. Select a trial and direction to compare it with the original response. Export the trial samples if you want to retain them.
+The results include position, error and demand traces, RMS error, overshoot, settling time and control effort. Select a trial and direction to compare its measured response with the original gains and commanded position target. These are actual host-sampled measurements, not predictions of untested gain values. Export the trial samples if you want to retain them.
 
-Trial gains are temporary. The original gains are restored. If the trial began in a confirmed stationary hold, Studio attempts to restore that hold only after successful completion and fresh safety readback. Otherwise output remains inhibited. Cancellation or failure does not restore hold. Use **Review recommended gains** to transfer the recommendation into the UART editor after verifying the tested settings are still applicable. Review, apply and save the profile separately. Manual gain adjustments are available in Motor setup.
+Trial gains are temporary. The original gains are restored. If the trial began in a confirmed stationary hold, Studio attempts to restore that hold only after successful completion and fresh safety readback. Otherwise output remains inhibited. Cancellation or failure does not restore hold. Use **Review recommended gains** to load the recommendation into the shared UART editor after checking the tested settings. Review on the PID page, apply the gains and save the named profile separately.
 
 ### Performance test
 
