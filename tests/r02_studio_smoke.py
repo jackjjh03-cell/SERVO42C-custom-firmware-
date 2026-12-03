@@ -1,5 +1,7 @@
 """Native R02 main dashboard, serial boundary modeled; no physical output."""
 import pathlib,sys,tempfile,time,tkinter as tk
+from unittest.mock import patch
+from types import SimpleNamespace
 from tkinter import ttk,messagebox
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from studio.app import Studio
@@ -28,8 +30,19 @@ def main():
     root.report_callback_exception=lambda *args:errors.append(args)
     c=Client()
     with tempfile.TemporaryDirectory() as folder:
-        a=Studio(root,preferences_path=pathlib.Path(folder)/"prefs.json",native_opener=lambda device:c)
-        a.port.set("COM12")
+        location=pathlib.Path(folder)/"prefs.json"
+        location.write_text('{"port":"COM12","baud":"115200","address":"E0"}',encoding="utf-8")
+        silent=Client();silent.read_errors=100
+        opened=[]
+        def opener(device):
+            opened.append(device)
+            if device=="COM99":raise IOError("could not open port COM99")
+            return silent if device=="COM98" else c
+        with patch("serial.tools.list_ports.comports",return_value=[SimpleNamespace(device="COM12")]):
+            a=Studio(root,preferences_path=location,native_opener=opener)
+            assert a.port.get()==""
+            a.refresh_ports()
+            assert a.port.get()=="" and tuple(a.port_picker["values"])==("COM12",)
         assert root.title()=="OpenSERVO42C Studio"
         def wait(pred):
             deadline=time.monotonic()+6
@@ -43,12 +56,27 @@ def main():
                 yield from widgets(child)
         messagebox.askyesno=lambda *x,**kw:(_ for _ in ()).throw(AssertionError("unexpected confirmation"))
         b=next(w for w in widgets(root) if isinstance(w,ttk.Button) and w.cget("text")=="Connect controller")
+        # No implicit connection, even when a single port is available.
         b.invoke()
+        assert a.native is None and not opened and "Select a serial port" in a.message.get()
+        a.port.set("COM99");b.invoke()
+        wait(lambda:a.native is None)
+        assert a.port.get()=="" and "Cannot open serial port" in a.message.get()
+        assert str(a.port_picker.cget("state"))=="normal" and str(b.cget("state"))=="normal"
+        assert b.cget("text")=="Connect controller" and str(a.disconnect_button.cget("state"))=="disabled"
+        # A port that opens but never replies also returns to the selector
+        # after bounded read-only retries, without sending a motor command.
+        a.port.set("COM98");b.invoke()
+        wait(lambda:a.native is None)
+        assert silent.port.closed and not silent.writes and a.port.get()==""
+        assert str(a.port_picker.cget("state"))=="normal"
+        a.port.set("COM12");b.invoke()
         wait(lambda:a.native is not None and "LINK UNKNOWN" in a.connection_text.get())
         assert a.native.client is c and not c.port.closed and not c.writes
         assert "simulated initial read failure" in a.native.last_error
         wait(lambda:a.native is not None and a.native.live is not None)
         assert a.factory_window is None and a.connection_text.get()=="CONNECTED"
+        assert a.connect_button.cget("text")=="Connected" and str(a.connect_button.cget("state"))=="disabled"
         assert a.dashboard_motion.winfo_ismapped()
         # Actual FOC mode: no UART jog panel or direction controls.
         assert not a.native.motion_selector.winfo_manager()
@@ -91,6 +119,8 @@ def main():
         a.disconnect()
         wait(lambda:a.native is None)
         assert c.port.closed
+        assert a.connect_button.cget("text")=="Connect controller" and str(a.connect_button.cget("state"))=="normal"
+        assert str(a.port_picker.cget("state"))=="normal"
         assert str(a.workspace_buttons["Motor setup"].cget("state"))=="normal"
         assert str(a.baud_picker.cget("state"))=="readonly" and str(a.address_picker.cget("state"))=="readonly"
         assert not a.workspace_buttons["Travel limits"].winfo_manager()
