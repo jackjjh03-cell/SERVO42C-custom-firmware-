@@ -81,12 +81,12 @@ void render_telemetry(void){
         char *p=rows[0];while(*p)p++;
         copy_literal(p,TEXT_ADDR(RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))?"ON":"OFF"));
         if(studio_display_origin_ready && LIVE->control_mode && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) && !RAM8(WORK_RAM(WS_ENCODER_STATUS)))
-            display_number(rows[1],"P ",angle_tenths((int32_t)(RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW))-studio_display_origin)),1);
-        else copy_literal(rows[1],TEXT_ADDR("P --"));
+            display_number(rows[1],"Pd ",angle_tenths((int32_t)(RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW))-studio_display_origin)),1);
+        else copy_literal(rows[1],TEXT_ADDR("Pd --"));
         rpm_line(rows[2]);
     }else{
         rpm_reset();
-        display_number(rows[0],"E ",angle_tenths((int32_t)RAM32(WORK_RAM(WS_POSITION_ERROR))),1);
+        display_number(rows[0],"Ed ",angle_tenths((int32_t)RAM32(WORK_RAM(WS_POSITION_ERROR))),1);
         display_number(rows[1],"S ",bounded_pair(WS_MOTION_POSITION),0);
         display_number(rows[2],"U ",(int32_t)RAM32(WORK_RAM(WS_CONTROL_OUTPUT)),0);
     }
@@ -112,7 +112,8 @@ void render_telemetry(void){
     extern volatile uint32_t studio_display_origin;
     extern volatile uint8_t studio_display_origin_ready;
     if(index==0xe4u)return 0x5a455230u|studio_display_origin_ready;
-    if(index==0xe5u)return studio_display_origin;""")
+    if(index==0xe5u)return studio_display_origin;
+    if(index==0xe3u){extern volatile uint16_t studio_raw_encoder_sample;return 0x10000u|studio_raw_encoder_sample;}""")
     replace(root,"factory/src/commands.c","        }else if(v<=3 && studio_inhibit",
         """        }else if(v==6 && studio_owned && LIVE->control_mode && !MOTION_MODE &&
                  !studio_hard_fault() && !studio_trial_active){
@@ -120,9 +121,20 @@ void render_telemetry(void){
             studio_display_origin_ready=0;result=1;
         }else if(v<=3 && studio_inhibit""")
     replace(root,"tools/test_sysinfo.py","  assert value==want,(idx,payload.hex(),hex(want))",
-        """  if idx==0xe4:want=0x5a455231 if w.ram[syms['studio_display_origin_ready']-BASE] else 0x5a455230
+        """  if idx==0xe3:want=0x10000|int.from_bytes(w.ram[syms['studio_raw_encoder_sample']-BASE:syms['studio_raw_encoder_sample']-BASE+2],'little')
+  if idx==0xe4:want=0x5a455231 if w.ram[syms['studio_display_origin_ready']-BASE] else 0x5a455230
   if idx==0xe5:want=int.from_bytes(w.ram[syms['studio_display_origin']-BASE:syms['studio_display_origin']-BASE+4],'little')
   assert value==want,(idx,payload.hex(),hex(want))""")
+    # Record only the existing encoder read, never initiate an extra SPI
+    # transaction from UART diagnostics. Zero means no valid raw sample.
+    replace(root,"factory/src/encoder_io.c","uint32_t factory_read_encoder(void) {",
+        "volatile uint16_t studio_raw_encoder_sample;\nuint32_t factory_read_encoder(void) {")
+    replace(root,"factory/src/encoder_io.c","    if (!read_pair(&hi, &lo)){\n        if(LIVE->control_mode){",
+        "    if (!read_pair(&hi, &lo)){\n        studio_raw_encoder_sample=0;\n        if(LIVE->control_mode){")
+    replace(root,"factory/src/encoder_io.c","    return (uint16_t)(((hi&1023u)<<6)+((lo&65535u)>>2));",
+        """    uint16_t raw=(uint16_t)(((hi&1023u)<<6)+((lo&65535u)>>2));
+    studio_raw_encoder_sample=raw<16384u?raw+1u:0;
+    return raw;""")
     # The factory main and first-calibration menus already dispatch to
     # factory_calibrate. Keep their exact descriptor tables and callbacks.
     # Display the full nine-letter label and give every 10-glyph row its
@@ -253,29 +265,29 @@ void render_menu_rows(void) {""")
  oled.ram[0x735]=1;oled.ram[0xb]=1;oled.ram[0x5e2]=0
  put(oled.ram,0x638,65518,8);put(oled.ram,0x690,16384,8);put(oled.ram,0x66c,-182,4);put(oled.ram,0x680,1234,8)
  oled.execute(addr('render_telemetry'))
- assert screen[-1]==['FOC OFF','P --','RPM --'],screen[-1]
+ assert screen[-1]==['FOC OFF','Pd --','RPM --'],screen[-1]
  oled.execute(addr('studio_display_position_sample'))
  oled.execute(addr('render_telemetry'))
- assert screen[-1]==['FOC OFF','P 0.0','RPM --'],screen[-1]
+ assert screen[-1]==['FOC OFF','Pd 0.0','RPM --'],screen[-1]
  oled.r[0]=0xe4;oled.execute(addr('sysinfo_read'));assert oled.r[0]==0x5a455231
  oled.r[0]=0xe5;oled.execute(addr('sysinfo_read'));assert oled.r[0]==65518
  put(oled.ram,0x638,65518+16384,8)
  oled.execute(addr('studio_display_position_sample'))
  oled.execute(addr('render_telemetry'))
- assert screen[-1]==['FOC OFF','P 90.0','RPM --'],screen[-1]
+ assert screen[-1]==['FOC OFF','Pd 90.0','RPM --'],screen[-1]
  assert int.from_bytes(oled.ram[0x638:0x640],'little')==65518+16384
  # Simulate successful calibration invalidation; preserve the native
  # accumulator and rebase only the display on the next valid sample.
  oled.ram[syms['studio_display_origin_ready']-BASE]=0
  oled.execute(addr('studio_display_position_sample'))
  oled.execute(addr('render_telemetry'))
- assert screen[-1]==['FOC OFF','P 0.0','RPM --'],screen[-1]
+ assert screen[-1]==['FOC OFF','Pd 0.0','RPM --'],screen[-1]
  put(oled.ram,0x638,65518,8)
  oled.execute(addr('render_telemetry'))
- assert screen[-1]==['FOC OFF','P -90.0','RPM --'],screen[-1]
+ assert screen[-1]==['FOC OFF','Pd -90.0','RPM --'],screen[-1]
  oled.ram[syms['show_pulse']-BASE]=1
  oled.execute(addr('render_telemetry'))
- assert screen[-1]==['E -1.0','S 1234','U 0'],screen[-1]
+ assert screen[-1]==['Ed -1.0','S 1234','U 0'],screen[-1]
  print('PASS: compact native OLED mode/enable, position, following error, pulse and demand display.')
 """)
     # The static show_pulse object must remain addressable for the model.
