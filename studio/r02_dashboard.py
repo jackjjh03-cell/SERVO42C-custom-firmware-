@@ -546,7 +546,7 @@ class NativeDashboard:
             if not self.can_zero():return
             def work(c):
                 if self.cancel.is_set():raise ValueError("Zero cancelled")
-                if c.exchange(0x8e,[6],1)!=1:raise IOError("Controller rejected display zero")
+                native.set_shared_zero(c,self.cancel)
             self.action("Set zero",work)
             return
         if self.live is None or not self.live["inhibit"] or self.live["data"][24] or self.position is None:return
@@ -664,7 +664,7 @@ class NativeDashboard:
         a=self.app
         for var in a.metric_vars:var.set("—")
         if self.live is None:return
-        if self.position is not None and (not self.live.get("display_origin_capable") or self.origin is not None):
+        if self.position is not None:
             try:a.metric_vars[0].set(position_text(self.direction_factor()*(self.position-(self.origin or 0)),a.display_unit.get(),a.travel_per_rev.get()))
             except ValueError as exc:a.unit_text.set(str(exc))
         if self.target is not None:
@@ -808,7 +808,7 @@ class NativeDashboard:
         # Position is absolute native feedback; a host target exists only
         # for an explicitly accepted absolute command and local reference.
         target=None if self.origin is None or self.target is None else self.origin+self.target
-        chart_position=self.position if not result.get("display_origin_capable") or self.origin is not None else None
+        chart_position=self.position
         self.history.append((stamp-self.start_time,chart_position,raw(27) if self.position is not None else None,
                              self.speed,raw(32),raw(42),raw(43),data.get(44),target))
         a.encoder_dial.delete("all")
@@ -816,7 +816,7 @@ class NativeDashboard:
         if sample is not None:
             angle=(self.position%65536)*2*math.pi/65536
             a.encoder_dial.create_line(39,39,39+25*math.sin(angle),39-25*math.cos(angle),fill="#66bdf7",width=3)
-        a.unit_text.set("Position is encoder feedback. Speed is estimated from host samples; demand and current feedback are raw values.")
+        a.unit_text.set("Position is encoder feedback. "+("Shared zero not yet confirmed; showing native position. " if result.get("display_origin_capable") and self.origin is None else "")+"Speed is estimated from host samples; demand and current feedback are raw values.")
         self.pages.render(result,self.kind);self.units();self.controls();self.graph()
         # Schedule from completed rendering, not its start. Otherwise a
         # slow Tk redraw can consume the entire inter-poll window and
