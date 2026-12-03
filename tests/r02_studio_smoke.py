@@ -40,6 +40,7 @@ def main():
             return silent if device=="COM98" else c
         with patch("serial.tools.list_ports.comports",return_value=[SimpleNamespace(device="COM12")]):
             a=Studio(root,preferences_path=location,native_opener=opener)
+            root.report_callback_exception=lambda *args:errors.append(args)
             assert a.port.get()==""
             a.refresh_ports()
             assert a.port.get()=="" and tuple(a.port_picker["values"])==("COM12",)
@@ -62,6 +63,8 @@ def main():
         a.port.set("COM99");b.invoke()
         wait(lambda:a.native is None)
         assert a.port.get()=="" and "Cannot open serial port" in a.message.get()
+        a.copy_connection_error()
+        assert "COM99" in root.clipboard_get() and "could not open port" in root.clipboard_get()
         assert str(a.port_picker.cget("state"))=="normal" and str(b.cget("state"))=="normal"
         assert b.cget("text")=="Connect controller" and str(a.disconnect_button.cget("state"))=="disabled"
         # A port that opens but never replies also returns to the selector
@@ -130,17 +133,18 @@ def main():
 def test_window_close():
     # Invoke the actual registered window-manager close command, not a
     # synthetic destroy. Check both the Tk window and serial worker exit.
-    for scenario in ("disconnected","opening","failed-open","closing","connected"):
+    for scenario in ("disconnected","opening","failed-open","closing","connected","callback-failure"):
         root=tk.Tk();errors=[];destroyed=[]
         root.report_callback_exception=lambda *args:errors.append(args)
         root.bind("<Destroy>",lambda event:destroyed.append(True) if event.widget is root else None)
-        c=Client();c.read_errors=0 if scenario=="connected" else 100
+        c=Client();c.read_errors=0 if scenario in ("connected","callback-failure") else 100
         def opener(device):
             time.sleep(.05)
             if scenario=="failed-open":raise IOError("could not open port")
             return c
         with tempfile.TemporaryDirectory() as folder:
             a=Studio(root,preferences_path=pathlib.Path(folder)/"prefs.json",native_opener=opener)
+            root.report_callback_exception=lambda *args:errors.append(args)
             def wait(predicate):
                 deadline=time.monotonic()+6
                 while not predicate():
@@ -150,8 +154,16 @@ def test_window_close():
             messagebox.askyesno=lambda *args,**kwargs:(_ for _ in ()).throw(AssertionError("unexpected confirmation"))
             if scenario!="disconnected":
                 a.port.set("COM12");a.connect_native()
-                if scenario=="connected":
+                if scenario in ("connected","callback-failure"):
                     wait(lambda:a.native and a.native.live is not None and a.native.future is None)
+                    if scenario=="callback-failure":
+                        native=a.native;original=native.pump
+                        def fail_once():
+                            native.pump=original
+                            raise RuntimeError("simulated UI callback failure")
+                        native.pump=fail_once
+                        wait(lambda:"simulated UI callback failure" in a.last_connection_error)
+                        assert a.ui_error_path.exists()
                 elif scenario=="closing":
                     a.disconnect()
                     assert a.native.close_pending
@@ -159,7 +171,7 @@ def test_window_close():
             wait(lambda:bool(destroyed))
             assert not errors and not c.writes
             assert a.native is None
-            if scenario in ("opening","closing","connected"):assert c.port.closed
+            if scenario in ("opening","closing","connected","callback-failure"):assert c.port.closed
             assert a.worker._shutdown
             a.worker.shutdown(wait=True)
     print("PASS: actual window close exits Studio and its serial worker from disconnected, connecting, failed, closing and connected states.")
