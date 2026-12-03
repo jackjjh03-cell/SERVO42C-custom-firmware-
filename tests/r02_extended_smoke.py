@@ -299,6 +299,8 @@ def main():
         assert a.native.motion_choice.get()=="Increment", "Transient link loss discarded selected Jog mode"
         assert c.events.count("disable")==stops+1 and c.writes==before
         assert not c.motion and not c.gates
+        # Recovery verifies a complete settings snapshot before re-enabling.
+        wait(lambda:not pages.pending_controller_edits())
         a.dashboard_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
         c.motion=2
         wait(lambda:a.native.live and a.native.live["data"][25]==2 and a.native.future is None)
@@ -318,6 +320,7 @@ def main():
         old_encoder=c.encoder_sample
         c.encoder_sample=lambda mode:(time.monotonic(),zero+8192) if mode else None
         wait(lambda:a.native.live and a.native.position==zero+8192 and a.native.future is None)
+        wait(lambda:not pages.pending_controller_edits())
         a.native.enable()
         wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
         assert a.native.origin==zero and a.native.target is None
