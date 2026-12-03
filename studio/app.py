@@ -139,9 +139,13 @@ class Studio:
         ttk.Button(connection_bar,text="Disable output",command=self.disable,style="Stop.TButton").pack(side="right")
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
         footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
-        ttk.Label(footer,textvariable=self.message,wraplength=560).pack(side="left",fill="x",expand=True)
+        # Reserve two lines for changing status text. Starting a jog must
+        # not change footer height and shift the controls under the pointer.
+        status_slot=ttk.Frame(footer,height=48);status_slot.pack(side="left",fill="x",expand=True)
+        status_slot.pack_propagate(False)
+        ttk.Label(status_slot,textvariable=self.message,wraplength=560,anchor="w",justify="left").pack(fill="both",expand=True)
         self.operation_text=tk.StringVar(value="")
-        self.operation_label=ttk.Label(footer,textvariable=self.operation_text,wraplength=200)
+        self.operation_label=ttk.Label(footer,textvariable=self.operation_text,wraplength=180,width=23)
         self.operation_bar=ttk.Progressbar(footer,length=90,mode="indeterminate")
         self.sidebar=ttk.Frame(root,padding=(8,8,4,8))
         self.sidebar.pack(side="left",fill="y")
@@ -203,7 +207,7 @@ class Studio:
         self.dashboard_forward.grid(row=0,column=1,sticky="ew",padx=3)
         self.dashboard_stop=ttk.Button(buttons,text="STOP / Disable",command=self.disable,style="Stop.TButton")
         self.dashboard_stop.grid(row=0,column=2,sticky="ew",padx=(3,0))
-        for i in range(3):buttons.columnconfigure(i,weight=1)
+        for i in range(3):buttons.columnconfigure(i,weight=1,uniform="direction_buttons")
         jogrow=ttk.Frame(self.dashboard_motion);self.increment_row=jogrow;jogrow.pack(fill="x",pady=(0,5))
         ttk.Label(jogrow,text="Increment (full steps)").pack(side="left")
         self.increment_picker=ttk.Combobox(jogrow,textvariable=self.step_increment,values=("Hold","1","5","10","25","50","100","200"),state="readonly",width=7)
@@ -254,7 +258,10 @@ class Studio:
         self.dashboard_ack=ttk.Button(refbar,text="Acknowledge fault",command=lambda:self.command(p.ACK))
         self.dashboard_ack.pack(side="left",padx=4)
         ttk.Label(refbar,textvariable=self.active_mode).pack(side="right")
-        ttk.Label(self.dashboard_motion,textvariable=self.dashboard_hint,wraplength=650,foreground="#92c6f4").pack(anchor="w",pady=(3,0))
+        hint_slot=ttk.Frame(self.dashboard_motion,height=76);hint_slot.pack(fill="x",pady=(3,0))
+        hint_slot.pack_propagate(False)
+        ttk.Label(hint_slot,textvariable=self.dashboard_hint,wraplength=650,foreground="#92c6f4",anchor="nw",justify="left").pack(fill="both",expand=True)
+        hint_slot.bind("<Configure>",lambda e:hint_slot.winfo_children()[0].configure(wraplength=max(160,e.width-8)))
         metrics=ttk.Frame(monitor);metrics.pack(fill="x",pady=(0,8))
         self.metric_vars=[]
         for i,label in enumerate(("Actual position","Target position","Following error","Speed","Load")):
