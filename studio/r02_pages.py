@@ -115,7 +115,7 @@ class NativePages:
         a.lease.set('100');a.torque.set('100')
         # Put the native controls in the same sidebar and main notebook,
         # not an overlay replacing the original Studio.
-        for name in ("Motor setup","PID tuning","Calibration","Response trace","Phase feedback","Diagnostics"):
+        for name in ("Motor setup","PID tuning","Calibration","Response trace","Diagnostics"):
             frame=ttk.Frame(a.workspace_book,padding=12);a.workspace_book.add(frame,text="R02 "+name)
             self.frames[name]=frame
         setup=self.frames["Motor setup"]
@@ -300,77 +300,45 @@ class NativePages:
         trace=self.frames["Response trace"]
         ttk.Label(trace,text="Live graphs",style="Heading.TLabel").pack(anchor="w")
         graphbar=ttk.Frame(trace);graphbar.pack(fill="x",pady=5)
-        for var,options in ((a.graph_view,native_graph.VIEWS),(a.graph_range,preferences.RANGES)):
-            pick=ttk.Combobox(graphbar,textvariable=var,values=options,state="readonly",width=16)
-            pick.pack(side="left",padx=3);pick.bind("<<ComboboxSelected>>",lambda _:session.graph())
-        ttk.Checkbutton(graphbar,text="Freeze",variable=a.graph_paused,command=session.freeze).pack(side="left",padx=4)
-        ttk.Button(graphbar,text="Clear",command=session.clear).pack(side="left",padx=3)
+        ttk.Checkbutton(graphbar,text="Freeze all",variable=a.graph_paused,command=session.freeze).pack(side="left",padx=4)
+        ttk.Button(graphbar,text="Clear samples",command=session.clear).pack(side="left",padx=3)
         ttk.Button(graphbar,text="Export CSV",command=session.export).pack(side="left",padx=3)
-        displaybar=ttk.Frame(trace);displaybar.pack(fill="x",pady=3)
-        ttk.Label(displaybar,text="Position units").pack(side="left")
-        pick=ttk.Combobox(displaybar,textvariable=a.display_unit,values=units.UNITS,state="readonly",width=14)
-        pick.pack(side="left",padx=4);pick.bind("<<ComboboxSelected>>",lambda _:(a.position.set(""),a.update_units()))
-        self.graph_linear=ttk.Frame(displaybar)
-        ttk.Label(self.graph_linear,text="Travel / rev (mm)").pack(side="left",padx=(6,2))
-        ttk.Entry(self.graph_linear,textvariable=a.travel_per_rev,width=9).pack(side="left")
-        self.scale_label=ttk.Label(displaybar,text="Y scale")
-        self.scale_label.pack(side="left",padx=(10,2))
-        scaling=ttk.Combobox(displaybar,textvariable=a.graph_scale,values=native_graph.SCALE_MODES,state="readonly",width=15)
-        scaling.pack(side="left",padx=3);scaling.bind("<<ComboboxSelected>>",lambda _:session.graph())
-        self.axis_bar=ttk.Frame(trace)
-        self.span_controls=ttk.Frame(self.axis_bar)
-        ttk.Label(self.span_controls,text="Minimum Y span (graph units)").pack(side="left",padx=3)
-        ttk.Entry(self.span_controls,textvariable=a.graph_span,width=10).pack(side="left")
-        self.range_controls=ttk.Frame(self.axis_bar)
-        for label,var in (("Y minimum",a.graph_lower),("Y maximum",a.graph_upper)):
-            ttk.Label(self.range_controls,text=label).pack(side="left",padx=3)
-            ttk.Entry(self.range_controls,textvariable=var,width=10).pack(side="left")
-        self.axis_apply=ttk.Button(self.axis_bar,text="Apply scale",command=session.graph)
-        self.axis_apply.pack(side="right",padx=3)
-        tooltip(scaling,"Auto fits samples; Include zero includes zero; Minimum span limits zoom; Manual range fixes the limits.")
-        tooltip(self.axis_apply,"Apply the entered bounds in the units of the selected trace.")
-        self.axis_before=None
-        self.axis_mode=None
-        self.axis_unit=None
-        self.trace_caption=tk.StringVar(value="Waiting for samples")
-        self.trace_stats=tk.StringVar(value="No samples in this window.")
-        self.axis_before=ttk.Label(trace,text="Travel/rev converts shaft rotation into linear movement. Y scale applies to the selected graph; other graphs use Auto.",wraplength=680)
-        self.axis_before.pack(anchor="w",pady=4)
-        self.graph_overview=tk.BooleanVar(value=True)
-        ttk.Checkbutton(graphbar,text="Show all graphs",variable=self.graph_overview,command=session.graph).pack(side="left",padx=3)
-        # Keep graph controls visible while the chart cards scroll.
-        outer=ttk.Frame(trace);outer.pack(fill="both",expand=True)
-        self.graph_scroll=tk.Canvas(outer,background="#20252d",highlightthickness=0)
-        sb=ttk.Scrollbar(outer,orient="vertical",command=self.graph_scroll.yview)
-        sb.pack(side="right",fill="y");self.graph_scroll.pack(side="left",fill="both",expand=True)
-        self.graph_scroll.configure(yscrollcommand=sb.set)
-        self.graph_inner=ttk.Frame(self.graph_scroll)
-        window=self.graph_scroll.create_window((0,0),window=self.graph_inner,anchor="nw")
-        self.graph_inner.bind("<Configure>",lambda _:self.graph_scroll.configure(scrollregion=self.graph_scroll.bbox("all")))
-        self.graph_scroll.bind("<Configure>",lambda ev:self.graph_scroll.itemconfigure(window,width=ev.width))
-        self.graph_cards={};self.graph_popouts={}
-        main=ttk.LabelFrame(self.graph_inner,text="Selected graph",padding=6)
-        main.pack(fill="x",pady=(0,6))
-        row=ttk.Frame(main);row.pack(fill="x")
-        ttk.Label(row,textvariable=self.trace_caption,wraplength=620).pack(side="left",fill="x",expand=True)
-        ttk.Button(row,text="Pop out",command=lambda:self.popout_graph(a.graph_view.get())).pack(side="right")
-        self.trace_canvas=tk.Canvas(main,background="#151a21",highlightthickness=0,height=270)
-        self.trace_canvas.pack(fill="x")
-        self.bind_graph_canvas(self.trace_canvas)
-        ttk.Label(main,textvariable=self.trace_stats,wraplength=680,justify="left").pack(fill="x",anchor="w",pady=4)
+        self.graph_tabs=ttk.Notebook(trace);self.graph_tabs.pack(fill="both",expand=True)
+        self.graph_cards={};self.graph_popouts={};self.graph_options={}
+        self.graph_tab_names={}
         for view in native_graph.VIEWS:
-            card=ttk.LabelFrame(self.graph_inner,text=view,padding=6)
-            header=ttk.Frame(card);header.pack(fill="x")
-            caption=tk.StringVar(value="Waiting for samples")
-            ttk.Label(header,textvariable=caption,wraplength=620).pack(side="left",fill="x",expand=True)
-            ttk.Button(header,text="Pop out",command=lambda v=view:self.popout_graph(v)).pack(side="right")
-            cv=tk.Canvas(card,background="#151a21",highlightthickness=0,height=230);cv.pack(fill="x")
+            page=ttk.Frame(self.graph_tabs,padding=6);self.graph_tabs.add(page,text=view)
+            self.graph_tab_names[str(page)]=view
+            opt={"range":tk.StringVar(value=a.graph_range.get()),"scale":tk.StringVar(value="Auto"),
+                 "span":tk.StringVar(value=""),"lower":tk.StringVar(value=""),"upper":tk.StringVar(value=""),
+                 "unit":tk.StringVar(value=a.display_unit.get())}
+            self.graph_options[view]=opt
+            self.build_graph_controls(page,view)
+            # Scroll the chart and its supplemental readouts on short displays.
+            outer=ttk.Frame(page);outer.pack(fill="both",expand=True)
+            scroll=tk.Canvas(outer,background="#20252d",highlightthickness=0,height=150,width=1)
+            sb=ttk.Scrollbar(outer,orient="vertical",command=scroll.yview)
+            sb.pack(side="right",fill="y");scroll.pack(side="left",fill="both",expand=True)
+            scroll.configure(yscrollcommand=sb.set)
+            card=ttk.Frame(scroll);window=scroll.create_window((0,0),window=card,anchor="nw")
+            def resize(event=None,c=scroll,w=window,body=card):
+                c.itemconfigure(w,width=max(1,c.winfo_width()))
+                c.configure(scrollregion=(0,0,max(1,c.winfo_width()),body.winfo_reqheight()))
+            card.bind("<Configure>",resize);scroll.bind("<Configure>",resize)
+            caption=tk.StringVar(value="Waiting for samples");stats=tk.StringVar(value="No samples")
+            ttk.Label(card,textvariable=caption,wraplength=620).pack(fill="x",anchor="w")
+            cv=tk.Canvas(card,background="#151a21",highlightthickness=0,height=290);cv.pack(fill="x",pady=4)
             self.bind_graph_canvas(cv)
-            stats=tk.StringVar(value="No samples")
-            ttk.Label(card,textvariable=stats,wraplength=680,justify="left").pack(fill="x",anchor="w")
+            ttk.Label(card,textvariable=stats,wraplength=620,justify="left").pack(fill="x",anchor="w")
             self.graph_cards[view]=(card,cv,caption,stats)
-        ttk.Label(trace,text="Hover for sample values. Freeze pauses the displayed traces, not acquisition. Raw demand and ADC values are not calibrated torque or current.",wraplength=680).pack(anchor="w",pady=3)
-        ttk.Button(trace,text="Back to dashboard",command=lambda:self.navigate("Dashboard")).pack(anchor="w")
+        # Phase and ADC details live with their respective trace, not a
+        # separate workspace. Keep the existing electrical worksheet.
+        self.graph_tabs.bind("<<NotebookTabChanged>>",lambda _:session.graph())
+        self.graph_tabs.select(list(native_graph.VIEWS).index(a.graph_view.get()) if a.graph_view.get() in native_graph.VIEWS else 0)
+        self.trace_canvas=self.graph_cards["Position"][1]
+        self.trace_caption=self.graph_cards["Position"][2]
+        self.trace_stats=self.graph_cards["Position"][3]
+        ttk.Label(trace,text="Hover over a plot for sample values. Freeze affects display only.",wraplength=650).pack(anchor="w",pady=3)
         tune=self.frames["PID tuning"]
         ttk.Label(tune,text="Native PID tuning (Q9)",style="Heading.TLabel").pack(anchor="w")
         ttk.Label(tune,text="Compare individual and combined Kp/Ki/Kd changes with repeated forward/reverse trials. The baseline and best candidate are repeated. Temporary gains roll back on Disable; nothing is saved automatically. Quiet is an effort proxy.",wraplength=650).pack(anchor="w",pady=8)
@@ -424,15 +392,14 @@ class NativePages:
         self.button(cal,"Refresh native calibration status",self.reload)
         self.button(cal,"Disable output",session.disable)
         self.button(cal,"Save calibration/status report",lambda:session.report(True))
-        phase=self.frames["Phase feedback"]
-        ttk.Label(phase,text="Native current feedback and electrical phase",style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(phase,textvariable=self.phase_info,wraplength=650,justify="left").pack(anchor="w",pady=8)
-        self.button(phase,"Export samples",session.export)
+        phase=self.graph_cards["Electrical phase"][0]
+        ttk.Label(phase,textvariable=self.phase_info,wraplength=620,justify="left").pack(anchor="w",pady=6)
+        current=self.graph_cards["Current feedback"][0]
         self.current_reference=tk.StringVar(value="No electrical reference captured.")
-        self.current_read=self.button(phase,"Read electrical reference",self.read_electrical_reference)
-        ttk.Label(phase,textvariable=self.current_reference,wraplength=650,justify="left").pack(anchor="w",pady=6)
-        ttk.Label(phase,text="For current calibration, compare offset-corrected ADC counts with independently measured winding current. Never infer amperes from the stored Ma setting or raw torque command.",wraplength=650).pack(anchor="w")
-        self.button(phase,"Current calibration worksheet",self.open_current_calibration)
+        self.current_read=self.button(current,"Read electrical reference",self.read_electrical_reference)
+        ttk.Label(current,textvariable=self.current_reference,wraplength=620,justify="left").pack(anchor="w",pady=6)
+        ttk.Label(current,text="ADC counts are not calibrated amperes. Reference readings are sequential, not simultaneous.",wraplength=620).pack(anchor="w")
+        self.button(current,"Current calibration worksheet",self.open_current_calibration)
         self.current_cal_window=None
         diag=self.frames["Diagnostics"]
         ttk.Label(diag,text="Controller diagnostics",style="Heading.TLabel").pack(anchor="w")
@@ -449,6 +416,7 @@ class NativePages:
         self.console_window=None
         # Travel limits deliberately excluded from the R02 scope.
         a.workspace_buttons["Travel limits"].pack_forget()
+        a.workspace_buttons["Phase feedback"].pack_forget()
     def open_current_calibration(self):
         if self.current_cal_window is not None and self.current_cal_window.winfo_exists():
             self.current_cal_window.lift();return
@@ -652,7 +620,7 @@ class NativePages:
         self.setup_enable.configure(text=self.a.dashboard_enable.cget("text"),state=self.a.dashboard_enable.cget("state"),style=self.a.dashboard_enable.cget("style"))
         self.setup_stop.configure(state=self.a.dashboard_stop.cget("state"))
         self.setup_enable_note.set(self.pending_controller_edits() if disabled else "")
-        for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name=="Travel limits" else "normal")
+        for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name in ("Travel limits","Phase feedback") else "normal")
         for b in self.writes:b.configure(state="normal" if disabled and self.system_baseline is not None else "disabled")
         for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled and self.system_baseline is not None else "disabled")
         self.refresh_settings.configure(state="normal" if online and self.s.velocity is None else "disabled")
@@ -1258,37 +1226,59 @@ class NativePages:
             self.graph_popouts.pop(view,None);win.destroy()
         win.protocol("WM_DELETE_WINDOW",close)
         self.s.graph()
-    def graph_targets(self,view):
+    def build_graph_controls(self,parent,view):
+        opt=self.graph_options[view]
+        bar=ttk.Frame(parent);bar.pack(fill="x",pady=3)
+        ttk.Label(bar,text="Time window").pack(side="left")
+        pick=ttk.Combobox(bar,textvariable=opt["range"],values=preferences.RANGES,state="readonly",width=8)
+        pick.pack(side="left",padx=4);pick.bind("<<ComboboxSelected>>",lambda _:self.s.graph())
+        ttk.Label(bar,text="Y scale").pack(side="left")
+        scale=ttk.Combobox(bar,textvariable=opt["scale"],values=native_graph.SCALE_MODES,state="readonly",width=14)
+        scale.pack(side="left",padx=4)
+        ttk.Button(bar,text="Pop out",command=lambda:self.popout_graph(view)).pack(side="right")
+        tooltip(scale,"Auto fits the samples; Include zero includes zero; Minimum span limits magnification; Manual range fixes bounds.")
+        axis=ttk.Frame(parent);axis.pack(fill="x")
+        span=ttk.Frame(axis);limits=ttk.Frame(axis)
+        ttk.Label(span,text="Minimum span").pack(side="left")
+        ttk.Entry(span,textvariable=opt["span"],width=9).pack(side="left",padx=4)
+        for label,key in (("Minimum","lower"),("Maximum","upper")):
+            ttk.Label(limits,text=label).pack(side="left")
+            ttk.Entry(limits,textvariable=opt[key],width=9).pack(side="left",padx=4)
+        def refresh_scale(event=None):
+            span.pack_forget();limits.pack_forget()
+            if opt["scale"].get()=="Minimum span":span.pack(side="left")
+            elif opt["scale"].get()=="Manual range":limits.pack(side="left")
+            self.s.graph()
+        ttk.Button(span,text="Apply",command=self.s.graph).pack(side="left")
+        ttk.Button(limits,text="Apply",command=self.s.graph).pack(side="left")
+        scale.bind("<<ComboboxSelected>>",refresh_scale)
+        if view in ("Position","Error"):
+            unitsbar=ttk.Frame(parent);unitsbar.pack(fill="x",pady=3)
+            ttk.Label(unitsbar,text="Units").pack(side="left")
+            picker=ttk.Combobox(unitsbar,textvariable=opt["unit"],values=units.UNITS,state="readonly",width=13)
+            picker.pack(side="left",padx=4)
+            lead=ttk.Frame(unitsbar)
+            ttk.Label(lead,text="Travel / rev (mm)").pack(side="left")
+            ttk.Entry(lead,textvariable=self.a.travel_per_rev,width=8).pack(side="left",padx=4)
+            ttk.Button(lead,text="Apply",command=self.s.graph).pack(side="left")
+            def units_changed(event=None):
+                lead.pack_forget()
+                if opt["unit"].get() in ("Millimeters","Inches"):lead.pack(side="left")
+                opt["scale"].set("Auto");refresh_scale()
+            picker.bind("<<ComboboxSelected>>",units_changed)
+            if opt["unit"].get() in ("Millimeters","Inches"):lead.pack(side="left")
+    def graph_targets(self,view=None):
         targets=[]
         for name,(card,cv,caption,stats) in self.graph_cards.items():
-            visible=self.graph_overview.get() and name!=view
-            if visible:
-                if not card.winfo_manager():card.pack(fill="x",pady=(0,6))
-                if cv.winfo_ismapped():targets.append((name,cv,caption,stats))
-            else:card.pack_forget()
+            if cv.winfo_ismapped():targets.append((name,cv,caption,stats))
         for name,(win,cv,caption,stats) in list(self.graph_popouts.items()):
             if win.winfo_exists():
                 if cv.winfo_ismapped():targets.append((name,cv,caption,stats))
             else:self.graph_popouts.pop(name,None)
         return targets
     def update_graph_controls(self):
-        a=self.a
-        linear=a.display_unit.get() in ("Millimeters","Inches")
-        if linear!=self.axis_unit:
-            self.axis_unit=linear
-            if linear:self.graph_linear.pack(side="left",before=self.scale_label)
-            else:self.graph_linear.pack_forget()
-        mode=a.graph_scale.get()
-        if mode!=self.axis_mode:
-            self.axis_mode=mode
-            self.span_controls.pack_forget();self.range_controls.pack_forget()
-            if mode=="Minimum span":
-                self.span_controls.pack(side="left")
-                self.axis_bar.pack(fill="x",pady=3,before=self.axis_before)
-            elif mode=="Manual range":
-                self.range_controls.pack(side="left")
-                self.axis_bar.pack(fill="x",pady=3,before=self.axis_before)
-            else:self.axis_bar.pack_forget()
+        # Dashboard graph retains its own existing selector and preferences.
+        pass
     def close(self):
         for win,_,_,_ in self.graph_popouts.values():
             if win.winfo_exists():win.destroy()
