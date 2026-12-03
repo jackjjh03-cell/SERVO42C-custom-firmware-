@@ -1,5 +1,6 @@
 """UI smoke with native extension mock; no hardware."""
 import tkinter as tk
+import _tkinter
 from tkinter import messagebox,simpledialog
 import time, pathlib,sys,tempfile
 from threading import Event
@@ -45,7 +46,10 @@ def main():
         def wait(pred):
             deadline=time.monotonic()+8
             while not pred():
-                root.update();time.sleep(.01)
+                # Observe each callback boundary. root.update() drains an
+                # unbounded event queue and can consume a completed action
+                # plus its next poll before the test sees the intermediate state.
+                if not root.tk.dooneevent(_tkinter.DONT_WAIT):time.sleep(.005)
                 if errors:raise AssertionError(errors)
                 if time.monotonic()>deadline:raise AssertionError(a.message.get())
         wait(lambda:a.native and a.native.live and a.native.future is None)
@@ -492,7 +496,10 @@ def test_automatic_mode_switch():
         def wait(pred):
             deadline=time.monotonic()+8
             while not pred():
-                root.update();time.sleep(.01)
+                # Observe each callback boundary. root.update() drains an
+                # unbounded event queue and can consume a completed action
+                # plus its next poll before the test sees the intermediate state.
+                if not root.tk.dooneevent(_tkinter.DONT_WAIT):time.sleep(.005)
                 if errors:raise AssertionError(errors)
                 if time.monotonic()>deadline:raise AssertionError(a.message.get())
         a.port.set("COM12");a.connect_native()
