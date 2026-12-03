@@ -81,6 +81,27 @@ class NativeGraphTests(unittest.TestCase):
         self.assertEqual(segments[1][-1],(3,0))
         self.assertEqual(trace,[(0,-2),(1,2),(2,3),(3,0)])
         self.assertEqual(graph.clipped_segments([(0,5),(1,5)],-1,1),[])
+    def test_dense_draw_preserves_peaks_and_time_order(self):
+        segment=[(i/1000.,0.) for i in range(5000)]
+        segment[123]=(segment[123][0],100.)
+        segment[124]=(segment[124][0],-100.)
+        result=graph.pixel_envelope(segment,0,5,100)
+        self.assertLessEqual(len(result),400)
+        self.assertEqual(result[0],segment[0]);self.assertEqual(result[-1],segment[-1])
+        self.assertIn(segment[123],result);self.assertIn(segment[124],result)
+        self.assertEqual(result,sorted(result))
+        self.assertEqual(len(segment),5000)
+    def test_dense_draw_keeps_gaps_separate_and_cursor_samples_intact(self):
+        from unittest.mock import Mock
+        canvas=Mock();canvas.winfo_width.return_value=400;canvas.winfo_height.return_value=200
+        canvas.tk.call.return_value=20;canvas.bbox.return_value=(0,0,60,14)
+        history=[row(i/1000.,None if i==2500 else i%30) for i in range(5000)]
+        rows,series,label=graph.window(history,5,"Position")
+        self.assertEqual(len(graph.segments(rows,series[0][2])),2)
+        graph.draw(canvas,rows,series,label,5)
+        self.assertEqual(canvas.trace_view[0],rows)
+        self.assertEqual(graph.statistics(series)[0][1],4999)
+        self.assertEqual(graph.nearest_sample(rows,2.499),2499)
     def test_no_invented_load(self):
         self.assertNotIn("Load",graph.VIEWS)
         with self.assertRaises(ValueError):graph.window([row(0)],10,"Load")

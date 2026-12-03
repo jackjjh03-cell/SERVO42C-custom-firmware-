@@ -163,6 +163,23 @@ def clipped_segments(segment,lo,hi):
     if current:result.append(current)
     return result
 
+def pixel_envelope(segment,start,seconds,width):
+    """Reduce drawing geometry only; retain first/last and both extrema per
+    horizontal pixel in time order. Caller separates gaps before reduction."""
+    if len(segment)<=max(4,2*width) or seconds<=0 or width<=0:return segment
+    out=[];bucket=None;indices=[];low=high=0
+    for i,(stamp,value) in enumerate(segment):
+        col=max(0,min(width-1,int((stamp-start)*width/seconds)))
+        if col!=bucket:
+            if indices:out.extend(segment[j] for j in sorted({indices[0],indices[-1],low,high}))
+            bucket=col;indices=[i,i];low=high=i
+        else:
+            indices[-1]=i
+            if value<segment[low][1]:low=i
+            if value>segment[high][1]:high=i
+    if indices:out.extend(segment[j] for j in sorted({indices[0],indices[-1],low,high}))
+    return out
+
 def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False,span="",lower="",upper=""):
     canvas.trace_view=None
     canvas.delete("all")
@@ -207,7 +224,8 @@ def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False
         bounds=canvas.bbox(item);x=(bounds[2]+16) if bounds else x+100
         for segment in segments(rows,vs):
             for visible in clipped_segments(segment,lo,hi):
-                points=[v for stamp,value in visible for v in xy(stamp,value)]
+                geometry=visible if sample_markers else pixel_envelope(visible,start,seconds,w)
+                points=[v for stamp,value in geometry for v in xy(stamp,value)]
                 if len(points)>=4:canvas.create_line(*points,fill=color,width=2,dash=(5,3) if name=="Requested target" else ())
             if sample_markers or len(segment)==1:
                 for stamp,value in segment:
