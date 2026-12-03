@@ -946,17 +946,25 @@ class NativeDashboard:
         caption=native_graph.caption(rows,series,label)+suffix
         a.graph_caption.set(caption);self.pages.trace_caption.set(caption)
         self.pages.trace_stats.set(native_graph.statistics_text(series))
-        for cv in (a.graph,self.pages.trace_canvas):
-            if cv.winfo_ismapped():
-                try:
-                    native_graph.draw(cv,rows,series,label,int(a.graph_range.get().split()[0]),a.graph_scale.get(),span=a.graph_span.get(),lower=a.graph_lower.get(),upper=a.graph_upper.get())
-                except Exception as exc:
-                    # Rendering failures must not invalidate serial feedback
-                    # or invoke the link-loss path (which redraws the graph).
-                    a.log_ui_exception(type(exc),exc,exc.__traceback__)
-                    cv.trace_view=None
-                    cv.delete("all")
-                    cv.create_text(12,12,text="Graph unavailable: "+str(exc),anchor="nw",fill="#b4c0ce")
+        def draw(cv,rows,series,label,selected):
+            if not cv.winfo_ismapped():return
+            try:
+                native_graph.draw(cv,rows,series,label,int(a.graph_range.get().split()[0]),
+                    a.graph_scale.get() if selected else "Auto",
+                    span=a.graph_span.get(),lower=a.graph_lower.get(),upper=a.graph_upper.get())
+            except Exception as exc:
+                a.log_ui_exception(type(exc),exc,exc.__traceback__)
+                cv.trace_view=None;cv.delete("all")
+                cv.create_text(12,12,text="Graph unavailable: "+str(exc),anchor="nw",fill="#b4c0ce")
+        for cv in (a.graph,self.pages.trace_canvas):draw(cv,rows,series,label,True)
+        for name,cv,caption,stats in self.pages.graph_targets(view):
+            if name==view:r,v,l=rows,series,label
+            else:
+                try:r,v,l=native_graph.window(history,int(a.graph_range.get().split()[0]),name,a.display_unit.get(),a.travel_per_rev.get(),origin)
+                except ValueError as exc:r,v,l=[],[],str(exc)
+            caption.set(native_graph.caption(r,v,l)+suffix)
+            stats.set(native_graph.statistics_text(v))
+            draw(cv,r,v,l,name==view)
     def freeze(self):
         if self.app.graph_paused.get():
             self.frozen=list(self.history);self.frozen_origin=self.origin
