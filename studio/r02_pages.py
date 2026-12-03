@@ -781,9 +781,8 @@ class NativePages:
             else:
                 # A default is available in each library, but never replace
                 # the active controller's settings with defaults on connect.
-                if self.editor_values(name)==self.mode_checkpoint.get(name,{}) and name not in self.mode_profiles:
-                    self.profile_selected[name]="";self.profile_names[name].set("")
-                    self.set_editor(name,initial,checkpoint=True)
+                if self.editor_values(name)==self.mode_checkpoint.get(name,{}):
+                    self.seed_live_profile(name,initial)
                 self.mode_seeded.add(name)
         if kind in ("open","UART transport"):
             self.transport_baud.set(self.a.native_baud.get());self.transport_address.set(self.a.native_address.get())
@@ -799,9 +798,10 @@ class NativePages:
             else:self.a.message.set("Mode changed or settings unavailable; profile not captured.")
         if kind=="Mode" and isinstance(result.get("action_value"),dict):
             self.mode_profiles=result["action_value"]
-            for name,values in self.mode_profiles.items():
-                if not any(self.editor_values(name).values()):
-                    self.set_editor(name,values,checkpoint=True)
+            active=modes.MODES[data[0]]
+            if self.baseline is not None and not self.mode_has_unsaved(active):
+                try:self.seed_live_profile(active,modes.capture(self.baseline))
+                except (ValueError,TypeError):pass
         if kind.startswith("Apply ") and kind.endswith(" profile") and isinstance(result.get("action_value"),dict):
             name=kind[6:-8]
             if name in modes.MODES:
@@ -1039,6 +1039,13 @@ class NativePages:
         if self.library_error:raise ValueError("Named library unavailable; repair or move the file, then reconnect")
         modes.save_library(self.library_file,library,expected=self.library)
         self.library=library
+    def seed_live_profile(self,name,values):
+        # Do not silently apply a named or default profile. Prefer the
+        # actual live values; retain a matching named profile when possible.
+        previous=self.profile_selected.get(name)
+        match=previous if self.library[name].get(previous)==values else next((k for k,v in self.library[name].items() if v==values),"")
+        self.profile_selected[name]=match;self.profile_names[name].set(match)
+        self.set_editor(name,values,checkpoint=True)
     def choose_library(self,name,profile):
         self.profile_selected[name]=profile;self.profile_names[name].set(profile)
         self.set_editor(name,self.library[name].get(profile,{}),checkpoint=True)
@@ -1094,6 +1101,7 @@ class NativePages:
         if not self.s.available():return
         try:
             library=modes.copy_library(self.library);del library[name][old]
+            if not library[name]:library[name]["Default"]=modes.factory_defaults()
             self.persist_library(library)
             self.profile_selected[name]="";self.profile_names[name].set("")
             self.update_mode_status(name)
