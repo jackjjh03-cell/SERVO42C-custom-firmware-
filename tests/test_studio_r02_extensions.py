@@ -31,6 +31,22 @@ class Client:
         return 1
 
 class ExtensionTests(unittest.TestCase):
+    def test_shared_zero_waits_for_confirmed_controller_origin(self):
+        class ZeroClient(Client):
+            def __init__(self):
+                super().__init__();self.status=iter((0x5a455232,0x5a455233,0x5a455233))
+            def exchange(self,op,args,count):
+                if op==0x8d and args==[0xe4]:return next(self.status)
+                if op==0x8d and args==[0xe5]:return 123456
+                return super().exchange(op,args,count)
+        c=ZeroClient()
+        self.assertEqual(n.set_shared_zero(c,Event()),123456)
+        self.assertEqual(c.writes,[(0x8e,[6])])
+    def test_shared_zero_rejection_and_cancel_never_retry(self):
+        c=Client();c.exchange=lambda *args:0
+        with self.assertRaisesRegex(IOError,"rejected"):n.set_shared_zero(c,Event())
+        cancel=Event();cancel.set()
+        with self.assertRaises(n.MotionCancelled):n.set_shared_zero(c,cancel)
     def test_disconnect_hold_requires_stationary_verified_en_hold(self):
         c=Client()
         original=c.query
