@@ -61,6 +61,7 @@ __attribute__((used,noinline)) void studio_display_position_sample(void){
     }
 }
 static int32_t angle_tenths(int32_t counts){
+    if(LIVE->direction)counts=(int32_t)(0u-(uint32_t)counts);
     unsigned neg=(uint32_t)counts>>31;
     uint32_t u=neg?0u-(uint32_t)counts:(uint32_t)counts;
     uint32_t d=(u>>16)*3600u+(((u&65535u)*3600u+32768u)>>16);
@@ -111,7 +112,7 @@ void render_telemetry(void){
         """uint32_t sysinfo_read(uint32_t index){
     extern volatile uint32_t studio_display_origin;
     extern volatile uint8_t studio_display_origin_ready;
-    if(index==0xe4u)return 0x5a455230u|studio_display_origin_ready;
+    if(index==0xe4u)return 0x5a455232u|studio_display_origin_ready;
     if(index==0xe5u)return studio_display_origin;
     if(index==0xe3u){extern volatile uint16_t studio_raw_encoder_sample;return 0x10000u|studio_raw_encoder_sample;}""")
     replace(root,"factory/src/commands.c","        }else if(v<=3 && studio_inhibit",
@@ -122,7 +123,7 @@ void render_telemetry(void){
         }else if(v<=3 && studio_inhibit""")
     replace(root,"tools/test_sysinfo.py","  assert value==want,(idx,payload.hex(),hex(want))",
         """  if idx==0xe3:want=0x10000|int.from_bytes(w.ram[syms['studio_raw_encoder_sample']-BASE:syms['studio_raw_encoder_sample']-BASE+2],'little')
-  if idx==0xe4:want=0x5a455231 if w.ram[syms['studio_display_origin_ready']-BASE] else 0x5a455230
+  if idx==0xe4:want=0x5a455233 if w.ram[syms['studio_display_origin_ready']-BASE] else 0x5a455232
   if idx==0xe5:want=int.from_bytes(w.ram[syms['studio_display_origin']-BASE:syms['studio_display_origin']-BASE+4],'little')
   assert value==want,(idx,payload.hex(),hex(want))""")
     # Record only the existing encoder read, never initiate an extra SPI
@@ -269,12 +270,18 @@ void render_menu_rows(void) {""")
  oled.execute(addr('studio_display_position_sample'))
  oled.execute(addr('render_telemetry'))
  assert screen[-1]==['FOC OFF','Pd 0.0','RPM --'],screen[-1]
- oled.r[0]=0xe4;oled.execute(addr('sysinfo_read'));assert oled.r[0]==0x5a455231
+ oled.r[0]=0xe4;oled.execute(addr('sysinfo_read'));assert oled.r[0]==0x5a455233
  oled.r[0]=0xe5;oled.execute(addr('sysinfo_read'));assert oled.r[0]==65518
  put(oled.ram,0x638,65518+16384,8)
  oled.execute(addr('studio_display_position_sample'))
  oled.execute(addr('render_telemetry'))
  assert screen[-1]==['FOC OFF','Pd 90.0','RPM --'],screen[-1]
+ # RuntimeSettings direction is byte 4 at 0x72c. Changing the sign
+ # convention changes only OLED arithmetic, not calibrated position.
+ oled.ram[0x730]=1
+ oled.execute(addr('render_telemetry'))
+ assert screen[-1]==['FOC OFF','Pd -90.0','RPM --'],screen[-1]
+ oled.ram[0x730]=0
  assert int.from_bytes(oled.ram[0x638:0x640],'little')==65518+16384
  # Simulate successful calibration invalidation; preserve the native
  # accumulator and rebase only the display on the next valid sample.
@@ -299,7 +306,7 @@ void render_menu_rows(void) {""")
  oled.ram[syms['studio_owned']-BASE]=1
  oled.ram[0x13]=2;assert zero_request()==0
  oled.ram[0x13]=0;assert zero_request()==1
- oled.r[0]=0xe4;oled.execute(addr('sysinfo_read'));assert oled.r[0]==0x5a455230
+ oled.r[0]=0xe4;oled.execute(addr('sysinfo_read'));assert oled.r[0]==0x5a455232
  assert int.from_bytes(oled.ram[0x638:0x640],'little')==65518
  oled.execute(addr('studio_display_position_sample'))
  oled.execute(addr('render_telemetry'))
