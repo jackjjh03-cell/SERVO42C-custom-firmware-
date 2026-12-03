@@ -107,7 +107,14 @@ class NativePages:
             frame=ttk.Frame(a.workspace_book,padding=12);a.workspace_book.add(frame,text="R02 "+name)
             self.frames[name]=frame
         setup=self.frames["Motor setup"]
-        ttk.Label(setup,text="Controller settings",style="Heading.TLabel").pack(anchor="w")
+        heading=ttk.Frame(setup);heading.pack(fill="x")
+        ttk.Label(heading,text="Controller settings",style="Heading.TLabel").pack(side="left")
+        self.setup_enable=ttk.Button(heading,text="Enable motor",command=session.toggle_motor,state="disabled")
+        self.setup_enable.pack(side="right",padx=3)
+        self.setup_stop=ttk.Button(heading,text="STOP / Disable",command=session.disable,style="Stop.TButton",state="disabled")
+        self.setup_stop.pack(side="right",padx=3)
+        self.setup_enable_note=tk.StringVar(value="")
+        ttk.Label(setup,textvariable=self.setup_enable_note,wraplength=620,foreground="#92c6f4").pack(anchor="w")
         toolbar=ttk.Frame(setup);toolbar.pack(fill="x",pady=(6,2))
         self.undo_button=self.button(toolbar,"Undo",self.undo_selected)
         self.redo_button=self.button(toolbar,"Redo",self.redo_selected)
@@ -585,7 +592,18 @@ class NativePages:
         if not live or not live.get("verified") or not (live.get("extension") or {}).get("transport_config") or not live["inhibit"]:return
         if which=="baud":self.s.change_transport(int(self.transport_baud.get()),int(self.a.native_address.get(),16))
         elif which=="address":self.s.change_transport(int(self.a.native_baud.get()),int(self.transport_address.get(),16))
+    def pending_controller_edits(self):
+        if not self.s.live or self.system_baseline is None or self.baseline is None:return "Read controller settings first."
+        if self.system_conflict or self.system_dirty():return "Apply or discard pending System settings before enabling."
+        name=modes.MODES[self.s.live["data"][0]]
+        try:
+            if self.mode_draft(name)!=modes.capture(self.baseline):return "Apply or read active "+name+" settings before enabling."
+        except (ValueError,TypeError,KeyError):return "Review the active "+name+" settings before enabling."
+        return ""
     def controls(self,online,disabled,ready):
+        self.setup_enable.configure(text=self.a.dashboard_enable.cget("text"),state=self.a.dashboard_enable.cget("state"),style=self.a.dashboard_enable.cget("style"))
+        self.setup_stop.configure(state=self.a.dashboard_stop.cget("state"))
+        self.setup_enable_note.set(self.pending_controller_edits() if disabled else "")
         for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name=="Travel limits" else "normal")
         for b in self.writes:b.configure(state="normal" if disabled and self.system_baseline is not None else "disabled")
         for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled and self.system_baseline is not None else "disabled")
@@ -796,7 +814,7 @@ class NativePages:
             self.mark_field(key,self.mode_vars[name][key].get(),ref,label,w)
             live_label.configure(text=display_value(key,actual))
             saved_label.configure(text=display_value(key,stored))
-            w.configure(state=("readonly" if key==modes.MODE_KEYS[0] else "normal") if self.s.available() else "disabled")
+            w.configure(state=("readonly" if key==modes.MODE_KEYS[0] else "normal") if self.s.available() and (not active or (self.baseline is not None and self.s.live["inhibit"] and not self.s.live["data"][24] and not self.s.live["data"][25])) else "disabled")
         available=self.s.available()
         self.update_edit_toolbar()
         library_available=available and not self.library_error
@@ -836,6 +854,7 @@ class NativePages:
         if self.editor_updating:return
         self.mode_redo.pop(name,None)
         self.update_mode_status(name)
+        if getattr(self.s,"pages",None) is self:self.s.controls()
     def set_editor(self,name,values,checkpoint=False):
         self.editor_updating=True
         try:
@@ -845,6 +864,7 @@ class NativePages:
             self.mode_checkpoint[name]=self.editor_values(name)
             self.mode_redo.pop(name,None)
         self.update_mode_status(name)
+        if getattr(self.s,"pages",None) is self:self.s.controls()
     def undo_selected(self):
         name=self.selected_editor()
         if name=="System":self.undo_system()
@@ -999,6 +1019,7 @@ class NativePages:
         if self.editor_updating:return
         self.system_redo=None
         self.update_system_note()
+        if getattr(self.s,"pages",None) is self:self.s.controls()
     def restore_system(self,values):
         self.editor_updating=True
         try:
