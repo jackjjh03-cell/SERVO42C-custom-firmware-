@@ -6,10 +6,10 @@ OpenSERVO42C is custom firmware and a desktop application for the MKS SERVO42C c
 
 - OPEN, FOC and UART operating modes.
 - External STEP/DIR control with UART configuration and monitoring in OPEN and FOC.
-- Incremental and absolute positioning, hold-to-jog and continuous rotation in UART mode.
+- Incremental and absolute positioning, hold-to-jog and continuous rotation in UART mode, with hold-preserving motion stop and separate output disable.
 - Constant-speed, trapezoidal and S-curve motion profiles with independent acceleration and deceleration.
 - PC-based motion planning and reusable motion presets.
-- Separate motor settings and named profiles for OPEN, FOC and UART.
+- Separate motor settings and named profiles for OPEN, FOC and UART, with automatic ownership and verified output inhibition when applying a mode.
 - Quick and thorough automatic PID tuning with response comparisons and manual gain adjustment.
 - Onboard and PC-controlled encoder calibration, synchronized position zero and live raw/calibrated encoder readings.
 - Performance testing with the existing PID gains, shared motor controls and optional stall acknowledgement.
