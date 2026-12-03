@@ -228,6 +228,18 @@ def confirm_shutdown(client,result):
         raise IOError("Output disable and motion stop not confirmed")
     return result
 
+def disconnect_hold_ready(result):
+    """Only leave an explicitly configured, healthy stationary UART hold energized."""
+    if not result or not result.get("verified") or result.get("warnings") or result.get("cal_busy"):
+        return False
+    d=result.get("data",{});ext=result.get("extension") or {}
+    return (result.get("owner")==1 and result.get("inhibit")==0
+            and result.get("calibration")==result.get("storage")==0
+            and d.get(0)==2 and d.get(6)==2 and d.get(7)==1
+            and d.get(24)==d.get(31)==1 and d.get(25)==d.get(26)==d.get(34)==d.get(39)==0
+            and all(d.get(i)==1 for i in (35,36,37))
+            and ext.get("gates")==3 and ext.get("cal_state") in (0,4))
+
 def position_text(count,unit,lead):
     factor=units.scale(unit,lead)
     return "{:,.0f} ct".format(count) if unit=="Counts" else "{:,.3f} {}".format(count*factor,{"Degrees":"°","Revolutions":"rev","Millimeters":"mm","Inches":"in"}[unit])
@@ -246,7 +258,7 @@ class NativeDashboard:
         self.app=app;self.device=device;self.opener=opener
         self.client=None;self.future=None;self.kind=None
         self.live=None;self.cached=None;self.full={};self.last_error=""
-        self.disable_pending=False;self.close_pending=False;self.reopen=False;self.exit_app=False
+        self.disable_pending=False;self.close_pending=False;self.reopen=False;self.exit_app=False;self.close_hold_pending=False
         self.next_poll=0;self.failures=0;self.initial_read_only=True;self.initial_connection_error=None
         self.previous=None;self.position=None;self.speed=None
         self.history=deque(maxlen=6000);self.frozen=[];self.frozen_origin=None
@@ -887,10 +899,13 @@ class NativeDashboard:
         active=bool(self.live is None or self.cal_busy or (self.future is not None and self.kind!="poll") or
                     (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
         disabling=self.future is not None and self.kind=="disable"
-        stop_first=self.disable_pending or disabling or (owned and active)
+        preserve_hold=bool(not reopening and not self.disable_pending and not disabling and not self.cal_busy and (self.future is None or self.kind=='poll') and disconnect_hold_ready(self.live))
+        stop_first=self.disable_pending or disabling or (owned and active and not preserve_hold)
         if self.client is not None:
-            if stop_first:
-                if not messagebox.askyesno("Disconnect R02","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
+            if preserve_hold:
+                if not messagebox.askyesno("Disconnect","Leave the stationary motor energized in Hold mode after disconnecting? Use independent motor power removal if needed.",parent=self.app.root):return
+            elif stop_first:
+                if not messagebox.askyesno("Disconnect","Disable motor output, verify shutdown, then disconnect?",parent=self.app.root):return
             elif (self.live is None or self.live["data"][24]) and not (self.cached is None and self.initial_read_only):
                 if not messagebox.askyesno("Disconnect R02","Standalone motor operation may continue. Disconnect without taking control?",parent=self.app.root):return
         # Tk confirmation dialogs run a nested event loop. An in-flight
@@ -901,11 +916,12 @@ class NativeDashboard:
         active=bool(self.live is None or self.cal_busy or (self.future is not None and self.kind!="poll") or
                     (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
         disabling=self.future is not None and self.kind=="disable"
-        if not stop_first and (self.disable_pending or disabling or (owned and active)):
+        preserve_hold=bool(preserve_hold and not self.disable_pending and not disabling and not self.cal_busy and (self.future is None or self.kind=="poll") and disconnect_hold_ready(self.live))
+        if not stop_first and not preserve_hold and (self.disable_pending or disabling or (owned and active)):
             self.app.message.set("Controller state changed during confirmation. Retry disconnect to verify shutdown.")
             return
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
-        self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
+        self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False;self.close_hold_pending=preserve_hold
         self.app.connect_button.configure(text="Closing…",state="disabled")
         self.app.message.set("Closing serial connection…")
         if stop_first and self.client is not None and not disabling:
@@ -921,6 +937,8 @@ class NativeDashboard:
                 self.app.operation_bar.stop();self.app.operation_bar.pack_forget();self.app.operation_label.pack_forget()
             try:
                 result=f.result()
+                if kind=="disconnect hold":
+                    self.app.message.set("Stationary UART hold confirmed; closing connection without disabling output.")
                 if kind=="close":
                     if self.reopen:
                         self.close_pending=False;self.reopen=False;self.start();return
@@ -965,6 +983,9 @@ class NativeDashboard:
                 if kind=="manual-read":self.pages.diagnostic_result.set("Read failed: "+str(exc))
                 if was_owned and motion_failed and not self.close_pending:
                     self.request_motion_inhibit()
+                if kind=="disconnect hold":
+                    self.disable_pending=True
+                    self.app.message.set("Hold could not be verified; disabling output before closing.")
                 if kind=="close":
                     self.finish();return
                 if kind=="open":self.app.message.set(connection_hint(str(exc))+" "+str(exc)+" — Copy connection error.")
@@ -995,7 +1016,7 @@ class NativeDashboard:
                     self.disable_pending=False
         # A queued explicit shutdown takes priority over port closure.
         if self.client is not None and self.disable_pending:
-            self.disable_pending=False;self.hold_stop_pending=False;self.pending_action=None
+            self.disable_pending=False;self.hold_stop_pending=False;self.pending_action=None;self.close_hold_pending=False
             def stop():
                 # During calibration the logical drive flag remains zero even
                 # while the sweep gates are open. Check physical gate bits too.
@@ -1004,6 +1025,14 @@ class NativeDashboard:
             self.schedule("disable",stop);return
         if self.close_pending:
             self.pending_action=None
+            if self.close_hold_pending:
+                self.close_hold_pending=False
+                def verify_hold():
+                    result=read_snapshot(self.client)
+                    if not disconnect_hold_ready(result) or self.client.exchange(0x8d,[0xf0],4)!=0:
+                        raise IOError("Stationary Hold state not confirmed")
+                    return result
+                self.schedule("disconnect hold",verify_hold);return
             def close():
                 c=self.client;self.client=None
                 if c is not None:close_r02(c)
