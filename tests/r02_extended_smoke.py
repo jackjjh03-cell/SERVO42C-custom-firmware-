@@ -449,4 +449,51 @@ def main():
         assert c.inhibited and not c.gates and not c.motion and a.worker._shutdown
         a.worker.shutdown(wait=True)
     print('PASS: extended native Studio connection, jog, disable, calibration progress, knot readback and confirmed shutdown before disconnect or window close.')
-if __name__=='__main__':main()
+def test_automatic_mode_switch():
+    class Standalone(Fake):
+        def __init__(self):
+            super().__init__();self.owner=0
+        def exchange(self,op,args,n):
+            if op==0x8d and args==[0xfb]:return self.owner
+            return super().exchange(op,args,n)
+        def stop_disable(self):
+            super().stop_disable();self.owner=1
+        def select_mode(self,m):
+            assert self.owner==1 and self.inhibited and self.gates==0
+            self.events.append(("mode",m));super().select_mode(m)
+    root=tk.Tk();c=Standalone()
+    with tempfile.TemporaryDirectory() as folder:
+        a=Studio(root,preferences_path=pathlib.Path(folder)/"prefs.json",native_opener=lambda _:c)
+        errors=[];root.report_callback_exception=lambda *args:errors.append(args)
+        def wait(pred):
+            deadline=time.monotonic()+8
+            while not pred():
+                root.update();time.sleep(.01)
+                if errors:raise AssertionError(errors)
+                if time.monotonic()>deadline:raise AssertionError(a.message.get())
+        a.port.set("COM12");a.connect_native()
+        wait(lambda:a.native and a.native.live and a.native.future is None)
+        assert not c.events and not c.writes
+        assert a.native.live["owner"]==0 and a.dashboard_enable.cget("text")=="Disable"
+        assert a.mode_picker.cget("state")=="readonly"
+        messagebox.askyesno=lambda *args,**kwargs:(_ for _ in ()).throw(AssertionError("Unexpected mode confirmation"))
+        a.mode_choice.set("FOC");a.choose_mode();root.update()
+        assert a.apply_mode_button.cget("state")=="normal"
+        a.apply_mode_button.invoke()
+        wait(lambda:c.mode==1 and a.native.live and a.native.live["data"][0]==1 and a.native.future is None)
+        assert c.events[:2]==["disable",("mode",1)] and c.owner and c.inhibited and not c.gates
+        assert a.dashboard_enable.cget("text")=="Enable"
+        pages=a.native.pages;pages.navigate("Motor setup");root.update()
+        assert pages.mode_switch["OPEN"].cget("state")=="normal"
+        pages.mode_switch["OPEN"].invoke()
+        wait(lambda:c.mode==0 and a.native.live and a.native.live["data"][0]==0 and a.native.future is None)
+        assert c.inhibited and not c.gates
+        assert c.events[-2:]==["disable",("mode",0)]
+        messagebox.askyesno=lambda *args,**kwargs:True
+        a.disconnect();wait(lambda:a.native is None)
+        a.worker.shutdown(wait=True)
+    root.destroy()
+    print("PASS: mode Apply takes ownership automatically, verifies disabled output, and switches without extra confirmation.")
+if __name__=='__main__':
+    main()
+    test_automatic_mode_switch()
