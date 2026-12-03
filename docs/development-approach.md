@@ -6,4 +6,4 @@ Keep the factory motor-control and encoder calibration routines intact. Add comm
 
 Prioritize reliable UART communication and configuration across OPEN, FOC and UART, followed by motor enable/disable, finite moves, jogging, mode profile restoration and tuning. Use the [bench procedure](factory-candidate-validation.md) when checking the controller itself.
 
-See [current integration status](r02-integration-status.md) and [UART audit](uart-audit.md) for implementation details.
+See [current integration status](integration-status.md) and [UART audit](uart-audit.md) for implementation details.
