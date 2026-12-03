@@ -135,7 +135,11 @@ class FactoryClient:
         if delay>0:time.sleep(delay)
         self.port.reset_input_buffer()
         if self.port.write(f)!=len(f):raise IOError("Partial factory write; outcome unknown. No automatic retry.")
-        self.port.flush()
+        # Serial.write already uses a finite write timeout. On Windows
+        # pySerial.flush polls the driver's output queue without a deadline;
+        # a stalled USB adapter can strand the only serial worker there.
+        # Reading the validated reply provides end-to-end confirmation.
+        # Do not reset/discard pending TX or retransmit the command.
         # Native menu changes can include a 1.2 s OLED delay.
         # Allow one bounded response window; never retransmit a write.
         slow=(op==0x8e and args and args[0] in (1,2,3)) or op in (0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8a,0x8b,0xa1,0xa2,0xa3,0xa4,0xa5)
