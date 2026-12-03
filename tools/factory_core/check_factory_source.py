@@ -14,6 +14,8 @@ from pathlib import Path
 EXCEPTIONS = {
     "src/application_flow.c": "Studio foreground requests and ownership",
     "src/application_ui.c": "Native fault acknowledgement and UI",
+    "src/board_io.c": "UART transport disable latch only",
+    "src/peripherals.c": "UART RX re-enable guard only",
     "src/auxiliary_timer.c": "UART-only profiles, leases and completion",
     "src/calibration_work.c": "Native sweep admission, progress, cancellation and flash guard",
     "src/commands.c": "Native UART extensions and admission",
@@ -93,6 +95,18 @@ def audit(original, generated):
             raise AssertionError("Protected factory source changed: "+name)
         changed.append(name)
         print("Approved boundary:",name,"—",EXCEPTIONS[name])
+    # UART-off must never modify the actual motor or peripheral setup.
+    # Strip precisely the transport-only additions before comparing.
+    board="src/board_io.c"
+    board_native=remove_once(normalized(b[board]),"volatile uint8_t studio_uart_disabled;\n")
+    board_native=remove_once(board_native,"studio_uart_disabled || ")
+    if board_native!=normalized(a[board]):
+        raise AssertionError("Unexpected change outside UART disable latch")
+    peripheral="src/peripherals.c"
+    peripheral_native=remove_once(normalized(b[peripheral]),"extern volatile uint8_t studio_uart_disabled;\n")
+    peripheral_native=remove_once(peripheral_native,"    if(studio_uart_disabled)return;\n")
+    if peripheral_native!=normalized(a[peripheral]):
+        raise AssertionError("Unexpected change outside UART receive re-enable guard")
     motion="src/motion_controller.c"
     if native_motion(normalized(b[motion]))!=normalized(a[motion]):
         raise AssertionError("Factory motion implementation changed outside torque-only hooks")
