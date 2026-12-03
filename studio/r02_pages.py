@@ -9,7 +9,7 @@ from tkinter import ttk,filedialog,messagebox,simpledialog
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
 from tools.factory_core.factory_tuning import PROFILES,DEPTHS,run_session_trials,tuning_context
 from . import r02_mode_profiles as modes, native_graph
-from . import preferences, units, r02_native, current_calibration, pid_comparison
+from . import preferences, units, r02_native, current_calibration, pid_comparison, calibration_archive
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .tooltips import attach as tooltip
 from .motion_planner import MotionPlanner
@@ -434,8 +434,13 @@ class NativePages:
         self.cal_read=self.button(cal,'Read calibration',session.read_knots)
         self.cal_read_note=tk.StringVar(value='Connect a controller to inspect calibration.')
         ttk.Label(cal,textvariable=self.cal_read_note,wraplength=620).pack(anchor='w')
-        self.cal_export=self.button(cal,'Export calibration CSV',self.export_knots)
-        self.knots=[]
+        filebar=ttk.Frame(cal);filebar.pack(fill="x")
+        self.cal_export=self.button(filebar,"Export CSV",self.export_knots)
+        self.cal_save=self.button(filebar,"Save calibration file",self.save_calibration_archive)
+        self.cal_open=self.button(filebar,"Inspect saved file",self.inspect_calibration_archive)
+        self.archive_note=tk.StringVar(value="Saved files retain assembly label, geometry and checked calibration records. Controller restore is not supported by this firmware.")
+        ttk.Label(cal,textvariable=self.archive_note,wraplength=620).pack(anchor="w",pady=3)
+        self.knots=[];self.cal_geometry=None
         self.cal_canvas=tk.Canvas(cal,height=155,background='#151a21',highlightthickness=0);self.cal_canvas.pack(fill='x',pady=6)
         self.cal_canvas.bind('<Configure>',lambda _:self.draw_knots())
         self.button(cal,"Refresh calibration status",lambda:self.s.action("Read settings",lambda c:None,full=True))
@@ -595,6 +600,27 @@ class NativePages:
                 with open(path,'w',newline='',encoding='utf-8') as f:
                     w=csv.writer(f);w.writerow(('knot_index','native_encoder_raw'));w.writerows(enumerate(self.knots))
             except OSError as exc:self.a.message.set(str(exc))
+    def save_calibration_archive(self):
+        if not self.knots or self.cal_geometry is None:return
+        label=simpledialog.askstring("Calibration assembly","Enter a unique label for this exact controller, motor and encoder assembly.",parent=self.a.root)
+        if label is None:return
+        try:content=calibration_archive.encode(self.knots,self.cal_geometry,label)
+        except ValueError as exc:self.archive_note.set(str(exc));return
+        path=filedialog.asksaveasfilename(parent=self.a.root,defaultextension=".json",filetypes=[("Calibration archive","*.json")])
+        if not path:return
+        try:
+            with open(path,"w",encoding="utf-8") as stream:stream.write(content)
+            self.archive_note.set("Saved 200 calibration records for "+label+". Keep this file with the same assembly.")
+        except OSError as exc:self.archive_note.set(str(exc))
+    def inspect_calibration_archive(self):
+        path=filedialog.askopenfilename(parent=self.a.root,filetypes=[("Calibration archive","*.json")])
+        if not path:return
+        try:
+            with open(path,encoding="utf-8") as stream:doc=calibration_archive.decode(stream.read(32769))
+            geometry=self.s.full.get(11)
+            match="Geometry matches current controller." if geometry==doc["geometry"] else "Geometry does not match or is unknown."
+            self.archive_note.set("Valid saved file: {} | geometry {} | 200 records. {} Restore unavailable on current firmware; no writes sent.".format(doc["assembly"],doc["geometry"],match))
+        except (OSError,ValueError) as exc:self.archive_note.set("File rejected: "+str(exc))
     def field(self,parent,row,key,label):
         var=tk.StringVar(value="");self.fields[key]=var
         caption=ttk.Label(parent,text=label);caption.grid(row=row,column=0,sticky="w",padx=4,pady=3)
@@ -727,6 +753,7 @@ class NativePages:
                 self.knots=[];self.draw_knots()
             self.cal_read.configure(state='normal' if readable else 'disabled')
             self.cal_export.configure(state='normal' if self.knots and readable else 'disabled')
+            self.cal_save.configure(state='normal' if self.knots and readable and self.cal_geometry in (25,50) else 'disabled')
     def render(self,result,kind):
         data=result["data"]
         if len(data)==len(FIELDS):
@@ -796,8 +823,14 @@ class NativePages:
         if ext:
             self.cal_progress.set(ext['cal_progress'])
             self.cal_info.set(self.cal_info.get()+' | Last sweep: '+('idle','queued','sweeping','cancelling','completed','failed/cancelled')[ext['cal_state']])
-        if kind=='Read knots':self.knots=result['action_value'];self.draw_knots();self.cal_info.set(self.cal_info.get()+' | 200 records read successfully')
-        elif kind=='Calibration' or ext and ext['cal_state'] in (4,5) and self.s.cal_busy:self.knots=[];self.draw_knots()
+        if kind=='Read knots':
+            if result.get("calibration_read_error"):
+                self.knots=[];self.cal_geometry=None;self.archive_note.set(result["calibration_read_error"])
+            else:
+                self.knots=result['action_value'];self.cal_geometry=data[11]
+                self.archive_note.set("Read all 200 records. Save calibration file to preserve this assembly's data.")
+            self.draw_knots()
+        elif kind=='Calibration' or ext and ext['cal_state'] in (4,5) and self.s.cal_busy:self.knots=[];self.cal_geometry=None;self.draw_knots()
         self.planner.refresh_if_changed()
         self.phase_info.set("Current feedback 1: {} raw\nCurrent feedback 2: {} raw\nElectrical phase: {} / 1024\nNative closed-loop demand: {} raw\nStored OPEN Ma: {} (not measured current)".format(show(42,data[42]),show(43,data[43]),data[44],show(32,data[32]),data[4]))
         self.details.set("PC inhibit: {} | Storage fault: {} | Calibration fault: {}".format(result["inhibit"],result["storage"],result["calibration"]))
