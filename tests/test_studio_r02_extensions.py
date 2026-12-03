@@ -22,7 +22,12 @@ class Client:
         self.writes.append((op,args))
         if op==0x8e and args==[5]:self.state=1
         if op==0xa0:self.lease=(args[0]<<8)|args[1]
-        if op in (0xf6,0xaa):self.motion=1
+        if op==0xf6 and args==[0]:
+            if not self.motion or not self.lease or self.inhibited:return 0
+            self.motion=0;self.lease=0
+        elif op==0xf7:
+            self.motion=0;self.lease=0
+        elif op in (0xf6,0xaa):self.motion=1
         return 1
 
 class ExtensionTests(unittest.TestCase):
@@ -167,6 +172,30 @@ class ExtensionTests(unittest.TestCase):
         c.motion=0;cancel.set()
         with self.assertRaises(ValueError):n.leased_motion(c,2,100,1,False,cancel)
         self.assertEqual(len(c.writes),3)
+    def test_normal_release_keeps_drive_and_revokes_motion(self):
+        c=Client();cancel=Event()
+        n.leased_motion(c,2,100,1,False,cancel)
+        n.stop_hold(c)
+        self.assertEqual(c.writes[-1],(0xf6,[0]))
+        self.assertEqual((c.motion,c.lease,c.gates,c.inhibited),(0,0,3,False))
+        n.leased_motion(c,2,100,-1,False,cancel)
+        n.stop_hold(c)
+        self.assertEqual((c.motion,c.lease,c.gates,c.inhibited),(0,0,3,False))
+    def test_release_after_cancelled_start_clears_idle_authorization(self):
+        c=Client();c.lease=100
+        n.stop_hold(c)
+        self.assertEqual(c.writes,[(0xf6,[0]),(0xf7,[])])
+        self.assertEqual((c.motion,c.lease,c.gates,c.inhibited),(0,0,3,False))
+    def test_active_stop_rejection_requires_shutdown_not_retry(self):
+        class Legacy(Client):
+            def exchange(self,op,args,count):
+                if op==0xf6 and args==[0]:
+                    self.writes.append((op,args));return 0
+                return super().exchange(op,args,count)
+        c=Legacy();n.leased_motion(c,2,100,1,False,Event())
+        with self.assertRaises(ValueError):n.stop_hold(c)
+        self.assertEqual(c.writes[-1],(0xf6,[0]))
+        self.assertNotIn((0xf7,[]),c.writes)
     def test_cancel_during_readiness_no_motion_or_lease(self):
         for cut in (1,4,8):
             c=Client();cancel=Event();reads=[];query=c.query
