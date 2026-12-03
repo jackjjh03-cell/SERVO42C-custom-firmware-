@@ -13,18 +13,18 @@ CSV_FIELDS=("elapsed_s","encoder_counts","native_position_error_counts",
             "electrical_phase_index","requested_absolute_encoder_target")
 BLUE="#66bdf7";AMBER="#f4b35f"
 
-def window(history,seconds,view,unit="Counts",lead="",origin=None):
+def window(history,seconds,view,unit="Counts",lead="",origin=None,direction=1):
     if view not in VIEWS or seconds<=0:raise ValueError("Invalid graph selection")
     if not history:return [],[],view
     rows=[r for r in history if r[0]>=history[-1][0]-seconds]
     if view in ("Position","Error"):
-        factor=float(scale(unit,lead));suffix={"Counts":"counts","Degrees":"deg","Revolutions":"rev","Millimeters":"mm","Inches":"in"}[unit]
+        factor=direction*float(scale(unit,lead));suffix={"Counts":"counts","Degrees":"deg","Revolutions":"rev","Millimeters":"mm","Inches":"in"}[unit]
         if view=="Position":
             reference=origin or 0
             specs=[(1,"Actual",BLUE,lambda x:(x-reference)*factor),(8,"Requested target",AMBER,lambda x:(x-reference)*factor)]
             label="Position ("+suffix+", "+("local zero" if origin is not None else "native reference")+")"
         else:specs=[(2,"Following error",AMBER,lambda x:x*factor)];label="Following error ("+suffix+")"
-    elif view=="Speed":specs=[(3,"Estimated speed",BLUE,lambda x:x*60/65536)];label="Speed (RPM, host estimate)"
+    elif view=="Speed":specs=[(3,"Estimated speed",BLUE,lambda x:direction*x*60/65536)];label="Speed (RPM, host estimate)"
     elif view=="Drive demand":specs=[(4,"Control demand",BLUE,float)];label="Drive demand (raw)"
     elif view=="Current feedback":specs=[(5,"ADC 1",BLUE,float),(6,"ADC 2",AMBER,float)];label="Current feedback (raw ADC)"
     else:specs=[(7,"Electrical phase",BLUE,float)];label="Electrical phase (0–1023)"
