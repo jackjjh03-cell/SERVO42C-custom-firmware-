@@ -125,16 +125,23 @@ def renew(c,speed,direction,cancel):
 def stop_hold(c):
     """Normal jog release; never enable or renew during a stop.
 
-    The new owned F6=0 stops pulse progression while retaining native
+    Owned F6=0 stops continuous pulse progression while retaining native
     position hold. Old firmware rejects it. If the start was cancelled
     before motion admission, the existing idle F7 revokes authorization.
     Callers must use verified Disable on any error or rejected active stop.
     """
     if c.exchange(0x8d,[0xfb],4)!=1 or c.identify()!=2:
         raise IOError('Normal release requires owned UART mode')
-    if c.exchange(0xf6,[0],1)!=1:
-        # F7 remains the existing full shutdown for active owned velocity.
-        # Only use it for clearing an unconsumed idle start authorization.
+    state=c.query(25)
+    if state==2:
+        # Native F7 stops a finite trajectory at its last accepted pulse
+        # target. It does not release output or rebuild the position reference.
+        # Never send this for a leased torque/velocity command.
+        if c.exchange(0x8d,[0xf0],4)!=0:raise ValueError('Finite motion has an unexpected lease')
+        if c.exchange(0xf7,[],1)!=1:raise IOError('Finite stop rejected')
+    elif c.exchange(0xf6,[0],1)!=1:
+        # F7 is safe for idle authorization cleanup only after confirming
+        # healthy idle hold; active leased motion must use F6 or shut down.
         motion_ready(c)
         if c.exchange(0xf7,[],1)!=1:raise IOError('Idle stop rejected')
     motion_ready(c)
@@ -149,7 +156,7 @@ def parse_diagnostic(text):
     if len((words[1][2:] if words[1].lower().startswith("0x") else words[1]))>2:raise ValueError("Selector must be one byte")
     try:selector=int(words[1],16)
     except ValueError:raise ValueError("Selector must be hexadecimal")
-    if selector not in set(range(45))|{0xe7,0xe8,0xe9,0xea,0xeb,0xec,0xed,0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf9,0xfa,0xfb,0xfc,0xfd,0xfe}:
+    if selector not in set(range(45))|{0xe3,0xe4,0xe5,0xe7,0xe8,0xe9,0xea,0xeb,0xec,0xed,0xf0,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf9,0xfa,0xfb,0xfc,0xfd,0xfe}:
         raise ValueError("Unsupported native diagnostic selector")
     return selector
 
