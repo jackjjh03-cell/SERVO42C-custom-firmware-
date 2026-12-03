@@ -4,7 +4,7 @@ OpenSERVO42C Studio is the desktop application for configuring and controlling t
 
 ## Installation
 
-Download a [matching firmware and Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) from the Artifacts section of a successful workflow run and extract it.
+Download and extract a [matching firmware and Studio package](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) from the Artifacts section of a successful workflow run and extract it.
 
 ### Windows
 

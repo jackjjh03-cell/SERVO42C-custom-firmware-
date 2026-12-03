@@ -10,7 +10,7 @@ The pinned source and the integration scripts in this repository together define
 
 ## Building
 
-The [GitHub Actions workflow](../../.github/workflows/factory-core.yml) contains the complete build commands, source revision and toolchain requirements. It uses the pinned LLVM/Clang 17 toolchain, CMake, Ninja and Python 3.
+The [GitHub Actions workflow](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/blob/main/.github/workflows/factory-core.yml) contains the complete build commands, source revision and toolchain requirements. It uses the pinned LLVM/Clang 17 toolchain, CMake, Ninja and Python 3.
 
 The workflow:
 

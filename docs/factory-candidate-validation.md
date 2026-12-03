@@ -1,6 +1,6 @@
 # Factory candidate qualification
 
-This sequence is for the primary factory-derived application, not the older MOTOR or BRINGUP images. Automated model tests are not physical qualification.
+This sequence is for the current OpenSERVO42C application and its matching Studio package. Automated model tests are not physical qualification.
 
 ## Before applying motor power
 
@@ -29,7 +29,7 @@ The primary build checks application size below 0x7A00, reserved-region exclusio
 
 ## Bench acceptance record
 
-Use the matched package linked from the development checklist. Record one result per gate (PASS / FAIL / not run), and export the Studio report after a failure. Do not continue after an unexplained failure. A failure does not imply that the next gate is defective.
+Use the matching package from the current successful workflow, as described in the [development checklist](development-checklist.md). Record one result per gate (PASS / FAIL / not run), and export the Studio report after a failure. Do not continue after an unexplained failure. A failure does not imply that the next gate is defective.
 
 | Gate | Test | Acceptance criterion |
 |---|---|---|
@@ -38,7 +38,11 @@ Use the matched package linked from the development checklist. Record one result
 | 3 | Initial boot and connection | Original menu works; no unexplained fault; Studio reads the selected COM port, baud, address and mode without issuing enable or motion |
 | 4 | Calibration and native modes | Local calibration completes; encoder and LUT status valid; EN L/H/Hold and OPEN/FOC STEP/DIR behavior agree with stock; explicit release and hold work |
 | 5 | UART motion and profiles | 10-degree forward/reverse moves at native rate 1; repeat finite moves and local zero/absolute positioning; planner Apply sends no motion; independently verify angle and direction |
+| 5a | Shared encoder reference | With motor inhibited, rotate the shaft manually and confirm live encoder direction/position. Set zero in Studio, confirm OLED zero, then set zero onboard and confirm Studio follows. Verify small motion relative to the shared reference. |
+| 5b | Stationary UART Hold | Set EN to Hold, enable with protection active, stop motion, disconnect Studio and confirm shaft still holds. Reconnect read-only; close Studio again and confirm hold. Separately switch UART off onboard while stationary; confirm hold remains and reselect the same baud to reconnect. Explicit Disable must release torque. |
 | 6 | Settings and communication | Change and read back an appropriate setting while inhibited; verify profile save/apply and mode switching, persistence after reboot, and endpoint handoff; verify loss/reconnect without unintended enable |
+| 6a | Saved calibration restore | After a successful native calibration, save a same-assembly archive and independent full backup. With output inhibited, restore the archive; verify all 200 committed knots, LUT validity and no unexpected movement. Reboot with motor power controlled and confirm calibration is retained. Do not deliberately interrupt flash programming. |
+| 6b | Telemetry cadence | At the normal baud, compare displayed acquisition cadence while stationary and during a small unloaded move. Verify stable replies, no unexpected lease expiry and responsive Disable. Record the measured cadence rather than assuming a target rate. |
 | 7 | Tuning and response | After motion is stable, collect unloaded response CSV and run bounded PID trials; original gains restored; no recommendation automatically saved |
 | 8 | Instrumentation | Compare scope measurements and observed timer cadence with native telemetry; current and torque conversion remain raw until independently calibrated |
 

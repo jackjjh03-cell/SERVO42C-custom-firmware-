@@ -113,6 +113,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb xauth
       - run: python3 -m unittest discover -s tests -p 'test_studio*.py'
       - run: python3 -m unittest discover -s tests -p 'test_factory_backup.py'
+      - run: python3 -m unittest discover -s tests -p 'test_distribution.py'
       - name: Offline asymmetric trajectory candidate
         run: |
           clang -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined tools/factory_core/factory_profile.c tools/factory_core/research_asymmetric_profile.c tools/factory_core/test_asymmetric_profile.c -o /tmp/asymmetric-profile-test
@@ -159,16 +160,13 @@ jobs:
           cmp tools/factory_core/factory_studio.py package/tools/factory_core/factory_studio.py
           cp factory-core-artifacts/OpenSERVO42C-application.hex package/firmware/OpenSERVO42C-application.hex
           cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/BUILD.json
-          cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log package/firmware/
+          cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log factory-core-artifacts/servo42c.map factory-core-artifacts/build_report.json package/firmware/
           cp factory-core-artifacts/OpenSERVO42C-source.tar.gz package/firmware/
           test "$(git ls-files '*.hex' | wc -l)" -eq 1
           test "$(find package -iname '*.hex' | wc -l)" -eq 1
           printf '%s\n' 'OpenSERVO42C firmware and Studio' 'Read README.md and firmware/README.md before flashing.' 'Use the included HEX and Studio. Do not mass erase or overwrite reserved pages.' 'Set UART baud/address to match the controller (normally 115200 / E0).' 'Initial calibration is performed onboard.' 'Run setup_studio.cmd, then Start Studio.vbs.' 'Use an independent hardware power cutoff during motor tests.' > package/START-HERE.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: OpenSERVO42C-matched-${{ github.sha }}
-          path: package/
-          if-no-files-found: error
+      - name: Validate distribution contents, links and checksums
+        run: python3 tools/factory_core/verify_distribution.py package --source . --commit "$GITHUB_SHA"
       - name: Verify OpenSERVO42C application and publish only after regression checks
         run: |
           set -eu
@@ -191,10 +189,18 @@ jobs:
           assert hashlib.sha256(h.read_bytes()).hexdigest()==m['hex_sha256']
           assert hashlib.sha256(decode(h.read_text())).hexdigest()==m['application_sha256']
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenSERVO42C-matched-${{ github.sha }}
+          path: package/
+          if-no-files-found: error
+      - name: Publish matching application to main
+        run: |
+          set -eu
           # A newer source commit must not receive a stale generated image.
           # Publication-only changes are permitted.
           git fetch origin main
-          if ! git diff --quiet "$GITHUB_SHA" origin/main -- .github/workflows/factory-core.yml tools/factory_core studio tests; then
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- .github/workflows/factory-core.yml tools/factory_core tools/inspect_factory_backup.py studio tests docs README.md firmware/README.md setup_studio.cmd start_studio.cmd 'Start Studio.vbs' LICENSE NOTICE.md; then
             echo "Factory source changed; refusing stale factory-core output."
             exit 0
           fi

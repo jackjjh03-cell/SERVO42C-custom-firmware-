@@ -28,7 +28,7 @@ The firmware is designed for the original SERVO42C with the HC32L130F8UA microco
 | [Build information](firmware/BUILD.json) | Source revision, SHA-256 checksums and memory usage |
 | [Firmware and Studio packages](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) | Matching firmware, Studio and build files |
 
-Open the latest successful workflow and download its matching firmware and Studio package from the Artifacts section. The HEX and manifest are also directly in the firmware folder. GitHub may require you to sign in to download an artifact.
+Open the latest successful workflow and download its matching firmware and Studio package from the Artifacts section. The HEX and manifest are also directly in the firmware folder. GitHub may require you to sign in to download an artifact. Extract the package before launching Studio; this is a Python source distribution, not an installer. The package includes `SHA256SUMS` for file integrity checks.
 
 ## Getting started
 
