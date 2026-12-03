@@ -348,6 +348,37 @@ def main():
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:a.native.velocity is not None and a.native.future is None)
         assert not a.native.action("Read settings",lambda _:None,full=True)
+        assert a.native.normal_stop.winfo_ismapped()
+        assert a.workspace_status.get()=="Continuous rotation active"
+        # Stop, start in the opposite direction, and stop again without
+        # a single inhibit or re-enable, including native state readback.
+        stops=c.events.count("disable")
+        a.native.normal_stop.invoke()
+        wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
+        assert c.gates==3 and not c.inhibited and c.motion==0 and c.lease==0
+        assert c.writes[-1]==(0xf6,[0]) and c.events.count("disable")==stops
+        a.native.move_steps(-1)
+        wait(lambda:a.native.velocity is not None and a.native.future is None)
+        a.native.normal_stop.invoke()
+        wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
+        assert c.gates==3 and not c.inhibited and c.motion==0
+        # Press/release a jog repeatedly, including a release before
+        # an in-flight start finishes. Renewal must cease after release.
+        a.native.motion_choice.set("Position");a.step_increment.set("Hold");a.choose_mode()
+        for direction in (1,-1):
+            assert a.native.hold_press(direction)=="break"
+            wait(lambda:a.native.velocity is not None and a.native.future is None)
+            assert a.native.hold_release()=="break"
+            wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
+            assert c.gates==3 and not c.inhibited and not c.motion
+        assert a.native.hold_press(1)=="break"
+        assert a.native.hold_release()=="break"
+        wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
+        assert c.gates==3 and not c.inhibited and not c.motion
+        assert c.events.count("disable")==stops
+        a.native.motion_choice.set("Velocity (continuous rotation)");a.choose_mode()
+        a.native.move_steps(1)
+        wait(lambda:a.native.velocity is not None and a.native.future is None)
         # An untrustworthy active snapshot must revoke renewal and queue
         # a single explicit stop, not resume motion automatically.
         read=c.query
