@@ -201,7 +201,7 @@ class NativeDashboard:
         self.timing=TimingObservation()
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
         self.progress_events=SimpleQueue()
-        self.origin=None;self.target=None;self.first=True
+        self.origin=None;self.target=None;self.first=True;self.enable_confirmed=False
         self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False
         self.motion_choice=tk.StringVar(value="Increment")
         self.motion_selector=ttk.Frame(app.dashboard_motion)
@@ -252,7 +252,7 @@ class NativeDashboard:
         a.demand_label.configure(text="Drive demand")
         self.history.clear();self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
-        self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False;self.cancel.clear()
+        self.enable_confirmed=False;self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False;self.cancel.clear()
         self.timing.clear()
         self.pages.planner.clear_confirmed_timing()
         self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None # Never transfer previous-session readings.
@@ -308,13 +308,14 @@ class NativeDashboard:
         # Actual native readback, not a remembered toggle preference.
         verified=bool(self.live and self.live.get("verified"))
         released=verified and not self.live["inhibit"]
-        can_hold=(ready or (d.get(0)==2 and self.ready(False))) and disabled and min(selected,2)==d[0] and (not selected or calibrated)
+        edits=self.pages.pending_controller_edits() if disabled else ""
+        can_hold=(ready or (d.get(0)==2 and self.ready(False))) and disabled and min(selected,2)==d[0] and (not selected or calibrated) and not edits
         if released and self.live["owner"]:
-            a.dashboard_enable.configure(text="Release motor",state="normal" if not self.close_pending and not self.disable_pending else "disabled")
+            a.dashboard_enable.configure(text="Release motor",style="Stop.TButton",state="normal" if not self.close_pending and not self.disable_pending else "disabled")
         elif released:
-            a.dashboard_enable.configure(text="Take control / release",state="normal" if online else "disabled")
+            a.dashboard_enable.configure(text="Take control / release",style="TButton",state="normal" if online else "disabled")
         else:
-            a.dashboard_enable.configure(text="Hold motor" if selected>=2 else "Enable motor",state="normal" if can_hold else "disabled")
+            a.dashboard_enable.configure(text="Hold motor" if selected>=2 else "Enable motor",style="Enable.TButton",state="normal" if can_hold else "disabled")
         input_error=self.pages.motion_input_error(selected) if move else ""
         for b in (a.dashboard_forward,a.dashboard_reverse):
             b.configure(state="normal" if uart_visible and move and not input_error and selected!=6 and (selected==2 or extended) else "disabled")
@@ -350,6 +351,7 @@ class NativeDashboard:
         elif disabled and d.get(0) and not calibrated:hint="Encoder not calibrated or faulted. Check Calibration before enabling."
         elif disabled and not ready:hint="Inspect the fault/status below before enabling."
         elif disabled and min(selected,2)!=d[0]:hint="Switch mode to apply the selected operating mode."
+        elif disabled and edits:hint=edits
         elif disabled:hint="Motor output released. Use Hold motor in UART or Enable motor in OPEN/FOC."
         elif not d[24]:hint="PC inhibit released; waiting for native EN input or motor readiness."
         elif d[0]==2 and not d[25]:hint="UART holding position — ready to move. Release motor for free shaft movement."
@@ -435,6 +437,8 @@ class NativeDashboard:
         allow_protection=(mode==2 and self.live is not None and self.live["data"].get(7)==0)
         if not self.ready(not allow_protection):return
         if not self.live["inhibit"] or self.live["data"][0]!=mode:return
+        edits=self.pages.pending_controller_edits()
+        if edits:self.app.message.set(edits);return
         def work(c):
             if c.identify()!=mode:raise ValueError("Apply the selected mode first")
             if mode==2 and allow_protection:
@@ -443,7 +447,7 @@ class NativeDashboard:
         prompt="Confirm safe clearance, appropriate current and an independent power cutoff. "
         if allow_protection:prompt+="Stall Protection is OFF. Turn it ON and save this setting before enabling? "
         prompt+=("Energize UART position hold at the current shaft angle? The native controller samples a new hold reference; no movement command will be sent. Keep the shaft stationary during enable." if mode==2 else "Enable motor output?")
-        self.action("Enable",work,prompt+" External EN may be ignored in Hold.")
+        self.action("Enable",work,prompt+" External EN may be ignored in Hold." if allow_protection or not self.enable_confirmed else None)
     def ack(self):
         self.action("Acknowledge fault",lambda c:c.acknowledge_stall())
     def can_zero(self):
@@ -609,6 +613,7 @@ class NativeDashboard:
             self.timing.end_segment()
         old_geometry=(self.full.get(11),self.full.get(3))
         self.full.update(data);self.live=result;self.cached=result
+        if self.kind=="Enable" and result.get("verified") and result["owner"]==1 and not result["inhibit"]:self.enable_confirmed=True
         if old_geometry!=(self.full.get(11),self.full.get(3)) or not result.get("verified") or result.get("warnings") or result["storage"] or result["calibration"] or data[26] or data[34]:
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
         if was_cal or changed or self.kind=="Mode":
