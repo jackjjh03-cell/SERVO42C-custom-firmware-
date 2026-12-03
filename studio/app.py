@@ -612,9 +612,6 @@ class Studio:
         ttk.Button(programbar,text="Export table",command=self.export_calibration).pack(side="left",padx=4)
         ttk.Button(programbar,text="Import factory backup",command=self.import_factory_calibration).pack(side="left",padx=4)
         ttk.Button(programbar,text="Abort write",command=self.abort_lut).pack(side="left")
-        recovery_bar=ttk.Frame(calibrate);recovery_bar.pack(fill="x",pady=4)
-        ttk.Button(recovery_bar,text="Prepare R02 recovery HEX",command=self.create_recovery_image).pack(side="left")
-        ttk.Label(recovery_bar,text="Offline: no powered sweep or runtime flash write",wraplength=340).pack(side="left",padx=6)
         self.lut_progress=ttk.Progressbar(programbar,maximum=32768,length=150)
         self.lut_progress.pack(side="left",fill="x",expand=True,padx=5)
         # Direct navigation retains the original tab groups for familiar access.
@@ -633,10 +630,13 @@ class Studio:
             button=ttk.Button(self.sidebar,text="Live graphs" if name=="Response trace" else name,width=15,command=lambda n=name:self.navigate_workspace(n))
             button.pack(fill="x",pady=2);self.workspace_buttons[name]=button
         self.workspace_buttons["Travel limits"].pack_forget()
-        self.recovery_button=ttk.Button(self.sidebar,text="Recovery HEX",command=self.create_recovery_image)
-        self.recovery_button.pack(fill="x",pady=(12,2))
-        self.verify_flash_button=ttk.Button(self.sidebar,text="Firmware update",command=lambda:open_workflow(self))
-        self.verify_flash_button.pack(fill="x",pady=2)
+        self.menu_bar=tk.Menu(root,tearoff=False)
+        self.advanced_tools=tk.Menu(self.menu_bar,tearoff=False,postcommand=self.refresh_advanced_tools)
+        self.advanced_tools.add_command(label="Firmware update and verification",command=self.open_firmware_tools)
+        self.advanced_tools.add_command(label="Create recovery HEX",command=self.open_recovery_tools)
+        self.menu_bar.add_cascade(label="Advanced tools",menu=self.advanced_tools)
+        root.configure(menu=self.menu_bar)
+        self.refresh_advanced_tools()
         self.workspace_books=(tabs,advanced_tabs)
         # Show direct destinations instead of duplicate nested navigation.
         advanced_tabs.configure(style="Workspace.TNotebook")
@@ -668,20 +668,35 @@ class Studio:
         self.graph_picker.configure(values=native_graph.VIEWS)
         self.port_picker.configure(state="normal");self.baud_picker.configure(state="readonly");self.address_picker.configure(state="readonly")
         self.disconnect_button.configure(state="disabled");self.connect_button.configure(text="Connect controller",state="normal")
-        self.recovery_button.configure(state="normal");self.verify_flash_button.configure(state="normal")
+        self.refresh_advanced_tools()
         self.draw_graph()
     def navigate_workspace(self,name):
         if self.native is not None:
             self.native.pages.navigate(name);return
         if not self.connected and name!="Dashboard":
-            self.message.set("Connect the controller to open "+("Live graphs" if name=="Response trace" else name)+". Use Recovery HEX for offline recovery.");return
+            self.message.set("Connect the controller to open "+("Live graphs" if name=="Response trace" else name)+". Use Advanced tools for offline recovery.");return
         self.cancel_dashboard_press()
         if self.recovery=="Diagnostic firmware" and name!="Diagnostics":return
         book,page,subbook,subpage=self.workspace_routes[name]
         book.select(page)
         if subbook is not None:subbook.select(subpage)
 
+    def offline_tools_available(self):
+        return not (self.native is not None or self.connected or self.future is not None or
+                    self.client is not None or self.factory_window is not None or self.closing)
+    def refresh_advanced_tools(self):
+        state="normal" if self.offline_tools_available() else "disabled"
+        for index in (0,1):self.advanced_tools.entryconfigure(index,state=state)
+    def open_firmware_tools(self):
+        if not self.offline_tools_available():
+            self.message.set("Disconnect the controller before using firmware tools.");return
+        return open_workflow(self)
+    def open_recovery_tools(self):
+        if not self.offline_tools_available():
+            self.message.set("Disconnect the controller before creating a recovery image.");return
+        return self.create_recovery_image()
     def refresh_workspace(self):
+        self.refresh_advanced_tools()
         if self.native is not None:self.native.controls();return
         if not hasattr(self,"workspace_routes"):return
         diag=self.recovery=="Diagnostic firmware"
@@ -854,7 +869,7 @@ class Studio:
         self.native=NativeDashboard(self,device,opener)
         self.port_picker.configure(state="disabled");self.baud_picker.configure(state="disabled");self.address_picker.configure(state="disabled")
         self.disconnect_button.configure(state="normal");self.connect_button.configure(text="Connecting…",state="disabled")
-        self.recovery_button.configure(state="disabled");self.verify_flash_button.configure(state="disabled")
+        self.refresh_advanced_tools()
         self.native.start()
 
     def open_factory_core(self):
@@ -2188,8 +2203,8 @@ class Studio:
             self.message.set("Flash verification failed; do not energize the motor.")
             messagebox.showerror("Flash verification failed",detail,parent=self.root)
     def create_recovery_image(self):
-        if self.native is not None or self.connected or self.future is not None:
-            self.message.set("Disconnect and power off before preparing a private R02 recovery file.");return
+        if not self.offline_tools_available():
+            self.message.set("Disconnect and power off before preparing a private recovery file.");return
         if not messagebox.askyesno("Private R02 recovery","Select two independent full reads from the same known-good calibrated stock/R02 board and unchanged motor/magnet. The tool preserves every reserved byte, including saved mode, EN, current and startup motion. The motor may energize or move on boot. No controller writes or programming are performed. Keep both backups private. Continue?",parent=self.root):return
         first=filedialog.askopenfilename(title="First complete same-board backup",filetypes=[("Full flash backup","*.hex *.bin"),("All files","*")])
         if not first:return
