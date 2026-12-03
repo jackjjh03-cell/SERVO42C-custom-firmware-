@@ -30,14 +30,14 @@ Open the latest successful workflow and download its matched development package
 
 ## Getting started
 
-1. Make two matching full flash backups of your controller before programming.
-2. Follow the [firmware programming guide](firmware/README.md) to install the application HEX without erasing the original identity, settings or calibration.
-3. If initial calibration is required, use the controller's onboard Calibrate menu.
+1. Download the matching firmware and Studio package.
+2. If installing firmware, use the UART ISP bootloader. See [BOOT0 and flash layout](firmware/README.md).
+3. Complete onboard encoder calibration if required.
 4. On Windows, install Python with Tcl/Tk support, run `setup_studio.cmd`, then open `Start Studio.vbs`. Use Python 3.8 on Windows 7.
-5. Connect a compatible USB-to-UART adapter and select its COM port in Studio. Match the controller's baud rate and address (normally 115200 and E0).
-6. Click **Connect controller**. Select UART for direct motor movement from Studio, or keep OPEN/FOC for external STEP/DIR control.
+5. Connect a 3.3 V USB-to-UART adapter with common ground and crossed TX/RX. Select the serial port, baud rate and address (normally 115200 and E0).
+6. Click **Connect controller**. Select UART for direct movement from Studio, or use OPEN/FOC for external STEP/DIR control.
 
-The serial port is selected manually each time Studio starts. Use an external ISP programmer for firmware installation.
+The serial port is selected manually each time Studio starts.
 
 Start with an unloaded, secured motor and an independent means of cutting motor power. Connecting Studio does not enable the motor.
 
