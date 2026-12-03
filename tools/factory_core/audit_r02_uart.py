@@ -52,8 +52,8 @@ __attribute__((used,noinline)) void factory_startup_diagnostics(void) {""")
     # Local UartBaud Disable is a session-only transport switch. The
     # stored baud/address and motor authorization remain untouched.
     # A reconnect at the existing baud does not require a flash write.
-    replace(root,"factory/src/board_io.c","void factory_apply_uart(void) {",
-        "volatile uint8_t studio_uart_disabled;\nvoid factory_apply_uart(void) {")
+    replace(root,"factory/src/board_io.c","__attribute__((used,noinline)) void factory_apply_uart(void) {",
+        "volatile uint8_t studio_uart_disabled;\n__attribute__((used,noinline)) void factory_apply_uart(void) {")
     replace(root,"factory/src/board_io.c","if (magnet_lock || !LIVE->uart_baud)",
         "if (magnet_lock || studio_uart_disabled || !LIVE->uart_baud)")
     replace(root,"factory/src/peripherals.c","void factory_uart_tx_end(void) {",
