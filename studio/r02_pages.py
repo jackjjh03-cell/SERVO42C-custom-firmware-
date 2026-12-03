@@ -304,7 +304,7 @@ class NativePages:
         ttk.Button(graphbar,text="Clear samples",command=session.clear).pack(side="left",padx=3)
         ttk.Button(graphbar,text="Export CSV",command=session.export).pack(side="left",padx=3)
         self.graph_tabs=ttk.Notebook(trace);self.graph_tabs.pack(fill="both",expand=True)
-        self.graph_cards={};self.graph_popouts={};self.graph_options={}
+        self.graph_cards={};self.graph_popouts={};self.graph_options={};self.graph_scrolls={};self.graph_axis_widgets={}
         self.graph_tab_names={}
         for view in native_graph.VIEWS:
             page=ttk.Frame(self.graph_tabs,padding=6);self.graph_tabs.add(page,text=view)
@@ -320,6 +320,7 @@ class NativePages:
             sb=ttk.Scrollbar(outer,orient="vertical",command=scroll.yview)
             sb.pack(side="right",fill="y");scroll.pack(side="left",fill="both",expand=True)
             scroll.configure(yscrollcommand=sb.set)
+            self.graph_scrolls[view]=scroll
             card=ttk.Frame(scroll);window=scroll.create_window((0,0),window=card,anchor="nw")
             def resize(event=None,c=scroll,w=window,body=card):
                 c.itemconfigure(w,width=max(1,c.winfo_width()))
@@ -333,7 +334,7 @@ class NativePages:
             self.graph_cards[view]=(card,cv,caption,stats)
         # Phase and ADC details live with their respective trace, not a
         # separate workspace. Keep the existing electrical worksheet.
-        self.graph_tabs.bind("<<NotebookTabChanged>>",lambda _:session.graph())
+        self.graph_tabs.bind("<<NotebookTabChanged>>",lambda _:self.graph_tab_changed())
         self.graph_tabs.select(list(native_graph.VIEWS).index(a.graph_view.get()) if a.graph_view.get() in native_graph.VIEWS else 0)
         self.trace_canvas=self.graph_cards["Position"][1]
         self.trace_caption=self.graph_cards["Position"][2]
@@ -729,7 +730,10 @@ class NativePages:
             try:initial=modes.capture(self.baseline)
             except (ValueError,TypeError):pass
             else:
-                if name not in self.mode_profiles and not any(self.editor_values(name).values()):
+                # A default is available in each library, but never replace
+                # the active controller's settings with defaults on connect.
+                if self.editor_values(name)==self.mode_checkpoint.get(name,{}) and name not in self.mode_profiles:
+                    self.profile_selected[name]="";self.profile_names[name].set("")
                     self.set_editor(name,initial,checkpoint=True)
                 self.mode_seeded.add(name)
         if kind in ("open","UART transport"):
@@ -1306,6 +1310,7 @@ class NativePages:
         ttk.Button(span,text="Apply",command=self.s.graph).pack(side="left")
         ttk.Button(limits,text="Apply",command=self.s.graph).pack(side="left")
         scale.bind("<<ComboboxSelected>>",refresh_scale)
+        self.graph_axis_widgets[view]={"scale":scale,"span":span,"limits":limits}
         if view in ("Position","Error"):
             unitsbar=ttk.Frame(parent);unitsbar.pack(fill="x",pady=3)
             ttk.Label(unitsbar,text="Units").pack(side="left")
@@ -1320,7 +1325,12 @@ class NativePages:
                 if opt["unit"].get() in ("Millimeters","Inches"):lead.pack(side="left")
                 opt["scale"].set("Auto");refresh_scale()
             picker.bind("<<ComboboxSelected>>",units_changed)
+            self.graph_axis_widgets[view].update(unit=picker,lead=lead)
             if opt["unit"].get() in ("Millimeters","Inches"):lead.pack(side="left")
+    def graph_tab_changed(self):
+        view=self.graph_tab_names.get(self.graph_tabs.select(),"Position")
+        _,self.trace_canvas,self.trace_caption,self.trace_stats=self.graph_cards[view]
+        self.s.graph()
     def graph_targets(self,view=None):
         targets=[]
         for name,(card,cv,caption,stats) in self.graph_cards.items():
