@@ -285,6 +285,25 @@ void render_menu_rows(void) {""")
  put(oled.ram,0x638,65518,8)
  oled.execute(addr('render_telemetry'))
  assert screen[-1]==['FOC OFF','Pd -90.0','RPM --'],screen[-1]
+ # Real UART manual-zero dispatch: ownership required, motion rejected,
+ # and successful request only changes the presentation latch.
+ oled.callbacks[addr('factory_start_reply')]=('reply',lambda v:None)
+ put(oled.ram,0x740,0xe0,2)
+ def zero_request():
+  oled.ram[0x6a8:0x6bc]=bytes(20)
+  frame=bytes((0xe0,0x8e,6))
+  oled.ram[0x6ab:0x6af]=frame+bytes((sum(frame)&255,))
+  oled.execute(addr('uart_dispatch'))
+  return oled.ram[0x6b5]
+ assert zero_request()==0
+ oled.ram[syms['studio_owned']-BASE]=1
+ oled.ram[0x13]=2;assert zero_request()==0
+ oled.ram[0x13]=0;assert zero_request()==1
+ oled.r[0]=0xe4;oled.execute(addr('sysinfo_read'));assert oled.r[0]==0x5a455230
+ assert int.from_bytes(oled.ram[0x638:0x640],'little')==65518
+ oled.execute(addr('studio_display_position_sample'))
+ oled.execute(addr('render_telemetry'))
+ assert screen[-1]==['FOC OFF','Pd 0.0','RPM --'],screen[-1]
  oled.ram[syms['show_pulse']-BASE]=1
  oled.execute(addr('render_telemetry'))
  assert screen[-1]==['Ed -1.0','S 1234','U 0'],screen[-1]
