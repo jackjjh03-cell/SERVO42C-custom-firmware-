@@ -36,7 +36,7 @@ Supported baud rates: 9600, 19200, 25000, 38400, 57600 and 115200. Addresses ran
 
 UART position movements use the factory motor-control path with constant-speed, trapezoidal or S-curve pulse scheduling. Acceleration and deceleration can be configured independently with the matching Studio package.
 
-A normal stop of a Studio-controlled velocity or hold-to-jog movement stops pulse progression and leaves the position loop active. STOP / Disable, lease expiration and protective faults use the output shutdown path instead. Studio verifies the resulting controller state before admitting another movement.
+A normal stop of Studio-controlled incremental, absolute, velocity or hold-to-jog movement stops pulse progression and leaves the position loop active. Disable, experimental torque shutdown, lease expiration and protective faults use the output shutdown path instead. Studio verifies the resulting controller state before admitting another movement.
 
 The controller stores one native settings record; separate mode profiles are managed by Studio on the PC. Position-loop gains use the factory Q9 format. Current-loop gain, PWM limit and OPEN Ma are separate settings. Electrical feedback and raw torque demand are not calibrated amperes or N·m. Software travel limits are not enabled.
 
