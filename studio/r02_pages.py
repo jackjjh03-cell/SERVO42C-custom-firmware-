@@ -26,7 +26,7 @@ class NativePages:
         self.cal_info=tk.StringVar(value="Calibration not inspected")
         self.encoder_info=tk.StringVar(value="Waiting for live encoder feedback")
         self.phase_info=tk.StringVar(value="No native phase feedback")
-        self.trial_info=tk.StringVar(value="No native tuning trial")
+        self.trial_info=tk.StringVar(value="No measured response yet. Run a performance test or automatic tuning.")
         self.details=tk.StringVar(value="Waiting for native data")
         self.diagnostic_result=tk.StringVar(value="No manual read requested.")
         a=self.a
@@ -423,8 +423,18 @@ class NativePages:
         self.trial_stats=tk.StringVar(value="Measured host response; not control-rate telemetry.")
         ttk.Label(tune,textvariable=self.trial_stats,wraplength=650).pack(anchor="w")
         self.trial_export=self.button(tune,"Export trial samples",self.export_trials);self.trial_export.configure(state="disabled")
-        cal=self.frames["Calibration"]
-        ttk.Label(cal,text="Encoder calibration",style="Heading.TLabel").pack(anchor="w")
+        cal_page=self.frames["Calibration"]
+        ttk.Label(cal_page,text="Encoder calibration",style="Heading.TLabel").pack(anchor="w")
+        cal_scroll=tk.Canvas(cal_page,background="#20252d",highlightthickness=0,height=150,width=1)
+        cal_bar=ttk.Scrollbar(cal_page,orient="vertical",command=cal_scroll.yview)
+        cal_bar.pack(side="right",fill="y");cal_scroll.pack(side="left",fill="both",expand=True)
+        cal_scroll.configure(yscrollcommand=cal_bar.set)
+        cal=ttk.Frame(cal_scroll,padding=4)
+        cal_window=cal_scroll.create_window((0,0),window=cal,anchor="nw")
+        def resize_cal(event=None):
+            cal_scroll.itemconfigure(cal_window,width=max(1,cal_scroll.winfo_width()))
+            cal_scroll.configure(scrollregion=(0,0,max(1,cal_scroll.winfo_width()),cal.winfo_reqheight()))
+        cal.bind("<Configure>",resize_cal);cal_scroll.bind("<Configure>",resize_cal)
         ttk.Label(cal,textvariable=self.cal_info,wraplength=650).pack(anchor="w",pady=8)
         encoder=ttk.LabelFrame(cal,text="Live encoder",padding=6);encoder.pack(fill="x",pady=4)
         ttk.Label(encoder,textvariable=self.encoder_info,wraplength=620,justify="left").pack(anchor="w")
@@ -432,8 +442,9 @@ class NativePages:
         ttk.Label(cal,text="Calibration measures the encoder against the motor. Use this controller and motor together; changing magnet alignment requires recalibration.",wraplength=650).pack(anchor="w")
         self.cal_progress=tk.IntVar(value=0)
         ttk.Progressbar(cal,maximum=400,variable=self.cal_progress,length=350).pack(anchor='w',pady=4)
-        self.cal_start=self.button(cal,'Calibrate encoder',session.start_calibration,True)
-        self.cal_read=self.button(cal,'Read calibration',session.read_knots)
+        calibration_actions=ttk.Frame(cal);calibration_actions.pack(fill='x')
+        self.cal_start=self.button(calibration_actions,'Calibrate encoder',session.start_calibration,True)
+        self.cal_read=self.button(calibration_actions,'Read calibration',session.read_knots)
         self.cal_read_note=tk.StringVar(value='Connect a controller to inspect calibration.')
         ttk.Label(cal,textvariable=self.cal_read_note,wraplength=620).pack(anchor='w')
         filebar=ttk.Frame(cal);filebar.pack(fill="x")
@@ -445,9 +456,10 @@ class NativePages:
         self.knots=[];self.cal_geometry=None
         self.cal_canvas=tk.Canvas(cal,height=155,background='#151a21',highlightthickness=0);self.cal_canvas.pack(fill='x',pady=6)
         self.cal_canvas.bind('<Configure>',lambda _:self.draw_knots())
-        self.button(cal,"Refresh calibration status",lambda:self.s.action("Read settings",lambda c:None,full=True))
-        self.button(cal,"Disable output",session.disable)
-        self.button(cal,"Save calibration/status report",lambda:session.report(True))
+        cal_tools=ttk.Frame(cal);cal_tools.pack(fill="x")
+        self.button(cal_tools,"Refresh status",lambda:self.s.action("Read settings",lambda c:None,full=True))
+        self.button(cal_tools,"Disable",session.disable)
+        self.button(cal_tools,"Save status report",lambda:session.report(True))
         phase=self.graph_cards["Electrical phase"][0]
         ttk.Label(phase,textvariable=self.phase_info,wraplength=620,justify="left").pack(anchor="w",pady=6)
         current=self.graph_cards["Current feedback"][0]
