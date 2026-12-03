@@ -152,8 +152,21 @@ def read_snapshot(client,full=False,cancel=None):
                 return {"cal_busy":True,"extension":current,"received":time.monotonic()}
             raise IOError("Native calibration state changed during snapshot; read again")
         if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
+    # Older firmware returns 0xffffffff for unknown diagnostic selectors.
+    display_origin=None
+    if ext and (full or getattr(client,"display_origin_capable",None) is not False):
+        try:
+            status=exchange(0x8d,[0xe4],4)
+            if status==0x5a455231:client.display_origin_capable=True
+            elif status==0 and getattr(client,"display_origin_capable",None) is not False:client.display_origin_capable=True
+            elif status==0xffffffff and not getattr(client,"display_origin_capable",False):client.display_origin_capable=False
+            else:raise IOError("Invalid display reference status")
+            if status==0x5a455231:
+                display_origin=exchange(0x8d,[0xe5],4)
+                if exchange(0x8d,[0xe4],4)!=status:display_origin=None
+        except (IOError,ValueError) as exc:warnings.append("Display reference: "+str(exc))
     check()
-    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable}
+    return {"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable}
 
 
 def confirm_shutdown(client,result):
@@ -315,7 +328,9 @@ class NativeDashboard:
             requested=self.velocity is not None or (self.future is not None and self.kind=="Velocity") or (self.pending_action and self.pending_action[0]=="Velocity")
             self.normal_stop.configure(state="normal" if requested and not stopping else "disabled")
         else:self.normal_stop.grid_remove()
-        a.zero_button.configure(state="normal" if disabled and calibrated and self.position is not None else "disabled")
+        shared=bool(self.live and self.live.get("display_origin_capable"))
+        a.zero_button.configure(text="Set zero" if shared else "Set local zero",
+            state="normal" if self.can_zero() else "disabled")
         for mode,panel in a.motion_panels.items():
             if visible_motion==6 and mode==1:panel.grid()
             else:panel.grid_remove()
@@ -431,7 +446,21 @@ class NativeDashboard:
         self.action("Enable",work,prompt+" External EN may be ignored in Hold.")
     def ack(self):
         self.action("Acknowledge fault",lambda c:c.acknowledge_stall())
+    def can_zero(self):
+        live=self.live
+        if not live or not live.get("verified") or not self.available() or self.cal_busy or self.position is None:return False
+        d=live["data"]
+        if d[0] not in (1,2) or d[25] or d[26] or d[34] or not all(d[i]==1 for i in (35,36,37)) or live["calibration"] or live["storage"]:return False
+        if live["inhibit"] and not d[24]:return True
+        return bool(live.get("display_origin_capable") and live["owner"]==1 and d[0]==2 and d[24]==1 and self.speed is not None and abs(self.speed)<64)
     def zero(self):
+        if self.live and self.live.get("display_origin_capable"):
+            if not self.can_zero():return
+            def work(c):
+                if self.cancel.is_set():raise ValueError("Zero cancelled")
+                if c.exchange(0x8e,[6],1)!=1:raise IOError("Controller rejected display zero")
+            self.action("Set zero",work)
+            return
         if self.live is None or not self.live["inhibit"] or self.live["data"][24] or self.position is None:return
         if not messagebox.askyesno("Set local zero","Set Studio's session-relative position zero? This does not change the factory calibration or flash.",parent=self.app.root):return
         # The confirmation dialog permits polling and fault/mode changes.
@@ -541,7 +570,7 @@ class NativeDashboard:
         a=self.app
         for var in a.metric_vars:var.set("—")
         if self.live is None:return
-        if self.position is not None:
+        if self.position is not None and (not self.live.get("display_origin_capable") or self.origin is not None):
             try:a.metric_vars[0].set(position_text(self.position-(self.origin or 0),a.display_unit.get(),a.travel_per_rev.get()))
             except ValueError as exc:a.unit_text.set(str(exc))
         if self.target is not None:
@@ -656,6 +685,14 @@ class NativeDashboard:
         if sample is not None:
             stamp,raw=sample
             self.position=signed_delta48(raw,0)
+            if result.get("display_origin_capable"):
+                offset=result.get("display_origin")
+                if offset is not None:
+                    shared_origin=self.position-signed32((raw-offset)&0xffffffff)
+                    if self.origin!=shared_origin or self.kind=="Set zero":
+                        self.origin=shared_origin;self.target=None
+                        self.history.clear();self.frozen=[];a.graph_paused.set(False)
+                else:self.origin=self.target=None
             if self.previous is not None and self.previous[2]==data[0]:
                 dt=stamp-self.previous[0]
                 if 0<dt<4:self.speed=signed_delta48(raw,self.previous[1])/dt
