@@ -34,7 +34,7 @@ OPTIONAL_FIELDS = (1,2,4,5,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,3
 LIVE_FIELDS = (0,3,4,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
 FLAG_FIELDS = (7,24,26,31,35)
 MODE_LABELS = ("OPEN","FOC","UART")
-MOTION_LABELS = ("Position","Velocity (continuous rotation)","Jog","Torque (raw)")
+MOTION_LABELS = ("Increment","Velocity (continuous rotation)","Hold-to-jog","Torque (experimental)","Absolute")
 NATIVE_BAUDS=tuple(str(x) for x in (9600,19200,25000,38400,57600,115200))
 NATIVE_ADDRESSES=tuple("{:02X}".format(x) for x in range(0xe0,0xea))
 
@@ -187,7 +187,7 @@ class NativeDashboard:
         self.progress_events=SimpleQueue()
         self.origin=None;self.target=None;self.first=True
         self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False
-        self.motion_choice=tk.StringVar(value="Position")
+        self.motion_choice=tk.StringVar(value="Increment")
         self.motion_selector=ttk.Frame(app.dashboard_motion)
         ttk.Label(self.motion_selector,text="UART movement").pack(side="left")
         self.motion_picker=ttk.Combobox(self.motion_selector,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=28)
@@ -276,15 +276,15 @@ class NativeDashboard:
         # A failed/partial read is not proof that trajectory support is absent.
         # Retain the user\'s motion selection across link recovery; controls
         # remain blocked until fresh native readiness is verified.
-        if self.live and self.live.get("verified") and not self.live.get("warnings") and not extended and self.motion_choice.get()!="Position":
-            self.motion_choice.set("Position");selected=self.selected_motion()
+        if self.live and self.live.get("verified") and not self.live.get("warnings") and not extended and self.motion_choice.get() not in ("Increment","Absolute"):
+            self.motion_choice.set("Increment");selected=self.selected_motion()
         # Visibility is separate from mode selection: selecting UART does not
         # make the physical controller a UART controller until readback agrees.
         uart_visible=bool(self.live and self.live.get("verified") and d.get(0)==2 and selected>=2)
         visible_motion=selected if uart_visible else -1
         if uart_visible:
             if not self.motion_selector.winfo_manager():self.motion_selector.pack(fill="x",pady=3,before=a.dashboard_stop.master)
-            self.motion_picker.configure(values=MOTION_LABELS if extended else MOTION_LABELS[:1],state="readonly" if online and not self.hold_active and not d.get(25) else "disabled")
+            self.motion_picker.configure(values=MOTION_LABELS if extended else ("Increment","Absolute"),state="readonly" if online and not self.hold_active and not d.get(25) else "disabled")
         else:self.motion_selector.pack_forget()
         a.apply_mode_button.configure(text="Switch mode",state="normal" if disabled and min(selected,2)!=d[0] else "disabled")
         a.save_mode_button.configure(state="disabled")
@@ -301,11 +301,11 @@ class NativeDashboard:
             a.dashboard_enable.configure(text="Hold motor" if selected>=2 else "Enable motor",state="normal" if can_hold else "disabled")
         input_error=self.pages.motion_input_error(selected) if move else ""
         for b in (a.dashboard_forward,a.dashboard_reverse):
-            b.configure(state="normal" if uart_visible and move and not input_error and (selected<3 or extended) else "disabled")
-            if uart_visible:b.grid()
+            b.configure(state="normal" if uart_visible and move and not input_error and selected!=6 and (selected==2 or extended) else "disabled")
+            if uart_visible and selected!=6:b.grid()
             else:b.grid_remove()
         # STOP is independent of the UART panel and must remain accessible.
-        a.dashboard_stop.grid_configure(column=2 if uart_visible else 0,columnspan=1 if uart_visible else 3)
+        a.dashboard_stop.grid_configure(column=2 if uart_visible and selected!=6 else 0,columnspan=1 if uart_visible and selected!=6 else 3)
         if uart_visible and selected==3:
             self.normal_stop.grid(row=1,column=0,columnspan=3,sticky="ew",pady=(4,0))
             stopping=self.hold_stop_pending or self.disable_pending or self.close_pending
@@ -314,19 +314,15 @@ class NativeDashboard:
         else:self.normal_stop.grid_remove()
         a.zero_button.configure(state="normal" if disabled and calibrated and self.position is not None else "disabled")
         for mode,panel in a.motion_panels.items():
-            if visible_motion==2 and mode==1:panel.grid()
+            if visible_motion==6 and mode==1:panel.grid()
             else:panel.grid_remove()
         for mode,buttons in a.motion_buttons.items():
-            for b in buttons:b.configure(state="normal" if move and mode==1 and self.origin is not None and self.position is not None else "disabled")
-        if visible_motion==2:
-            if not a.increment_row.winfo_manager():a.increment_row.pack(fill="x",pady=(0,5),before=a.motion_panels[1].master)
-            a.increment_picker.configure(values=(("Hold",) if extended else ())+ ("1","5","10","25","50","100","200"),state="readonly" if selected==2 and online and not d.get(25) else "disabled")
-            if a.step_increment.get()=="Hold" and not extended:a.step_increment.set("10")
-        else:a.increment_row.pack_forget()
+            for b in buttons:b.configure(state="normal" if move and visible_motion==6 and mode==1 and not input_error and self.origin is not None and self.position is not None else "disabled")
+        a.increment_row.pack_forget()
         a.arm_button.configure(state="disabled");a.motor_current_picker.configure(state="disabled")
         a.dashboard_stop.configure(text="STOP / Disable",state="normal" if self.client is not None and not self.close_pending else "disabled")
         a.dashboard_ack.configure(state="normal" if disabled and d.get(26) else "disabled")
-        hints=("External STEP/DIR; native EN mode applies.","External STEP/DIR; native EN mode applies.","Finite moves with native profiles. Set zero for absolute moves.","Continuous rotation: click a direction to start; Stop motion / Hold retains holding torque. STOP / Disable removes output. Lease expiry disables output.","Timed jog; controller stops on lease expiry.","Experimental bounded raw torque request; not calibrated N·m. Direction buttons apply the demand.")
+        hints=("External STEP/DIR; native EN mode applies.","External STEP/DIR; native EN mode applies.","Click a direction to move by the selected increment.","Continuous rotation: click a direction to start; Stop motion / Hold retains holding torque. STOP / Disable removes output. Lease expiry disables output.","Press and hold a direction button; release to stop and hold position.","Experimental bounded raw torque request; not calibrated N·m. Direction buttons apply the demand.","Enter a target coordinate and click Absolute move. Set local zero first.")
         if self.client is None:hint="Connecting — select mode after readback."
         elif self.cal_busy:hint="Calibration in progress. Disable cancels the sweep."
         elif not self.available():hint="Controller busy — Disable remains available."
@@ -341,9 +337,7 @@ class NativeDashboard:
         elif d[0]==2 and not d[25]:hint="UART holding position — ready to move. Release motor for free shaft movement."
         else:hint="Motor enabled. Release or Stop before changing mode or settings."
         if input_error:hint="Motion blocked: "+input_error+". "+hint
-        if selected==4 and self.pages.jog_kind.get()=="Planned distance":
-            a.dashboard_hint.set(hint+" Planned jog: each direction click runs one finite move using the selected distance, speed and curve.")
-        else:a.dashboard_hint.set(hint+" "+hints[selected])
+        a.dashboard_hint.set(hint+" "+hints[selected])
         if not uart_visible and self.pages.planner.frame.winfo_manager():
             self.pages.planner.frame.pack_forget();self.pages.planner_button.configure(text="Motion planner")
         self.pages.native_motion_controls(visible_motion,extended,move and uart_visible)
@@ -462,25 +456,16 @@ class NativeDashboard:
         if selected<2 or not self.live or not self.live.get("verified") or self.live["data"].get(0)!=2:return
         error=self.pages.motion_input_error(selected)
         if error:self.app.message.set(error);return
-        if selected==4 and self.pages.jog_kind.get()=="Planned distance":
-            try:distance=self.pages.planned_jog_values()
-            except ValueError as exc:self.app.message.set(str(exc));return
-            if not (self.live and self.live.get("extension")):
-                self.app.message.set("Planned jog requires native trajectory support.");return
-            self.move(direction*distance);return
-        if selected>=3:
+        if selected in (4,6):return # Hold uses press/release; absolute has its own button.
+        if selected in (3,5):
             self.start_leased(selected,direction);return
-        if self.app.step_increment.get()=="Hold":return
-        try:
-            steps=int(self.app.step_increment.get());geom=self.live["data"][11]
-            if geom not in (25,50) or steps<1:raise ValueError("Invalid geometry or step count")
-            degrees=Decimal(direction*steps*360)/Decimal(geom*8)
-        except (ValueError,TypeError,KeyError) as exc:self.app.message.set(str(exc));return
-        self.move(degrees)
+        try:distance=self.pages.planned_jog_values()
+        except ValueError as exc:self.app.message.set(str(exc));return
+        self.move(direction*distance)
     def hold_press(self,direction):
         a=self.app
-        if a.mode_choice.get()!=MODE_LABELS[2] or self.motion_choice.get()!="Position" or a.step_increment.get()!='Hold':return None
-        if self.hold_active or not self.ready() or self.live['data'].get(0)!=2:return 'break'
+        if a.mode_choice.get()!=MODE_LABELS[2] or self.motion_choice.get()!="Hold-to-jog":return None
+        if self.hold_active or not self.ready() or self.live['data'].get(0)!=2 or self.pages.motion_input_error(4):return 'break'
         self.hold_active=True
         if not self.start_leased(3,direction,hold=True):self.hold_active=False
         return 'break'
@@ -489,7 +474,7 @@ class NativeDashboard:
             if abort:self.disable()
             else:self.stop_motion()
             return 'break'
-        if self.app.mode_choice.get()==MODE_LABELS[2] and self.motion_choice.get()=="Position" and self.app.step_increment.get()=='Hold':return 'break'
+        if self.app.mode_choice.get()==MODE_LABELS[2] and self.motion_choice.get()=="Hold-to-jog":return 'break'
         return None
     def stop_motion(self):
         # Only a locally requested velocity/jog may retain drive on release.
@@ -514,13 +499,14 @@ class NativeDashboard:
         def work(c):
             native.leased_motion(c,speed,ticks,direction,torque,self.cancel)
             return (speed,direction) if selected==3 else None
-        return self.action("Hold jog" if hold else "Velocity" if selected==3 else "Jog" if selected==4 else "Raw torque",work,None if hold else "Confirm unloaded motor and independent cutoff. Native motion will energize and move the shaft. Proceed?")
+        return self.action("Hold jog" if hold else "Velocity" if selected==3 else "Jog" if selected==4 else "Raw torque",work,"Apply experimental raw torque for the selected lease?" if torque else None)
     def start_calibration(self):
         self.action("Calibration",lambda c:native.start_calibration(c,self.cancel),"Run the native full-revolution calibration sweep and rewrite this board's LUT? Uncouple the shaft; the native sweep deliberately energizes it even with ordinary motion inhibited. Keep an independent power cutoff. No other settings will be written.")
     def read_knots(self):
         self.action("Read knots",lambda c:native.read_knots(c,self.cancel,self.progress))
     def absolute_move(self):
         a=self.app
+        if self.selected_motion()!=6:return
         if self.origin is None or self.position is None:
             a.message.set("Disable and set a local zero first.");return
         try:
