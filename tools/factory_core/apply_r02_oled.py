@@ -49,6 +49,17 @@ static int32_t bounded_pair(uint32_t offset){
     if(value< -2147483647-1)return -2147483647-1;
     return (int32_t)value;
 }
+/* Display origin only. The native calibrated accumulator and all motor
+ * coordinates remain untouched. Capture after a fresh foreground sample. */
+static uint32_t display_origin;
+volatile uint8_t studio_display_origin_ready;
+__attribute__((used,noinline)) void studio_display_position_sample(void){
+    if(!studio_display_origin_ready && LIVE->control_mode &&
+       RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) && !RAM8(WORK_RAM(WS_ENCODER_STATUS))){
+        display_origin=RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW));
+        studio_display_origin_ready=1;
+    }
+}
 static int32_t angle_tenths(int32_t counts){
     unsigned neg=(uint32_t)counts>>31;
     uint32_t u=neg?0u-(uint32_t)counts:(uint32_t)counts;
@@ -69,8 +80,8 @@ void render_telemetry(void){
         copy_literal(rows[0],TEXT_ADDR(LIVE->control_mode==0?"OPEN ":LIVE->control_mode==1?"FOC ":"UART "));
         char *p=rows[0];while(*p)p++;
         copy_literal(p,TEXT_ADDR(RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))?"ON":"OFF"));
-        if(LIVE->control_mode && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)))
-            display_number(rows[1],"P ",angle_tenths(bounded_pair(WS_FEEDBACK_POSITION_LOW)),1);
+        if(studio_display_origin_ready && LIVE->control_mode && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) && !RAM8(WORK_RAM(WS_ENCODER_STATUS)))
+            display_number(rows[1],"P ",angle_tenths((int32_t)(RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW))-display_origin)),1);
         else copy_literal(rows[1],TEXT_ADDR("P --"));
         rpm_line(rows[2]);
     }else{
@@ -83,6 +94,16 @@ void render_telemetry(void){
 }
 """
     file.write_text(s)
+    # Preserve the factory foreground update ordering, then establish a
+    # display reference from its fresh calibrated accumulator.
+    replace(root,"factory/src/application_flow.c","        update_multiturn_angle();",
+        "        update_multiturn_angle();\n        extern void studio_display_position_sample(void);\n        studio_display_position_sample();".replace("\\n","\n"))
+    # Only a successful sweep invalidates the origin. The next valid
+    # foreground sample establishes zero without changing calibration.
+    replace(root,"factory/src/calibration_work.c","    if(v && (RAM32(0x4000580cu)&1u))factory_resume_control();",
+        """    extern volatile uint8_t studio_display_origin_ready;
+    if(v)studio_display_origin_ready=0;
+    if(v && (RAM32(0x4000580cu)&1u))factory_resume_control();""")
     # The factory main and first-calibration menus already dispatch to
     # factory_calibrate. Keep their exact descriptor tables and callbacks.
     # Display the full nine-letter label and give every 10-glyph row its
@@ -211,9 +232,26 @@ void render_menu_rows(void) {""")
   screen.append(rows)
  oled=FaultVM(flash,ins,bytearray(8192),{},callbacks={addr('display_three_lines'):('screen',capture)})
  oled.ram[0x735]=1;oled.ram[0xb]=1;oled.ram[0x5e2]=0
- put(oled.ram,0x690,16384,8);put(oled.ram,0x66c,-182,4);put(oled.ram,0x680,1234,8)
+ put(oled.ram,0x638,65518,8);put(oled.ram,0x690,16384,8);put(oled.ram,0x66c,-182,4);put(oled.ram,0x680,1234,8)
+ oled.execute(addr('render_telemetry'))
+ assert screen[-1]==['FOC OFF','P --','RPM --'],screen[-1]
+ oled.execute(addr('studio_display_position_sample'))
+ oled.execute(addr('render_telemetry'))
+ assert screen[-1]==['FOC OFF','P 0.0','RPM --'],screen[-1]
+ put(oled.ram,0x638,65518+16384,8)
+ oled.execute(addr('studio_display_position_sample'))
  oled.execute(addr('render_telemetry'))
  assert screen[-1]==['FOC OFF','P 90.0','RPM --'],screen[-1]
+ assert int.from_bytes(oled.ram[0x638:0x640],'little')==65518+16384
+ # Simulate successful calibration invalidation; preserve the native
+ # accumulator and rebase only the display on the next valid sample.
+ oled.ram[syms['studio_display_origin_ready']-BASE]=0
+ oled.execute(addr('studio_display_position_sample'))
+ oled.execute(addr('render_telemetry'))
+ assert screen[-1]==['FOC OFF','P 0.0','RPM --'],screen[-1]
+ put(oled.ram,0x638,65518,8)
+ oled.execute(addr('render_telemetry'))
+ assert screen[-1]==['FOC OFF','P -90.0','RPM --'],screen[-1]
  oled.ram[syms['show_pulse']-BASE]=1
  oled.execute(addr('render_telemetry'))
  assert screen[-1]==['E -1.0','S 1234','U 0'],screen[-1]
