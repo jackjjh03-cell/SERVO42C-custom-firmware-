@@ -66,6 +66,7 @@ jobs:
           python3 tools/factory_core/audit_r02_uart.py "$src"
           # Integrate the previously qualified independent ramp candidate.
           python3 tools/factory_core/qualify_asymmetric_target.py "$src" --primary
+          python3 tools/factory_core/apply_calibration_restore.py "$src"
           test ! -f "$src/factory/src/factory_limits.c"
           python3 tools/factory_core/check_factory_source.py "$PWD/factory-pristine" "$src/factory" > factory-source-audit.log
           cat factory-source-audit.log
