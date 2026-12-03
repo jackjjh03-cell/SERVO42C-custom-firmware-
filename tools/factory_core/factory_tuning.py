@@ -146,7 +146,7 @@ def measure(c,degrees,cancel,clock=time.monotonic,sleep=time.sleep):
 
 def run_trials(c,profile,cancel,measure_move=measure,progress=None,depth="Thorough"):
     if profile not in PROFILES:raise ValueError("Unknown tuning objective")
-    if depth not in DEPTHS:raise ValueError("Unknown tuning depth")
+    if depth not in DEPTHS+("Performance",):raise ValueError("Unknown tuning depth")
     c.disabled()
     if c.identify()!=2 or not c.trial_supported():
         raise ValueError("Select UART with RAM-only tuning support and disable output")
@@ -163,7 +163,9 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None,depth="Thorou
     # Quick assesses the dominant proportional term, repeats the baseline
     # and promising candidate. Thorough also explores I/D and interactions.
     if depth=="Quick":options=[g for g in options if g[1:]==baseline[1:]]
-    max_trials=len(options)+(2 if depth=="Quick" else 3)
+    performance=depth=="Performance"
+    if performance:options=[baseline]*3
+    max_trials=3 if performance else len(options)+(2 if depth=="Quick" else 3)
     reference=None
     def require_context(gains):
         expected=tuple(gains[i-21] if 21<=i<=23 else v for i,v in zip(CONTEXT_FIELDS,context))
@@ -172,7 +174,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None,depth="Thorou
     def run_one(gains):
         nonlocal reference
         index=len(trials)
-        if progress:progress("PID trial "+str(index+1),index,max_trials)
+        if progress:progress(("Performance test " if performance else "PID trial ")+str(index+1),index,max_trials)
         if cancel.is_set():raise RuntimeError("Tuning cancelled")
         try:
             require_context(baseline)
@@ -180,7 +182,7 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None,depth="Thorou
             if reference is None:reference=before
             if abs(delta48(before,reference))>364:
                 raise RuntimeError("Starting position drifted while released; no additional enable or movement")
-            c.stage_trial_gains(gains,cancel)
+            if not performance:c.stage_trial_gains(gains,cancel)
             require_context(gains)
             if abs(delta48(encoder_position(c,cancel),reference))>364:
                 raise RuntimeError("Starting position drifted during gain staging; no additional enable or movement")
@@ -213,6 +215,11 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None,depth="Thorou
         return trial
     for gains in options:run_one(gains)
     initial=trials[0]
+    if performance:
+        if progress:progress("Performance test complete",3,3)
+        return {"baseline":baseline,"trials":trials,"recommended":initial,
+                "reason":"Three measured forward/reverse response pairs; gains unchanged",
+                "objective":"Performance","context":context}
     combined=combined_candidate(trials,baseline,profile) if depth=="Thorough" else None
     if combined is not None:run_one(combined)
     candidate_trials=list(trials[1:])
@@ -234,3 +241,36 @@ def run_trials(c,profile,cancel,measure_move=measure,progress=None,depth="Thorou
     if progress:progress("PID trials complete",max_trials,max_trials)
     return {"baseline":baseline,"trials":trials,"recommended":recommendation,
             "reason":reason,"objective":profile,"context":context}
+
+def run_session_trials(c,profile,cancel,measure_move=measure,progress=None,depth="Thorough",restore_hold=False):
+    """Run a bounded test from disabled or previously owned stationary UART.
+    Restore holding only on successful completion and fresh verification.
+    """
+    if not restore_hold:
+        return run_trials(c,profile,cancel,measure_move,progress,depth)
+    check_cancel(cancel)
+    data=read_fields(c,(0,7,19,24,25,26,31,34,35,36,37,39),cancel)
+    if any(data[i]!=v for i,v in ((0,2),(7,1),(19,65535),(24,1),(25,0),(26,0),(31,1),(34,0),(35,1),(36,1),(37,1),(39,0))):
+        raise ValueError("Previously enabled UART hold no longer confirmed")
+    if c.pc_inhibited() or c.exchange(0x8d,[0xfb],4)!=1 or c.exchange(0x8d,[0xf6],4)!=3:
+        raise ValueError("Owned holding output no longer confirmed")
+    origin=encoder_position(c,cancel)
+    context=tuning_context(read_fields(c,CONTEXT_FIELDS,cancel))
+    try:
+        c.inhibit()
+        check_cancel(cancel)
+        if abs(delta48(encoder_position(c,cancel),origin))>364:raise RuntimeError("Position changed on release; test cancelled")
+        report=run_trials(c,profile,cancel,measure_move,progress,depth)
+        check_cancel(cancel)
+        c.disabled()
+        if tuning_context(read_fields(c,CONTEXT_FIELDS,cancel))!=context:
+            raise RuntimeError("Configuration changed; leave output disabled")
+        if abs(delta48(encoder_position(c,cancel),origin))>364:
+            raise RuntimeError("Position drifted; leave output disabled")
+        if not c.release_inhibit(cancel):raise RuntimeError("Holding restoration not confirmed")
+        check_cancel(cancel)
+        report["restored_hold"]=True
+        return report
+    except BaseException:
+        c.inhibit()
+        raise
