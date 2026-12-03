@@ -10,20 +10,15 @@ The firmware is intended for the original MKS SERVO42C with an HC32L130F8UA micr
 
 Use the firmware and Studio from the same successful build. The manifest identifies the exact source revision, image checksums and memory usage.
 
-## Programming
+## UART bootloader (BOOT0)
 
-Use a compatible HC32 ISP programmer, such as the HDSC/XHSC programming utility.
+On the HC32L130F8UA (QFN32), **BOOT0 (PD03) is MCU pin 31**. Pull BOOT0 to the board's 3.3 V logic supply during reset or power-up to enter UART ISP mode. Release the pull-up and reset with BOOT0 low to run the installed firmware.
 
-1. Confirm the controller hardware and establish a programmer connection.
-2. Read the entire 64 KiB flash twice and compare the backups. Retain both copies privately.
-3. Select the OpenSERVO42C application HEX and program only the application area.
-4. Before booting the firmware, read back the entire flash and check that the application matches the new image and that the reserved regions match your original backup.
-5. Reboot, check the OLED menu and perform onboard calibration if required.
-6. Set the UART baud rate and address to match Studio.
+Use a 3.3 V logic USB-to-UART adapter, with motor power disconnected. If accessing BOOT0 through a nearby resistor or test point, verify continuity to pin 31 on your board revision before applying voltage.
 
-**Do not mass erase the chip.** The HEX does not contain board identity or encoder calibration data. If a previous firmware used a different flash layout, restore the original same-board backup before installing OpenSERVO42C.
+Keep a full same-board flash backup. Program the application region only; do not mass erase the chip or overwrite the reserved regions listed below.
 
-Disconnect Studio and turn off motor power before programming. Use the external ISP utility to read backups, program the application and verify the readback.
+Reference: [HC32L13x datasheet, pages 28 and 37](https://unirec.ru/upload/datasheets/DS_HC32L13xSeriesDatasheet_Rev2.1.pdf).
 
 ## Operating modes
 
