@@ -109,6 +109,28 @@ class R02Tests(unittest.TestCase):
         self.assertEqual(snap["sample"][1],65536)
         self.assertIsNone(c.abi)
         self.assertTrue(all(frame[1] in (0x8d,0x30) for frame in p.writes))
+        p.writes.clear()
+        snap=read_snapshot(c)
+        self.assertEqual(snap["sample"][1],65536)
+        for selector in (34,35,36,37):
+            self.assertEqual(sum(frame[1:3]==bytes((0x8d,selector)) for frame in p.writes),1)
+        self.assertEqual(sum(frame[1]==0x30 for frame in p.writes),1)
+    def test_windows_timer_balanced_on_close(self):
+        from studio import r02_dashboard as d
+        from unittest.mock import patch,Mock
+        from types import SimpleNamespace
+        import ctypes
+        winmm=Mock();winmm.timeBeginPeriod.return_value=0
+        with patch.object(d.sys,"platform","win32"),patch.object(ctypes,"WinDLL",return_value=winmm,create=True):
+            release=d.request_serial_timer()
+            c=SimpleNamespace(port=Mock(),serial_timer_release=release)
+            d.close_r02(c)
+            winmm.timeBeginPeriod.assert_called_once_with(1)
+            winmm.timeEndPeriod.assert_called_once_with(1)
+            c.port.close.assert_called_once_with()
+            self.assertIsNone(c.serial_timer_release)
+            winmm.timeBeginPeriod.return_value=1
+            self.assertIsNone(d.request_serial_timer())
     def test_isolated_stall_recovery_requires_confirmed_shutdown(self):
         from studio.r02_dashboard import stall_recovery_ready
         good={"verified":True,"warnings":[],"owner":1,"inhibit":1,"storage":False,"calibration":False,
