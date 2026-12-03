@@ -368,6 +368,7 @@ class NativeDashboard:
         self.run_action(kind,fn,full);return True
     def run_action(self,kind,fn,full):
         self.cancel.clear()
+        if kind not in ("manual-read","Diagnostic read","Read settings") and not kind.startswith("Capture "):self.initial_read_only=False
         if kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial"):self.auto_stop_sent=False
         def work():
             if self.cancel.is_set():raise SnapshotCancelled("Action cancelled before transmission")
@@ -691,7 +692,7 @@ class NativeDashboard:
         stamp=time.monotonic()-self.start_time
         if self.history and any(v is not None for v in self.history[-1][1:]):
             self.history.append((max(stamp,self.history[-1][0]),)+(None,)*8)
-        a=self.app;self.last_error=str(exc);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
+        a=self.app;self.last_error=str(exc);a.last_connection_error="Port: {}\nBaud: {}\nAddress: {}\nOperation: {}\n{}".format(self.device,a.native_baud.get(),a.native_address.get(),self.kind,self.last_error);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
         # A failed action may have changed persistent settings before the
         # acknowledgement was lost. A recovered link needs a complete fresh
         # baseline, not just the previous values plus live telemetry.
@@ -706,7 +707,7 @@ class NativeDashboard:
         a.setup_detail.set("Use independent stop if necessary. "+str(exc))
         a.telemetry_text.set("No valid current snapshot.")
         a.workspace_status.set("LINK UNKNOWN")
-        a.message.set(connection_hint(str(exc))+" Copy report in Diagnostics for details.")
+        a.message.set(connection_hint(str(exc))+" "+str(exc)+" — Copy connection error for details.")
         a.encoder_dial.delete("all");self.units();self.controls();self.graph()
     def request_motion_inhibit(self):
         # Only one automatic attempt per active episode. An explicit STOP
@@ -839,14 +840,14 @@ class NativeDashboard:
                     self.request_motion_inhibit()
                 if kind=="close":
                     self.finish();return
-                if kind=="open":self.app.message.set(connection_hint(str(exc))+" Initial connection failed; copy report in Diagnostics.")
+                if kind=="open":self.app.message.set(connection_hint(str(exc))+" "+str(exc)+" — Copy connection error.")
                 # Opening a nonexistent/busy port never established a session.
                 # Release the UI immediately. For an open handle, allow the
                 # existing bounded read retries (startup/calibration may take
                 # time), then close only a never-controlled, read-only session.
                 if not self.close_pending and self.cached is None and self.initial_read_only and not self.disable_pending and (
                         (kind=="open" and self.client is None) or (kind in ("open","poll") and self.failures>=3)):
-                    self.initial_connection_error=connection_hint(str(exc))+" Select a port and try again."
+                    self.initial_connection_error=connection_hint(str(exc))+" "+str(exc)+" — Copy connection error or select a port and try again."
                     self.close_pending=True;self.reopen=False
                     self.app.connect_button.configure(text="Connecting…",state="disabled")
                 if kind=="disable" and self.close_pending:
