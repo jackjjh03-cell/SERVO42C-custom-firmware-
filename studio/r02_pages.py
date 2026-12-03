@@ -7,7 +7,7 @@ import csv
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from tools.factory_core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
-from tools.factory_core.factory_tuning import PROFILES,run_trials,tuning_context
+from tools.factory_core.factory_tuning import PROFILES,DEPTHS,run_trials,tuning_context
 from . import r02_mode_profiles as modes, native_graph
 from . import preferences, units, r02_native, current_calibration, pid_comparison
 from .setting_help import HELP, LABELS, display_value, valid_value
@@ -326,17 +326,31 @@ class NativePages:
         tune=self.frames["PID tuning"]
         ttk.Label(tune,text="Native PID tuning (Q9)",style="Heading.TLabel").pack(anchor="w")
         ttk.Label(tune,text="Compare individual and combined Kp/Ki/Kd changes with repeated forward/reverse trials. The baseline and best candidate are repeated. Temporary gains roll back on Disable; nothing is saved automatically. Quiet is an effort proxy.",wraplength=650).pack(anchor="w",pady=8)
-        self.objective=tk.StringVar(value=PROFILES[1]);ttk.Combobox(tune,textvariable=self.objective,values=PROFILES,state="readonly").pack(anchor="w")
-        self.tune=self.button(tune,"Run bounded trials",self.start_tune,True)
-        self.button(tune,"Cancel / Disable",session.disable)
-        self.use=self.button(tune,"Copy recommended gains to setup",self.use_gains,True)
+        self.tuning_status=tk.StringVar(value="Connect a controller.")
+        ttk.Label(tune,textvariable=self.tuning_status,wraplength=680,foreground="#92c6f4").pack(anchor="w",pady=4)
+        manual=ttk.LabelFrame(tune,text="Current PID gains (Q9)",padding=6);manual.pack(fill="x",pady=4)
+        self.gain_readback=tk.StringVar(value="Kp —  |  Ki —  |  Kd —")
+        ttk.Label(manual,textvariable=self.gain_readback).pack(side="left",padx=4)
+        self.manual_gain_button=ttk.Button(manual,text="Edit gains",command=self.open_manual_gains)
+        self.manual_gain_button.pack(side="right",padx=4)
+        auto=ttk.LabelFrame(tune,text="Automatic tuning",padding=6);auto.pack(fill="x",pady=4)
+        self.objective=tk.StringVar(value=PROFILES[1]);self.depth=tk.StringVar(value="Quick")
+        ttk.Label(auto,text="Objective").pack(side="left",padx=4)
+        ttk.Combobox(auto,textvariable=self.objective,values=PROFILES,state="readonly",width=17).pack(side="left",padx=3)
+        ttk.Label(auto,text="Depth").pack(side="left",padx=4)
+        ttk.Combobox(auto,textvariable=self.depth,values=DEPTHS,state="readonly",width=10).pack(side="left",padx=3)
+        actions=ttk.Frame(tune);actions.pack(fill="x")
+        self.tune=self.button(actions,"Start automatic tuning",self.start_tune,True)
+        self.button(actions,"Cancel / Disable",session.disable)
+        self.use=self.button(actions,"Review recommended gains",self.use_gains,True)
+        ttk.Label(tune,text="Quick: proportional gain trials. Thorough: P, I, D and combined trials. Both repeat the baseline and any proposed improvement.",wraplength=680).pack(anchor="w",pady=3)
         ttk.Label(tune,textvariable=self.trial_info,wraplength=650,justify="left").pack(anchor="w",pady=5)
         compare=ttk.Frame(tune);compare.pack(fill="x")
         self.trial_pick=ttk.Combobox(compare,state="disabled",width=29);self.trial_pick.pack(side="left",padx=3)
         self.trial_direction=ttk.Combobox(compare,values=pid_comparison.DIRECTIONS,state="readonly",width=8);self.trial_direction.current(0);self.trial_direction.pack(side="left",padx=3)
         self.trial_view=ttk.Combobox(compare,values=pid_comparison.VIEWS,state="readonly",width=20);self.trial_view.current(0);self.trial_view.pack(side="left",padx=3)
         for picker in (self.trial_pick,self.trial_direction,self.trial_view):picker.bind("<<ComboboxSelected>>",lambda _:self.draw_trials())
-        self.trial_canvas=tk.Canvas(tune,height=170,background="#151a21",highlightthickness=0);self.trial_canvas.pack(fill="x",pady=4)
+        self.trial_canvas=tk.Canvas(tune,height=170,background="#151a21",highlightthickness=0);self.trial_canvas.pack(fill="both",expand=True,pady=4)
         self.trial_canvas.bind("<Configure>",lambda _:self.draw_trials())
         self.trial_stats=tk.StringVar(value="Measured host response; not control-rate telemetry.")
         ttk.Label(tune,textvariable=self.trial_stats,wraplength=650).pack(anchor="w")
@@ -593,8 +607,13 @@ class NativePages:
             idle=bool(online and self.s.live and self.s.live.get("verified") and self.s.live["data"][25]==0 and self.s.velocity is None and self.s.available())
             self.current_read.configure(state="normal" if idle else "disabled")
         if hasattr(self,"tune"):
-            self.tune.configure(state="normal" if disabled and ready and self.s.live["data"][0]==2 else "disabled")
+            reason=self.tuning_blocker(disabled)
+            self.tuning_status.set(reason or "Ready for automatic UART tuning. Output is inhibited.")
+            self.tune.configure(state="normal" if not reason else "disabled")
             self.use.configure(state="normal" if disabled and ready and self.recommendation_valid() else "disabled")
+            d=self.s.full
+            self.gain_readback.set(" | ".join("{} {}".format(key,d.get(i) if d.get(i) is not None else "—") for key,i in (("Kp",21),("Ki",22),("Kd",23))))
+            self.manual_gain_button.configure(state="normal" if self.s.live and self.s.live["data"][0] in (1,2) else "disabled")
         if hasattr(self,'cal_start'):
             ext=self.s.live.get('extension') if self.s.live else None
             cal_ok=bool(disabled and ext and self.s.live['data'][0]!=0 and not self.s.live['storage'] and not ext['gates'])
@@ -1075,9 +1094,32 @@ class NativePages:
         try:
             with open(path,"w",newline="",encoding="utf-8") as stream:pid_comparison.export(stream,self.trial_report)
         except OSError as exc:self.a.message.set(str(exc))
+    def open_manual_gains(self):
+        if not self.s.live or self.s.live["data"][0] not in (1,2):return
+        name=modes.MODES[self.s.live["data"][0]]
+        self.navigate("Motor setup");self.setup_tabs.select(modes.MODES.index(name)+1)
+        self.parameter_help.set("Edit Kp, Ki and Kd with output disabled, then Apply to controller. Save a named profile separately.")
+    def tuning_blocker(self,disabled):
+        live=self.s.live
+        if self.s.cal_busy:return "Calibration in progress."
+        if not live or not live.get("verified"):return "Controller status unavailable; reconnect or refresh."
+        d=live["data"]
+        if d[0]!=2:return "Automatic tuning requires UART mode. Switch mode in Motor setup; manual FOC gains remain available."
+        if not self.s.available():return "Controller busy."
+        if live.get("storage") or live.get("calibration"):return "Resolve storage or calibration fault first."
+        if d.get(26) or d.get(39):return "Resolve the active stall or startup fault first."
+        if d.get(34) or any(d.get(i)!=1 for i in (35,36,37)):return "Complete encoder calibration before tuning."
+        if d.get(7)!=1:return "Enable stall protection in System settings."
+        if d.get(19)!=65535:return "Disable stored startup motion before tuning."
+        if not disabled or d.get(31)!=0 or live.get("owner")!=1:return "Use STOP / Disable to establish PC ownership and inhibit output."
+        if not live.get("trial_supported"):return "RAM-only gain trials unavailable on this firmware. Manual gains remain available."
+        if self.s.full.get(21) in (None,0):return "Read settings and verify a nonzero Kp before tuning."
+        if not 0<(self.s.full.get(13) or 0)<=1200:return "Set a valid PWM limit before tuning."
+        return ""
     def start_tune(self):
-        objective=self.objective.get()
-        if self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress),"Run up to ten pairs of 10-degree forward/reverse trials (20 moves)? Confirm unloaded and secured motor, appropriate current-limited supply, clearance and independent cutoff. Disable cancels. Gains are restored, not saved.",True):
+        objective=self.objective.get();depth=self.depth.get()
+        pairs=5 if depth=="Quick" else 10
+        if self.s.action("PID trial",lambda c:run_trials(c,objective,self.s.cancel,progress=self.s.progress,depth=depth),"Run up to {} pairs of 10-degree forward/reverse movements? Confirm an unloaded, secured motor, current-limited supply, clearance and independent cutoff. Disable cancels. Original gains are restored.".format(pairs),True):
             self.recommendation=None;self.trial_report=None;self.trial_context=None
             self.trial_pick.configure(state="disabled",values=());self.trial_pick.set("");self.trial_canvas.delete("all");self.trial_export.configure(state="disabled")
             self.trial_stats.set("Measured host response; not control-rate telemetry.")
