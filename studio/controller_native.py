@@ -1,6 +1,7 @@
 """Native controller extensions; all safety decisions are checked by the controller."""
 SIGNATURE=0x52303232
 CALIBRATION_RESTORE_SIGNATURE=0x43414c31
+MONITOR_SIGNATURE=0x4d4f4e31
 CAL_BUSY_STATES=(1,2,3,6,7,8,9)
 
 

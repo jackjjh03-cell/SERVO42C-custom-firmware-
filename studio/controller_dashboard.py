@@ -38,6 +38,16 @@ FLAG_FIELDS = (5,7,24,26,31,35)
 ENCODER_FIELDS=(34,35,36,37)
 # Diagnostic-only readouts, never used for motion admission or plotted traces.
 SLOW_MONITOR_FIELDS=(4,13,29,33,38)
+# MON1 packs existing scalar diagnostic values without changing frame length.
+# Group cache is local to one acquisition; state/drive/reference rechecks
+# invalidate the relevant groups before reading again.
+MONITOR_GROUPS=((0,5,6,7),(24,25,26,31),(34,35,36,37),
+                (0xfc,0xfb,0xf2,0xf3),(39,0xf1,0xf6,9),
+                (3,11),(4,13),(42,43))
+MONITOR_FIELDS={selector:(0xd0+group,width*i,width)
+                for group,fields in enumerate(MONITOR_GROUPS)
+                for width in (8 if group<5 else 16,)
+                for i,selector in enumerate(fields)}
 
 def monitor_gap(baud,elapsed,leased=False):
     """Bound background acquisition duty without extending leased-motion gaps."""
@@ -93,18 +103,37 @@ class SnapshotCancelled(RuntimeError):
 
 def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=False,progress_cache=None):
     started=time.monotonic();requests=0;cached_reads=[]
+    packed=bool(monitor and not full and getattr(client,'packed_monitor',False))
+    groups={}
     def metrics(result):
-        result.update(acquisition_seconds=time.monotonic()-started,transactions=requests,cached_fields=tuple(cached_reads))
+        result.update(acquisition_seconds=time.monotonic()-started,transactions=requests,cached_fields=tuple(cached_reads),packed_monitor=packed)
         return result
     def check():
         if cancel is not None and cancel.is_set():
             raise SnapshotCancelled("Telemetry cancelled for Disable")
-    def query(i):
-        nonlocal requests
-        check();requests+=1;return client.query(i)
-    def exchange(op,args,n):
+    def wire_exchange(op,args,n):
         nonlocal requests
         check();requests+=1;return client.exchange(op,args,n)
+    def grouped(selector):
+        if not packed or selector not in MONITOR_FIELDS:return None
+        group,shift,width=MONITOR_FIELDS[selector]
+        if group not in groups:
+            value=wire_exchange(0x8d,[group],4)
+            # Sentinel is exact overflow/unknown. Read the original scalar
+            # selector rather than truncating invalid/native 32-bit values.
+            groups[group]=None if value==0xffffffff else value
+        value=groups[group]
+        return None if value is None else (value>>shift)&((1<<width)-1)
+    def query(i):
+        nonlocal requests
+        check()
+        value=grouped(i)
+        if value is not None:return value
+        requests+=1;return client.query(i)
+    def exchange(op,args,n):
+        check()
+        value=grouped(args[0]) if op==0x8d and n==4 else None
+        return wire_exchange(op,args,n) if value is None else value
     check()
     if not hasattr(client,"abi"):client.identify()
     check()
@@ -128,6 +157,11 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
             try:client.calibration_restore=exchange(0x8d,[0xe6],4)==native.CALIBRATION_RESTORE_SIGNATURE
             except (IOError,ValueError):client.calibration_restore=False
         ext['calibration_restore']=bool(client.calibration_restore)
+        if full or not hasattr(client,'packed_monitor'):
+            try:client.packed_monitor=wire_exchange(0x8d,[0xcf],4)==native.MONITOR_SIGNATURE
+            except (IOError,ValueError):client.packed_monitor=False
+        ext['packed_monitor']=bool(client.packed_monitor)
+    else:packed=False
     guarded=bool(ext is not None or getattr(client,"abi",None) in (0x00010002,0x00010003,0x00010004,0x00010005))
     # During the original blocking foreground calibration, never present the
     # temporary gains/mode or ordinary enable state as a synchronized report.
@@ -159,7 +193,11 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
     if guarded:
         check()
         try:
-            requests+=1;calibration=client.calibration_fault()
+            if packed:
+                calibration=exchange(0x8d,[0xf3],4)
+                if calibration not in (0,1):raise IOError('Invalid calibration fault readback')
+            else:
+                requests+=1;calibration=client.calibration_fault()
         except (IOError,ValueError) as exc:
             if monitor:raise
             calibration=None;warnings.append("Calibration fault: "+str(exc))
@@ -205,6 +243,8 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
     except (IOError,ValueError) as exc:
         if monitor:raise
         sample=None;warnings.append("Encoder position: "+str(exc))
+    if packed:
+        for group in (0xd0,0xd1,0xd4):groups.pop(group,None)
     if query(0)!=data[0] or query(24)!=data[24] or query(5)!=data[5]:
         raise IOError("Native mode/output/direction changed during snapshot; read again")
     # A sweep can be queued between the first extension read and the normal
@@ -218,6 +258,7 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
                 return metrics({"cal_busy":True,"extension":current,"received":time.monotonic()})
             raise IOError("Native calibration state changed during snapshot; read again")
         if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
+        if packed and exchange(0x8d,[0xf6],4)!=ext['gates']:raise IOError("Native physical gate state changed during snapshot; read again")
     # Older firmware returns 0xffffffff for unknown diagnostic selectors.
     display_origin=None
     if ext and (full or getattr(client,"display_origin_capable",None) is not False):
@@ -814,7 +855,7 @@ class NativeDashboard:
         if data[39]:faults.append("Startup state "+str(data[39]))
         a.setup_state.set(" / ".join(faults) if faults else "Output "+("enabled" if data[24] else "disabled (readback)"))
         a.setup_detail.set("PC inhibit: {} | Protection: {} | Stored OPEN Ma: {}".format("unknown" if result["inhibit"] is None else "active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
-        a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43]))+(" | Monitor {:.1f} Hz".format(1/self.monitor_period) if self.monitor_period else "")+(" | {:.0f} ms read".format(1000*result["acquisition_seconds"]) if "acquisition_seconds" in result else ""))
+        a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43]))+(" | Monitor {:.1f} Hz".format(1/self.monitor_period) if self.monitor_period else "")+(" | {:.0f} ms read".format(1000*result["acquisition_seconds"]) if "acquisition_seconds" in result else "")+(" | Fast telemetry" if result.get("packed_monitor") else ""))
         if faults:state="FAULT / CHECK OUTPUT"
         elif not result.get("verified"):state="Read only / control unknown"
         elif data[25] and data[24]:state="Continuous rotation active" if self.velocity and not self.hold_active else "Moving (UART)"

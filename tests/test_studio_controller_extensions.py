@@ -51,7 +51,66 @@ class RestoreClient(Client):
         if op==0xab and self.state==4:return self.committed[(args[0]<<8)|args[1]]
         return super().exchange(op,args,count)
 
+class PackedClient(Client):
+    def __init__(self):
+        super().__init__();self.groups=[];self.scalar_requests=[];self.bad_group=None;self.oversize_adc=False
+    def query(self,i):
+        self.scalar_requests.append(i)
+        if i==42 and self.oversize_adc:return 0x12345678
+        return super().query(i)
+    def exchange(self,op,args,count):
+        from studio.controller_dashboard import MONITOR_GROUPS
+        if op==0x8d and args==[0xcf]:return n.MONITOR_SIGNATURE
+        if op==0x8d and 0xd0<=args[0]<=0xd7:
+            self.groups.append(args[0])
+            if self.bad_group==args[0]:raise IOError("group timeout")
+            group=args[0]-0xd0;width=8 if group<5 else 16
+            fields=MONITOR_GROUPS[group]
+            values=[self.query(i) if i<45 else super(PackedClient,self).exchange(0x8d,[i],4) for i in fields]
+            if any(v>=1<<width for v in values):return 0xffffffff
+            return sum(v<<(i*width) for i,v in enumerate(values))
+        return super().exchange(op,args,count)
+
 class ExtensionTests(unittest.TestCase):
+    def test_packed_monitor_matches_scalar_with_fewer_transactions(self):
+        c=PackedClient();full=read_snapshot(c,True)
+        self.assertTrue(c.packed_monitor)
+        scalar=read_snapshot(c)
+        c.groups.clear()
+        fast=read_snapshot(c,monitor=True,progress_cache=scalar["extension"])
+        self.assertTrue(fast["packed_monitor"])
+        self.assertEqual(fast["data"],scalar["data"])
+        self.assertEqual(fast["sample"],scalar["sample"])
+        for field in ("verified","owner","inhibit","storage","calibration"):
+            self.assertEqual(fast[field],scalar[field])
+        self.assertLessEqual(fast["transactions"],scalar["transactions"]-14)
+        # Start/end checks must not be satisfied from the acquisition-local cache.
+        for group in (0xd0,0xd1,0xd4):self.assertEqual(c.groups.count(group),2)
+        self.assertEqual(c.groups.count(0xd2),1)
+        self.assertEqual(c.writes,[])
+    def test_packed_monitor_scalar_overflow_and_transport_failure(self):
+        c=PackedClient();read_snapshot(c,True)
+        c.oversize_adc=True
+        fast=read_snapshot(c,monitor=True)
+        self.assertEqual(fast["data"][42],0x12345678)
+        c.bad_group=0xd2
+        with self.assertRaisesRegex(IOError,"group timeout"):read_snapshot(c,monitor=True)
+        self.assertEqual(c.groups[-1],0xd2)
+        self.assertEqual(c.writes,[])
+    def test_packed_monitor_detects_direction_change_at_end(self):
+        c=PackedClient();read_snapshot(c,True)
+        original=c.exchange;reads=0
+        def exchange(op,args,nbytes):
+            nonlocal reads
+            value=original(op,args,nbytes)
+            if op==0x8d and args==[0xd0]:
+                reads+=1
+                if reads==2:value^=1<<8
+            return value
+        c.exchange=exchange
+        with self.assertRaisesRegex(IOError,"direction changed"):
+            read_snapshot(c,monitor=True)
+
     def test_restore_stages_reads_and_commits_once(self):
         from studio.calibration_archive import document
         knots=[i*16384//200 for i in range(200)]
