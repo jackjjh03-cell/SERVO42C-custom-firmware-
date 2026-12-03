@@ -42,7 +42,7 @@ def main():
             a=Studio(root,preferences_path=location,native_opener=opener)
             root.report_callback_exception=lambda *args:errors.append(args)
             assert a.port.get()==""
-            assert [w.cget("text") for w in a.sidebar.winfo_children() if isinstance(w,ttk.Button) and w.winfo_manager()]==["Dashboard","Motor setup","PID tuning","Live graphs","Calibration","Phase feedback","Diagnostics"]
+            assert [w.cget("text") for w in a.sidebar.winfo_children() if isinstance(w,ttk.Button) and w.winfo_manager()]==["Dashboard","Motor setup","PID tuning","Live graphs","Calibration","Diagnostics"]
             assert not a.root.cget("menu")
             a.refresh_ports()
             assert a.port.get()=="" and tuple(a.port_picker["values"])==("COM12",)
@@ -96,34 +96,48 @@ def main():
         assert not c.writes
         a.native.graph()
         assert a.graph.trace_view is not None
-        # Both graph surfaces use the same range and don't expose travel
-        # conversion unless a linear display unit is selected.
-        a.native.pages.navigate("Response trace");root.update()
-        assert len(a.native.pages.graph_cards)==len(a.graph_picker["values"])
-        assert sum(bool(card.winfo_manager()) for card,_,_,_ in a.native.pages.graph_cards.values())==5
-        a.native.pages.popout_graph("Position");root.update();a.native.graph()
-        win,cv,_,_=a.native.pages.graph_popouts["Position"]
+        # Individual graph settings must not change any other graph or
+        # the Dashboard's motion units. Popouts use the same per-view state.
+        pages=a.native.pages
+        pages.navigate("Response trace");pages.graph_tabs.select(0);root.update()
+        assert len(pages.graph_cards)==len(a.graph_picker["values"])
+        assert not a.workspace_buttons["Phase feedback"].winfo_manager()
+        assert set(k for k,v in pages.graph_axis_widgets.items() if "unit" in v)=={"Position","Error"}
+        opt=pages.graph_options["Position"];widgets=pages.graph_axis_widgets["Position"]
+        pages.popout_graph("Position");root.update();a.native.graph()
+        win,cv,_,_=pages.graph_popouts["Position"]
         assert cv.trace_view is not None
         win.tk.call(win.protocol("WM_DELETE_WINDOW"))
-        assert "Position" not in a.native.pages.graph_popouts
-        a.native.pages.graph_scroll.yview_moveto(0);root.update()
-        before=a.native.pages.graph_scroll.yview()
-        a.scroll_workspace(SimpleNamespace(widget=a.native.pages.trace_canvas,delta=-120,num=0))
-        root.update()
-        assert a.native.pages.graph_scroll.yview()[0]>before[0]
-        a.graph_scale.set("Minimum span");a.graph_span.set(".01");a.native.graph();root.update()
-        assert a.native.pages.span_controls.winfo_ismapped()
-        assert not a.native.pages.graph_linear.winfo_manager()
-        lo,hi=a.native.pages.trace_canvas.trace_view[-2:]
+        assert "Position" not in pages.graph_popouts
+        opt["scale"].set("Minimum span");opt["span"].set(".01")
+        widgets["scale"].event_generate("<<ComboboxSelected>>");root.update()
+        assert widgets["span"].winfo_ismapped()
+        lo,hi=pages.graph_cards["Position"][1].trace_view[-2:]
         assert hi-lo>=.01-1e-12
-        a.graph_scale.set("Manual range");a.graph_lower.set("0");a.graph_upper.set("2")
-        a.native.graph();root.update()
-        assert a.native.pages.range_controls.winfo_ismapped()
-        assert a.native.pages.trace_canvas.trace_view[-2:]==(0,2)
-        a.travel_per_rev.set("8");a.display_unit.set("Millimeters");a.update_units();root.update()
-        assert a.graph_scale.get()=="Auto" and a.native.pages.graph_linear.winfo_ismapped()
-        a.display_unit.set("Revolutions");a.update_units();root.update()
-        assert not a.native.pages.graph_linear.winfo_manager()
+        opt["scale"].set("Manual range");opt["lower"].set("0");opt["upper"].set("2")
+        widgets["scale"].event_generate("<<ComboboxSelected>>");root.update()
+        assert pages.graph_cards["Position"][1].trace_view[-2:]==(0,2)
+        assert pages.graph_options["Speed"]["scale"].get()=="Auto"
+        a.travel_per_rev.set("8");opt["unit"].set("Millimeters")
+        widgets["unit"].event_generate("<<ComboboxSelected>>");root.update()
+        assert opt["scale"].get()=="Auto" and widgets["lead"].winfo_ismapped()
+        assert a.display_unit.get()!="Millimeters"
+        opt["unit"].set("Revolutions");widgets["unit"].event_generate("<<ComboboxSelected>>");root.update()
+        assert not widgets["lead"].winfo_manager()
+        # Scrollable System page remains reachable at the minimum window size.
+        root.geometry("850x560");pages.navigate("Motor setup");pages.setup_tabs.select(0);root.update()
+        pages.system_scroll.yview_moveto(1);root.update()
+        assert pages.system_scroll.yview()[0]>0 and pages.system_scroll.yview()[1]>.99
+        pages.system_scroll.yview_moveto(0)
+        # F1 and pointer hover both use real visible overlays and no Toplevel.
+        widget=pages.system_rows["Microsteps (1–256)"][1]
+        widget.event_generate("<Enter>");root.update()
+        deadline=time.monotonic()+2
+        def tooltip_visible():
+            return any(isinstance(w,tk.Label) and w.winfo_ismapped() and "pulse-to-position scale" in str(w.cget("text")) for w in root.winfo_children())
+        wait(tooltip_visible)
+        widget.event_generate("<Leave>");root.update();assert not tooltip_visible()
+        root.geometry("1100x780")
         a.native.pages.navigate("Dashboard");root.update()
         # Actual FOC mode: no UART jog panel or direction controls.
         assert not a.native.motion_selector.winfo_manager()
