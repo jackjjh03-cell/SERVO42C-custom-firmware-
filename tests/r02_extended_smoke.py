@@ -238,7 +238,15 @@ def main():
         a.native.motion_choice.set('Increment');a.choose_mode();root.update()
         assert pages.jog_row.winfo_manager() and pages.jog_distance_entry.winfo_manager() and pages.curve_picker.winfo_manager()
         assert a.dashboard_enable.cget("text")=="Hold motor"
-        a.dashboard_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
+        assert str(a.dashboard_enable.cget("state"))=="disabled"
+        assert str(pages.setup_enable.cget("state"))=="disabled"
+        before=list(c.writes)
+        a.native.enable();assert c.writes==before
+        pages.capture_mode("UART")
+        wait(lambda:a.native.future is None and not pages.pending_controller_edits())
+        assert str(pages.setup_enable.cget("state"))=="normal"
+        assert pages.setup_enable.cget("text")==a.dashboard_enable.cget("text")
+        pages.setup_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
         assert a.dashboard_enable.cget("text")=="Release motor"
         a.native.move_steps(-1);wait(lambda:a.native.kind=="Move" and a.native.future is None)
         assert c.writes[-2:]==[(0xa6,[2,4]),(0xfd,[5,0,0,3,32])]
