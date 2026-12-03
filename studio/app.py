@@ -1510,7 +1510,7 @@ class Studio:
             except Exception as exc:
                 self.log_ui_exception(type(exc),exc,exc.__traceback__)
             finally:
-                self.root.after(20,self.pump)
+                self.root.after(50,self.pump)
             return
         if self.future is not None and self.future.done():
             failed = False
