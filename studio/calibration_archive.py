@@ -17,7 +17,7 @@ def validate_knots(knots):
     # Reject duplicate points and sequences that do not trace exactly
     # one revolution in either direction. Never repair input silently.
     steps=[((b-a+8192)%16384)-8192 for a,b in zip(knots,knots[1:]+knots[:1])]
-    if any(not step for step in steps) or not (all(step>0 for step in steps) or all(step<0 for step in steps)) or abs(sum(steps))!=16384:
+    if any(step in (0,-8192) for step in steps) or not (all(step>0 for step in steps) or all(step<0 for step in steps)) or abs(sum(steps))!=16384:
         raise ValueError("Calibration points do not form a monotonic one-turn map.")
     return list(knots)
 

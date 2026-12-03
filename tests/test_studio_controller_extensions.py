@@ -30,7 +30,54 @@ class Client:
         elif op in (0xf6,0xaa):self.motion=1
         return 1
 
+class RestoreClient(Client):
+    def __init__(self):
+        super().__init__();self.inhibited=True;self.gates=0;self.staged=[];self.committed=[]
+        self.bad_read=False;self.cancel_at=None;self.cancel=None
+    def stop_disable(self):
+        self.writes.append((0x8e,[0]));self.state=0;self.staged=[]
+    def exchange(self,op,args,count):
+        if op==0x8d and args==[0xe6]:return n.CALIBRATION_RESTORE_SIGNATURE
+        if op==0x8e and args in ([7],[8]):
+            self.writes.append((op,args));self.state=6;self.staged=[];return 1
+        if op==0xac:
+            self.writes.append((op,args));self.staged.append((args[0]<<8)|args[1])
+            if len(self.staged)==self.cancel_at:self.cancel.set()
+            return len(self.staged)
+        if op==0xab and args[0]==0x80:
+            return self.staged[args[1]]+int(self.bad_read)
+        if op==0x8e and args==[9]:
+            self.writes.append((op,args));self.committed=list(self.staged);self.state=4;return 1
+        if op==0xab and self.state==4:return self.committed[(args[0]<<8)|args[1]]
+        return super().exchange(op,args,count)
+
 class ExtensionTests(unittest.TestCase):
+    def test_restore_stages_reads_and_commits_once(self):
+        from studio.calibration_archive import document
+        knots=[i*16384//200 for i in range(200)]
+        c=RestoreClient();self.assertEqual(n.restore_knots(c,document(knots,25,"A"),Event()),knots)
+        self.assertEqual(c.writes.count((0x8e,[9])),1)
+        self.assertEqual(len([x for x in c.writes if x[0]==0xac]),200)
+        self.assertTrue(c.inhibited);self.assertEqual(c.gates,0)
+    def test_restore_cancellation_or_mismatch_never_commits(self):
+        from studio.calibration_archive import document
+        doc=document([i*16384//200 for i in range(200)],25,"A")
+        c=RestoreClient();c.bad_read=True
+        with self.assertRaisesRegex(IOError,"Staged readback mismatch"):n.restore_knots(c,doc,Event())
+        self.assertNotIn((0x8e,[9]),c.writes);self.assertEqual(c.writes[-1],(0x8e,[0]))
+        c=RestoreClient();c.cancel=Event();c.cancel_at=5
+        with self.assertRaises(n.MotionCancelled):n.restore_knots(c,doc,c.cancel)
+        self.assertNotIn((0x8e,[9]),c.writes);self.assertEqual(c.writes[-1],(0x8e,[0]))
+    def test_restore_geometry_and_capability_checked_before_writes(self):
+        from studio.calibration_archive import document
+        doc=document([i*16384//200 for i in range(200)],50,"A")
+        c=RestoreClient()
+        with self.assertRaisesRegex(ValueError,"geometry"):n.restore_knots(c,doc,Event())
+        self.assertEqual(c.writes,[])
+        c=Client();c.inhibited=True;c.gates=0
+        with self.assertRaisesRegex(ValueError,"does not support"):n.restore_knots(c,doc,Event())
+        self.assertEqual(c.writes,[])
+
     def test_shared_zero_waits_for_confirmed_controller_origin(self):
         class ZeroClient(Client):
             def __init__(self):

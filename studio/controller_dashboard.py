@@ -110,10 +110,14 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
             try:client.transport_config=exchange(0x8d,[0xe7],4)==0x55415231
             except (IOError,ValueError):client.transport_config=False
         ext['transport_config']=bool(client.transport_config)
+        if full or not hasattr(client,'calibration_restore'):
+            try:client.calibration_restore=exchange(0x8d,[0xe6],4)==native.CALIBRATION_RESTORE_SIGNATURE
+            except (IOError,ValueError):client.calibration_restore=False
+        ext['calibration_restore']=bool(client.calibration_restore)
     guarded=bool(ext is not None or getattr(client,"abi",None) in (0x00010002,0x00010003,0x00010004,0x00010005))
     # During the original blocking foreground calibration, never present the
     # temporary gains/mode or ordinary enable state as a synchronized report.
-    if ext and ext['cal_state'] in (1,2,3):
+    if ext and ext['cal_state'] in native.CAL_BUSY_STATES:
         return {"cal_busy":True,"extension":ext,"received":time.monotonic()}
     if full or not hasattr(client,"tuning_capable"):
         try:client.tuning_capable=exchange(0x8d,[0xfa],4)==0x54554e45
@@ -185,9 +189,9 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
     # calibration settings as a normal snapshot.
     if ext:
         final_state=exchange(0x8d,[0xf1],4)
-        if final_state in (1,2,3):
+        if final_state in native.CAL_BUSY_STATES:
             current=native.read_extension(client,exchange)
-            if current and current['cal_state'] in (1,2,3):
+            if current and current['cal_state'] in native.CAL_BUSY_STATES:
                 return {"cal_busy":True,"extension":current,"received":time.monotonic()}
             raise IOError("Native calibration state changed during snapshot; read again")
         if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
@@ -465,7 +469,7 @@ class NativeDashboard:
             read_error=None
             try:value=fn(self.client)
             except ValueError as exc:
-                if kind!="Read knots" or self.cancel.is_set():raise
+                if kind not in ("Read knots","Restore calibration") or self.cancel.is_set():raise
                 # A valid negative response is a calibration problem, not
                 # evidence that the serial connection disappeared.
                 value=None;read_error=str(exc)
@@ -635,6 +639,9 @@ class NativeDashboard:
         self.action("Calibration",lambda c:native.start_calibration(c,self.cancel),"Run the native full-revolution calibration sweep and rewrite this board's LUT? Uncouple the shaft; the native sweep deliberately energizes it even with ordinary motion inhibited. Keep an independent power cutoff. No other settings will be written.")
     def read_knots(self):
         self.action("Read knots",lambda c:native.read_knots(c,self.cancel,self.progress))
+    def restore_calibration(self,doc):
+        return self.action("Restore calibration",lambda c:native.restore_knots(c,doc,self.cancel,self.progress),
+            "Restore the saved encoder calibration to this exact motor/controller/magnet assembly? Output remains inhibited. Keep the previous backup and do not remove power during flash commitment. Cancellation before commitment preserves the old calibration.",True)
     def absolute_move(self):
         a=self.app
         if self.selected_motion()!=6:return
@@ -690,8 +697,12 @@ class NativeDashboard:
             self.failures=0;self.next_poll=time.monotonic()+.4
             ext=result['extension'];a.connection_text.set('CALIBRATING');a.setup_state.set('Native calibration in progress')
             a.connect_button.configure(text='Connected',state='disabled')
-            a.workspace_status.set("Calibrating: {}/400".format(ext["cal_progress"]))
-            a.setup_detail.set('Sweep {}/400; gate bits {}. Disable cancels before commit; independent stop remains essential.'.format(ext['cal_progress'],ext['gates']))
+            if ext["cal_state"]>=6:
+                a.workspace_status.set("Restoring calibration")
+                a.setup_detail.set("Restore state {} · {} staged records · gates {}. Disable cancels staging; flash commitment cannot be rolled back.".format(ext["cal_state"],ext["cal_progress"],ext["gates"]))
+            else:
+                a.workspace_status.set("Calibrating: {}/400".format(ext["cal_progress"]))
+                a.setup_detail.set('Sweep {}/400; gate bits {}. Disable cancels before commit; independent stop remains essential.'.format(ext['cal_progress'],ext['gates']))
             self.pages.encoder_info.set("Encoder readings suspended during calibration.")
             self.pages.cal_info.set(a.setup_detail.get());self.pages.cal_progress.set(ext['cal_progress']);self.controls();self.units();self.graph();return
         was_cal=self.cal_busy;self.cal_busy=False
@@ -963,7 +974,8 @@ class NativeDashboard:
                     reason=result.get("hold_release_disabled")
                     self.app.message.set("Normal release unavailable; output disabled: "+reason if reason else "Motion stopped; position hold confirmed.")
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
-                elif kind=="Read knots" and result.get("calibration_read_error"):self.app.message.set(result["calibration_read_error"])
+                elif kind in ("Read knots","Restore calibration") and result.get("calibration_read_error"):self.app.message.set(result["calibration_read_error"])
+                elif kind=="Restore calibration":self.app.message.set("Calibration restored and all 200 committed records verified; motor disabled.")
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
                 elif kind=="Enable" and not result.get("action_value"):self.app.message.set("PC inhibit released; motor not enabled. Check native EN input and drive status.")
                 elif kind not in ("open","poll","Move","manual-read","Review PID gains") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")

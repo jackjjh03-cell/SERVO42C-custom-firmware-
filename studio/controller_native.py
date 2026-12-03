@@ -1,5 +1,7 @@
 """Native controller extensions; all safety decisions are checked by the controller."""
 SIGNATURE=0x52303232
+CALIBRATION_RESTORE_SIGNATURE=0x43414c31
+CAL_BUSY_STATES=(1,2,3,6,7,8,9)
 
 
 def read_extension(c,exchange=None):
@@ -14,7 +16,7 @@ def read_extension(c,exchange=None):
     state=exchange(0x8d,[0xf1],4)
     progress=exchange(0x8d,[0xf5],4)
     gates=exchange(0x8d,[0xf6],4)
-    if state not in range(6) or not 0<=progress<=400 or gates not in range(4):raise IOError('Invalid native calibration/gate status')
+    if state not in range(10) or not 0<=progress<=400 or gates not in range(4):raise IOError('Invalid native calibration/gate status')
     return dict(cal_state=state,cal_progress=progress,gates=gates)
 
 
@@ -53,7 +55,7 @@ def put16(c,op,value):
 def start_calibration(c,cancel):
     c.disabled()
     status=read_extension(c)
-    if not status or status['cal_state'] in (1,2,3) or status['gates'] or c.query(0)==0:raise ValueError('Disable the drive and select FOC/UART before calibration')
+    if not status or status['cal_state'] in CAL_BUSY_STATES or status['gates'] or c.query(0)==0:raise ValueError('Disable the drive and select FOC/UART before calibration')
     if cancel.is_set():raise ValueError('Calibration cancelled before transmission')
     if c.exchange(0x8e,[5],1)!=1:raise IOError('Native calibration request rejected')
 
@@ -61,7 +63,7 @@ def start_calibration(c,cancel):
 def calibration_read_problem(c):
     ext=read_extension(c)
     if not ext:return "Calibration-table readout is not supported by this firmware."
-    if ext["cal_state"] in (1,2,3):return "Calibration is still running."
+    if ext["cal_state"] in CAL_BUSY_STATES:return "Calibration is still running."
     if ext["cal_state"]==5:return "The last calibration failed or was cancelled."
     if c.query(0)==0:return "Select FOC or UART to read the encoder calibration."
     if c.query(25)!=0:return "Stop commanded movement before reading calibration."
@@ -97,6 +99,78 @@ class MotionCancelled(ValueError):
     """Operator cancellation observed between native serial transactions."""
 
 
+def restore_knots(c,doc,cancel,progress=None):
+    """Write a validated same-assembly archive through RAM staging only.
+    No retry of a write. Read the staged records before flash commitment,
+    then read every committed record. The drive stays inhibited throughout.
+    """
+    import time
+    import json
+    from .calibration_archive import decode
+    archive=decode(json.dumps(doc))
+    knots=archive["knots"];geometry=archive["geometry"]
+    def check():
+        if cancel.is_set():raise MotionCancelled("Calibration restore cancelled")
+    def notify(label,done=0,total=0):
+        if progress:progress(label,done,total)
+    check()
+    c.disabled()
+    if c.exchange(0x8d,[0xe6],4)!=CALIBRATION_RESTORE_SIGNATURE:
+        raise ValueError("This controller does not support calibration restoration; update the matching firmware.")
+    ext=read_extension(c)
+    if (not ext or ext["cal_state"] in CAL_BUSY_STATES or ext["gates"] or
+            c.query(0) not in (1,2) or c.query(11)!=geometry or
+            c.exchange(0x8d,[0xfb],4)!=1 or c.exchange(0x8d,[0xf2],4)!=0):
+        raise ValueError("Restore requires an idle, inhibited FOC/UART controller with matching motor geometry.")
+    staged=False;commit_requested=False
+    try:
+        check()
+        staged=True  # Lost ACK could still have opened a transfer.
+        if c.exchange(0x8e,[7 if geometry==25 else 8],1)!=1:
+            staged=False
+            raise ValueError("Controller rejected calibration restore admission.")
+        for i,value in enumerate(knots):
+            check()
+            if c.exchange(0xac,[value>>8,value&255],1)!=i+1:
+                raise IOError("Staging rejected or out of sequence at record {}/200.".format(i+1))
+            if (i+1)%10==0:notify("Staging calibration",i+1,200)
+        for i,value in enumerate(knots):
+            check()
+            if c.exchange(0xab,[0x80,i],4)!=value:
+                raise IOError("Staged readback mismatch at record {}/200; no commit requested.".format(i+1))
+            if (i+1)%10==0:notify("Verifying staged records",i+1,200)
+        check()
+        commit_requested=True  # A lost ACK is not permission to retransmit.
+        if c.exchange(0x8e,[9],1)!=1:
+            commit_requested=False
+            raise ValueError("Controller rejected calibration commit.")
+        notify("Writing calibration; do not remove power")
+        deadline=time.monotonic()+120
+        while time.monotonic()<deadline:
+            # Commit cannot be rolled back once the old marker is cleared.
+            if cancel.is_set():
+                raise IOError("Commit already requested; keep motor power inhibited and verify calibration after completion.")
+            try:state=c.exchange(0x8d,[0xf1],4)
+            except IOError:
+                time.sleep(.25);continue
+            if state==4:break
+            if state not in (7,8):
+                raise ValueError("Controller rejected or failed calibration commitment (state {}).".format(state))
+            time.sleep(.25)
+        else:raise IOError("Calibration commit outcome unknown; keep power connected and inspect controller status.")
+        verified=read_knots(c,cancel,progress)
+        if verified!=knots:raise IOError("Committed calibration does not match the archive.")
+        c.disabled()
+        return verified
+    except Exception:
+        if staged and not commit_requested:
+            # Abort staging via the existing inhibit command; never retry
+            # a lost data or commit acknowledgement.
+            try:c.stop_disable()
+            except (IOError,ValueError):pass
+        raise
+
+
 def motion_ready(c,cancel=None):
     def check():
         if cancel is not None and cancel.is_set():raise MotionCancelled("Motion cancelled before transmission")
@@ -110,7 +184,7 @@ def motion_ready(c,cancel=None):
     if any(query(i)!=v for i,v in ((7,1),(19,65535),(24,1),(25,0),(26,0),(31,1),(34,0),(35,1),(36,1),(37,1),(39,0))):raise ValueError('Native readiness check failed')
     ext=read_extension(c,exchange)
     check()
-    if not ext or ext['gates']!=3 or ext['cal_state'] in (1,2,3):raise ValueError('Native gate or calibration state invalid')
+    if not ext or ext['gates']!=3 or ext['cal_state'] in CAL_BUSY_STATES:raise ValueError('Native gate or calibration state invalid')
 
 
 def leased_motion(c,speed,ticks,direction,torque,cancel):

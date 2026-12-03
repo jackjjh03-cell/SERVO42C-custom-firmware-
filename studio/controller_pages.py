@@ -451,7 +451,9 @@ class NativePages:
         self.cal_export=self.button(filebar,"Export CSV",self.export_knots)
         self.cal_save=self.button(filebar,"Save calibration file",self.save_calibration_archive)
         self.cal_open=self.button(filebar,"Inspect saved file",self.inspect_calibration_archive)
-        self.archive_note=tk.StringVar(value="Saved files retain assembly label, geometry and checked calibration records. Controller restore is not supported by this firmware.")
+        self.cal_restore=self.button(filebar,"Restore saved file",self.restore_calibration_archive)
+        self.cal_restore.configure(state="disabled");self.saved_calibration=None
+        self.archive_note=tk.StringVar(value="Save or inspect an assembly-specific calibration archive. Disable output before restoring with matching firmware.")
         ttk.Label(cal,textvariable=self.archive_note,wraplength=620).pack(anchor="w",pady=3)
         self.knots=[];self.cal_geometry=None
         self.cal_canvas=tk.Canvas(cal,height=155,background='#151a21',highlightthickness=0);self.cal_canvas.pack(fill='x',pady=6)
@@ -633,8 +635,19 @@ class NativePages:
             with open(path,encoding="utf-8") as stream:doc=calibration_archive.decode(stream.read(32769))
             geometry=self.s.full.get(11)
             match="Geometry matches current controller." if geometry==doc["geometry"] else "Geometry does not match or is unknown."
-            self.archive_note.set("Valid saved file: {} | geometry {} | 200 records. {} Restore unavailable on current firmware; no writes sent.".format(doc["assembly"],doc["geometry"],match))
-        except (OSError,ValueError) as exc:self.archive_note.set("File rejected: "+str(exc))
+            self.saved_calibration=doc
+            self.archive_note.set("Valid saved file: {} | geometry {} | 200 records. {} No writes sent.".format(doc["assembly"],doc["geometry"],match))
+        except (OSError,ValueError) as exc:
+            self.saved_calibration=None;self.archive_note.set("File rejected: "+str(exc))
+        self.s.controls()
+    def restore_calibration_archive(self):
+        doc=self.saved_calibration
+        if doc is None or str(self.cal_restore.cget("state"))=="disabled":return
+        label=simpledialog.askstring("Confirm exact assembly","Type the saved assembly label exactly: "+doc["assembly"]+"\nOnly restore if the controller, motor and magnet alignment have not changed.",parent=self.a.root)
+        if label!=doc["assembly"]:
+            self.archive_note.set("Assembly confirmation did not match. No writes sent.");return
+        if self.s.restore_calibration(doc):
+            self.archive_note.set("Restoring archive; output stays inhibited.")
     def field(self,parent,row,key,label):
         var=tk.StringVar(value="");self.fields[key]=var
         caption=ttk.Label(parent,text=label);caption.grid(row=row,column=0,sticky="w",padx=4,pady=3)
@@ -754,7 +767,7 @@ class NativePages:
             live=self.s.live;d=live["data"] if live else {}
             readable=bool(online and live.get("verified") and ext and d.get(0) in (1,2) and not d.get(25) and
                           (not ext["gates"] or d.get(0)==2 and self.s.velocity is None) and
-                          ext["cal_state"] not in (1,2,3,5) and not live["calibration"] and not live["storage"] and
+                          ext["cal_state"] not in (*controller_native.CAL_BUSY_STATES,5) and not live["calibration"] and not live["storage"] and
                           d.get(34)==0 and all(d.get(i)==1 for i in (35,36,37)))
             reason="Ready to read; no movement or writes." if readable else "Stop motion; select FOC or UART with a valid encoder calibration. Disable output for a FOC read."
             if self.s.cal_busy:reason="Calibration running; wait for completion."
@@ -768,6 +781,8 @@ class NativePages:
             self.cal_read.configure(state='normal' if readable else 'disabled')
             self.cal_export.configure(state='normal' if self.knots and readable else 'disabled')
             self.cal_save.configure(state='normal' if self.knots and readable and self.cal_geometry in (25,50) else 'disabled')
+            restore_ok=bool(cal_ok and ext.get("calibration_restore") and live["owner"]==1 and self.saved_calibration and self.saved_calibration["geometry"]==d.get(11) and self.s.available())
+            self.cal_restore.configure(state="normal" if restore_ok else "disabled")
     def render(self,result,kind):
         data=result["data"]
         if len(data)==len(FIELDS):
@@ -837,12 +852,12 @@ class NativePages:
         if ext:
             self.cal_progress.set(ext['cal_progress'])
             self.cal_info.set(self.cal_info.get()+' | Last sweep: '+('idle','queued','sweeping','cancelling','completed','failed/cancelled')[ext['cal_state']])
-        if kind=='Read knots':
+        if kind in ('Read knots','Restore calibration'):
             if result.get("calibration_read_error"):
                 self.knots=[];self.cal_geometry=None;self.archive_note.set(result["calibration_read_error"])
             else:
                 self.knots=result['action_value'];self.cal_geometry=data[11]
-                self.archive_note.set("Read all 200 records. Save calibration file to preserve this assembly's data.")
+                self.archive_note.set("Restored and verified all 200 committed records; output remains inhibited." if kind=="Restore calibration" else "Read all 200 records. Save calibration file to preserve this assembly's data.")
             self.draw_knots()
         elif kind=='Calibration' or ext and ext['cal_state'] in (4,5) and self.s.cal_busy:self.knots=[];self.cal_geometry=None;self.draw_knots()
         self.planner.refresh_if_changed()
