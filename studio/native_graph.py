@@ -93,7 +93,7 @@ def cursor(canvas,event):
     for name,color,values in series:
         v=values[i]
         lines.append(name+": "+("—" if v is None else "{:.6g}".format(v)))
-        if v is not None:
+        if v is not None and lo<=v<=hi:
             y=top+h*(hi-v)/(hi-lo)
             canvas.create_oval(x-3,y-3,x+3,y+3,fill=color,outline=color,tags="cursor")
     anchor="nw" if x<left+w/2 else "ne"
@@ -110,7 +110,60 @@ def axis_labels(lo,hi,intervals):
     return ["{:,.{}f}".format(hi-step*i,digits) for i in range(intervals+1)]
 
 
-def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False):
+SCALE_MODES=("Auto","Include zero","Minimum span","Manual range")
+
+def axis_limits(values,label,mode="Auto",span="",lower="",upper=""):
+    """Axis values use the plotted units, not native encoder counts."""
+    if mode=="Manual range":
+        try:lo,hi=float(lower),float(upper)
+        except (ValueError,TypeError):raise ValueError("Enter numeric Y minimum and maximum")
+        if not (isfinite(lo) and isfinite(hi) and isfinite(hi-lo) and hi>lo):
+            raise ValueError("Y maximum must be greater than Y minimum")
+        return lo,hi
+    lo,hi=min(values),max(values)
+    if label.startswith("Electrical phase"):lo,hi=0,1023
+    else:
+        if mode=="Include zero":lo=min(lo,0);hi=max(hi,0)
+        pad=max((hi-lo)*.08,1e-6 if "Position (" in label else .01)
+        if hi==lo:pad=max(abs(hi)*.02,1 if "raw" in label else .01)
+        lo-=pad;hi+=pad
+    if mode=="Minimum span":
+        try:size=float(span)
+        except (ValueError,TypeError):raise ValueError("Enter a positive Y span")
+        if not isfinite(size) or size<=0:raise ValueError("Enter a positive Y span")
+        if hi-lo<size:
+            center=lo+(hi-lo)/2
+            lo,hi=center-size/2,center+size/2
+        if not (isfinite(lo) and isfinite(hi) and isfinite(hi-lo) and hi>lo):
+            raise ValueError("Y span outside numeric range")
+    return lo,hi
+
+def clipped_segments(segment,lo,hi):
+    """Clip line geometry to the visible Y range without inventing samples."""
+    if len(segment)<2:return [segment] if segment and lo<=segment[0][1]<=hi else []
+    result=[];current=[]
+    for (t0,v0),(t1,v1) in zip(segment,segment[1:]):
+        if v0==v1:
+            if not lo<=v0<=hi:
+                if current:result.append(current);current=[]
+                continue
+            u0,u1=0.,1.
+        else:
+            a,b=sorted(((lo-v0)/(v1-v0),(hi-v0)/(v1-v0)))
+            u0,u1=max(0.,a),min(1.,b)
+            if u0>u1:
+                if current:result.append(current);current=[]
+                continue
+        first=(t0+(t1-t0)*u0,min(hi,max(lo,v0+(v1-v0)*u0)))
+        last=(t0+(t1-t0)*u1,min(hi,max(lo,v0+(v1-v0)*u1)))
+        if current and current[-1]!=first:result.append(current);current=[]
+        if not current:current=[first]
+        current.append(last)
+        if u1<1:result.append(current);current=[]
+    if current:result.append(current)
+    return result
+
+def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False,span="",lower="",upper=""):
     canvas.trace_view=None
     canvas.delete("all")
     if not rows or not series:
@@ -120,13 +173,9 @@ def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False
     top,right,bottom=25,20,28
     h=height-top-bottom
     values=[v for _,_,vs in series for v in vs if v is not None]
-    lo,hi=min(values),max(values)
-    if label.startswith("Electrical phase"):lo,hi=0,1023
-    else:
-        if scale_mode=="Include zero":lo=min(lo,0);hi=max(hi,0)
-        pad=max((hi-lo)*.08,1e-6 if "Position (" in label else .01)
-        if hi==lo:pad=max(abs(hi)*.02,1 if "raw" in label else .01)
-        lo-=pad;hi+=pad
+    try:lo,hi=axis_limits(values,label,scale_mode,span,lower,upper)
+    except ValueError as exc:
+        canvas.create_text(12,12,text=str(exc),fill="#b4c0ce",anchor="nw");return
     # Label precision follows the visible span, not just magnitude. Add
     # intermediate gridlines when there is enough vertical space.
     intervals=max(4,min(10,int(h/34)))
@@ -157,8 +206,13 @@ def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False
         item=canvas.create_text(x,5,text=name,fill=color,anchor="nw")
         bounds=canvas.bbox(item);x=(bounds[2]+16) if bounds else x+100
         for segment in segments(rows,vs):
-            points=[v for stamp,value in segment for v in xy(stamp,value)]
-            if len(points)>=4:canvas.create_line(*points,fill=color,width=2,dash=(5,3) if name=="Requested target" else ())
-            if sample_markers or len(points)==2:
-                for px,py in zip(points[::2],points[1::2]):
-                    canvas.create_oval(px-2,py-2,px+2,py+2,fill=color,outline=color)
+            for visible in clipped_segments(segment,lo,hi):
+                points=[v for stamp,value in visible for v in xy(stamp,value)]
+                if len(points)>=4:canvas.create_line(*points,fill=color,width=2,dash=(5,3) if name=="Requested target" else ())
+            if sample_markers or len(segment)==1:
+                for stamp,value in segment:
+                    if lo<=value<=hi:
+                        px,py=xy(stamp,value)
+                        canvas.create_oval(px-2,py-2,px+2,py+2,fill=color,outline=color)
+    if any(v<lo or v>hi for v in values):
+        canvas.create_text(left+w,5,text="Outside Y range",fill="#f4b35f",anchor="ne")
