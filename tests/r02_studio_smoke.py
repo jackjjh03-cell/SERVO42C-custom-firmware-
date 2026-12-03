@@ -42,6 +42,13 @@ def main():
             a=Studio(root,preferences_path=location,native_opener=opener)
             root.report_callback_exception=lambda *args:errors.append(args)
             assert a.port.get()==""
+            assert [w.cget("text") for w in a.sidebar.winfo_children() if isinstance(w,ttk.Button) and w.winfo_manager()]==["Dashboard","Motor setup","PID tuning","Live graphs","Calibration","Phase feedback","Diagnostics"]
+            assert a.menu_bar.entrycget(0,"label")=="Advanced tools"
+            assert a.advanced_tools.entrycget(0,"state")=="normal"
+            assert a.advanced_tools.entrycget(1,"state")=="normal"
+            with patch("studio.app.open_workflow") as workflow, patch.object(a,"create_recovery_image") as recovery:
+                a.advanced_tools.invoke(0);workflow.assert_called_once_with(a)
+                a.advanced_tools.invoke(1);recovery.assert_called_once_with()
             a.refresh_ports()
             assert a.port.get()=="" and tuple(a.port_picker["values"])==("COM12",)
         assert root.title()=="OpenSERVO42C Studio"
@@ -61,8 +68,10 @@ def main():
         b.invoke()
         assert a.native is None and not opened and "Select a serial port" in a.message.get()
         a.port.set("COM99");b.invoke()
+        assert a.advanced_tools.entrycget(0,"state")=="disabled" and a.advanced_tools.entrycget(1,"state")=="disabled"
         wait(lambda:a.native is None)
         assert a.port.get()=="" and "Cannot open serial port" in a.message.get()
+        assert a.advanced_tools.entrycget(0,"state")=="normal" and a.advanced_tools.entrycget(1,"state")=="normal"
         a.copy_connection_error()
         assert "COM99" in root.clipboard_get() and "could not open port" in root.clipboard_get()
         assert str(a.port_picker.cget("state"))=="normal" and str(b.cget("state"))=="normal"
@@ -164,6 +173,7 @@ def main():
         a.disconnect()
         wait(lambda:a.native is None)
         assert c.port.closed
+        assert a.advanced_tools.entrycget(0,"state")=="normal" and a.advanced_tools.entrycget(1,"state")=="normal"
         assert a.connect_button.cget("text")=="Connect controller" and str(a.connect_button.cget("state"))=="normal"
         assert str(a.port_picker.cget("state"))=="normal"
         assert str(a.workspace_buttons["Motor setup"].cget("state"))=="normal"
