@@ -893,7 +893,7 @@ class Studio:
                 except Exception:pass
             self.connection_text.set("DISCONNECTED")
             detail=("Could not identify factory-core on "+device+" at 115200 baud, address E0.\n\n"
-                    "Use firmware/application/OpenSERVO42C-application.hex. "
+                    "Use firmware/OpenSERVO42C-application.hex. "
                     "Check controller UART settings, TX/RX/GND and the selected COM port.\n\n"
                     "Serial error: "+str(exc))
             self.message.set("Factory-core connection failed: "+str(exc))

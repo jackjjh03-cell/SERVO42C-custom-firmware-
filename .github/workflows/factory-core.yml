@@ -150,16 +150,16 @@ jobs:
       - name: Assemble matched distribution package
         run: |
           set -eu
-          mkdir -p package/firmware/application
+          mkdir -p package/firmware
           git archive HEAD studio tools/inspect_factory_backup.py tools/factory_core/factory_studio.py tools/factory_core/factory_motion.py tools/factory_core/factory_tuning.py tools/factory_core/README.md docs README.md LICENSE NOTICE.md firmware/README.md 'Start Studio.vbs' setup_studio.cmd start_studio.cmd | tar -xf - -C package
           # Verify the actual application and its runtime modules in the distributed tree.
           cmp studio/app.py package/studio/app.py
           cmp studio/controller_dashboard.py package/studio/controller_dashboard.py
           cmp tools/factory_core/factory_studio.py package/tools/factory_core/factory_studio.py
-          cp factory-core-artifacts/OpenSERVO42C-application.hex package/firmware/application/OpenSERVO42C-application.hex
-          cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/application/BUILD.json
-          cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log package/firmware/application/
-          cp factory-core-artifacts/OpenSERVO42C-source.tar.gz package/firmware/application/
+          cp factory-core-artifacts/OpenSERVO42C-application.hex package/firmware/OpenSERVO42C-application.hex
+          cp factory-core-artifacts/FACTORY-CORE-BUILD.json package/firmware/BUILD.json
+          cp factory-core-artifacts/control-parity.log factory-core-artifacts/factory-source-audit.log package/firmware/
+          cp factory-core-artifacts/OpenSERVO42C-source.tar.gz package/firmware/
           test "$(git ls-files '*.hex' | wc -l)" -eq 1
           test "$(find package -iname '*.hex' | wc -l)" -eq 1
           printf '%s\n' 'OpenSERVO42C firmware and Studio' 'Read README.md and firmware/README.md before flashing.' 'Use the included HEX and Studio. Do not mass erase or overwrite reserved pages.' 'Set UART baud/address to match the controller (normally 115200 / E0).' 'Initial calibration is performed onboard.' 'Run setup_studio.cmd, then Start Studio.vbs.' 'Use an independent hardware power cutoff during motor tests.' > package/START-HERE.txt
@@ -198,11 +198,11 @@ jobs:
             exit 0
           fi
           git checkout -B main origin/main
-          mkdir -p firmware/application
-          cp factory-core-artifacts/OpenSERVO42C-application.hex firmware/application/OpenSERVO42C-application.hex
-          cp factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/application/BUILD.json
-          git add -f firmware/application/OpenSERVO42C-application.hex
-          git add firmware/application/BUILD.json
+          mkdir -p firmware
+          cp factory-core-artifacts/OpenSERVO42C-application.hex firmware/OpenSERVO42C-application.hex
+          cp factory-core-artifacts/FACTORY-CORE-BUILD.json firmware/BUILD.json
+          git add -f firmware/OpenSERVO42C-application.hex
+          git add firmware/BUILD.json
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if ! git diff --cached --quiet; then

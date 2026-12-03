@@ -22,7 +22,7 @@ from . import controller_native as native
 def package_build_info(path=None):
     """Identify the local matched package, not the controller's flashed image."""
     if path is None:
-        path=Path(__file__).resolve().parent.parent/"firmware"/"application"/"BUILD.json"
+        path=Path(__file__).resolve().parent.parent/"firmware"/"BUILD.json"
     try:
         doc=json.loads(path.read_text(encoding="utf-8"))
         value=doc["integration_commit"]
