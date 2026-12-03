@@ -87,6 +87,25 @@ class R02Tests(unittest.TestCase):
         self.assertEqual(snap["sample"][1],65536)
         self.assertIsNone(c.abi)
         self.assertTrue(all(frame[1] in (0x8d,0x30) for frame in p.writes))
+    def test_isolated_stall_recovery_requires_confirmed_shutdown(self):
+        from studio.r02_dashboard import stall_recovery_ready
+        good={"verified":True,"warnings":[],"owner":1,"inhibit":1,"storage":False,"calibration":False,
+              "extension":{"gates":0,"cal_state":4},"data":{0:2,7:1,24:0,25:0,26:1,31:0,34:0,35:1,36:1,37:1,39:0}}
+        self.assertTrue(stall_recovery_ready(good))
+        for change in ({"verified":False},{"warnings":["timeout"]},{"owner":0},{"inhibit":0},{"storage":True},{"calibration":True},{"extension":{"gates":3,"cal_state":4}},{"extension":{"gates":0,"cal_state":5}}):
+            self.assertFalse(stall_recovery_ready(dict(good,**change)))
+        for field,value in ((24,1),(25,1),(26,0),(31,1),(34,4),(35,0),(39,1),(7,0)):
+            self.assertFalse(stall_recovery_ready(dict(good,data={**good["data"],field:value})))
+    def test_cached_raw_encoder_selector(self):
+        from test_studio_r02_extensions import Client
+        c=Client();old=c.exchange;encoded=[0x10001]
+        c.exchange=lambda op,args,n:encoded[0] if op==0x8d and args==[0xe3] else old(op,args,n)
+        self.assertEqual(read_snapshot(c,True)["raw_encoder"],0)
+        encoded[0]=0x14000
+        self.assertEqual(read_snapshot(c)["raw_encoder"],16383)
+        encoded[0]=0x10000
+        self.assertIsNone(read_snapshot(c)["raw_encoder"])
+        self.assertFalse(c.writes)
     def test_display_origin_discovery_and_unavailable_state(self):
         from test_studio_r02_extensions import Client
         c=Client();exchange=c.exchange
