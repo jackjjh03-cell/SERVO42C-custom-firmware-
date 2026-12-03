@@ -11,6 +11,7 @@ from tools.factory_core.factory_tuning import PROFILES,DEPTHS,run_session_trials
 from . import r02_mode_profiles as modes, native_graph
 from . import preferences, units, r02_native, current_calibration, pid_comparison
 from .setting_help import HELP, LABELS, display_value, valid_value
+from .tooltips import attach as tooltip
 from .motion_planner import MotionPlanner
 from .motion_plan import CURVES
 from tools.factory_core.factory_motion import plan_increment,pulses_per_revolution
@@ -101,6 +102,16 @@ class NativePages:
         self.decel_label=ttk.Label(self.motion_row,text="Decel")
         self.decel_picker=ttk.Combobox(self.motion_row,textvariable=self.decel,values=("Same",)+tuple(str(i) for i in range(13)),state="readonly",width=5)
         self.curve_picker.bind("<<ComboboxSelected>>",lambda _:self.s.controls())
+        for widget,description in (
+            (self.jog_picker,"Degrees selects angular travel; Steps selects exact commanded microstep pulses."),
+            (self.increment_choices,"Preset distance per direction click. Choose Custom for another value."),
+            (self.speed_entry,"Native pulse rate per auxiliary timer tick, not RPM. Physical speed depends on microsteps and timer frequency."),
+            (self.curve_picker,"Constant uses fixed pulse rate. Trapezoid and S-curve shape acceleration and deceleration."),
+            (self.ramp_picker,"Acceleration ramp duration in native ticks (2 raised to this exponent)."),
+            (self.decel_picker,"Deceleration ramp duration; Same links it to acceleration."),
+            (self.lease_entry,"Controller-side authorization time in native ticks. Output is inhibited when a torque lease expires."),
+            (self.torque_entry,"Bounded raw drive demand. Not calibrated torque in N·m.")):
+            tooltip(widget,description)
         a.lease.set('100');a.torque.set('100')
         # Put the native controls in the same sidebar and main notebook,
         # not an overlay replacing the original Studio.
@@ -293,6 +304,8 @@ class NativePages:
             ttk.Entry(self.range_controls,textvariable=var,width=10).pack(side="left")
         self.axis_apply=ttk.Button(self.axis_bar,text="Apply scale",command=session.graph)
         self.axis_apply.pack(side="right",padx=3)
+        tooltip(scaling,"Auto fits samples; Include zero includes zero; Minimum span limits zoom; Manual range fixes the limits.")
+        tooltip(self.axis_apply,"Apply the entered bounds in the units of the selected trace.")
         self.axis_before=None
         self.axis_mode=None
         self.axis_unit=None
@@ -354,6 +367,8 @@ class NativePages:
         actions=ttk.Frame(tune);actions.pack(fill="x")
         self.tune=self.button(actions,"Start automatic tuning",self.start_tune,True)
         self.performance=self.button(actions,"Test performance",lambda:self.start_tune(performance=True),True)
+        tooltip(self.performance,"Three forward/reverse 10° trials. Measure repeatability, following error, overshoot and settling without changing gains.")
+        tooltip(self.tune,"Compare bounded gain adjustments. The original gains are restored before any recommendation is applied.")
         self.button(actions,"Cancel / Disable",session.disable)
         self.use=self.button(actions,"Review recommended gains",self.use_gains,True)
         ttk.Label(tune,text="Quick: proportional gain trials. Thorough: P, I, D and combined trials. Both repeat the baseline and any proposed improvement.",wraplength=680).pack(anchor="w",pady=3)
@@ -563,6 +578,7 @@ class NativePages:
         for widget in widgets:
             widget.bind("<Enter>",lambda _,k=key:self.parameter_help.set(HELP[k]),add="+")
             widget.bind("<FocusIn>",lambda _,k=key:self.parameter_help.set(HELP[k]),add="+")
+            tooltip(widget,HELP[key])
     def mark_field(self,key,raw,reference,label,widget):
         valid=valid_value(key,raw)
         edited=reference is not None and raw!=str(reference)
