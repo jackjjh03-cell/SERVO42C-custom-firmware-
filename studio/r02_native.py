@@ -58,25 +58,38 @@ def start_calibration(c,cancel):
     if c.exchange(0x8e,[5],1)!=1:raise IOError('Native calibration request rejected')
 
 
-def calibration_readable(c):
+def calibration_read_problem(c):
     ext=read_extension(c)
-    return bool(ext and ext['cal_state'] not in (1,2,3,5) and not ext['gates'] and
-                not c.calibration_fault() and c.exchange(0x8d,[0xf2],4)==0 and
-                c.query(34)==0 and all(c.query(i)==1 for i in (35,36,37)))
+    if not ext:return "Calibration-table readout is not supported by this firmware."
+    if ext["cal_state"] in (1,2,3):return "Calibration is still running."
+    if ext["cal_state"]==5:return "The last calibration failed or was cancelled."
+    if c.query(0)==0:return "Select FOC or UART to read the encoder calibration."
+    if c.query(25)!=0:return "Stop commanded movement before reading calibration."
+    if ext["gates"] and c.query(0)!=2:return "Disable output before reading in external STEP/DIR mode."
+    if c.calibration_fault():return "Calibration fault is active."
+    if c.exchange(0x8d,[0xf2],4)!=0:return "Storage fault is active."
+    if c.query(34)!=0:return "Encoder fault is active."
+    for field,label in ((35,"LUT ready"),(36,"Knot record valid"),(37,"LUT record valid")):
+        if c.query(field)!=1:return label+" is not confirmed."
+    return ""
 
+def calibration_readable(c):
+    return not calibration_read_problem(c)
 
 def read_knots(c,cancel,progress=None):
-    c.disabled()
-    if not calibration_readable(c):raise ValueError('No verified committed native calibration table')
+    if cancel.is_set():raise ValueError("Calibration read cancelled")
+    problem=calibration_read_problem(c)
+    if problem:raise ValueError(problem)
     out=[]
     for i in range(200):
-        if cancel.is_set():raise ValueError('Calibration read cancelled')
-        v=c.exchange(0xab,[i>>8,i&255],4)
-        if not 0<=v<16384:raise IOError('Invalid native knot')
+        if cancel.is_set():raise ValueError("Calibration read cancelled")
+        try:v=c.exchange(0xab,[i>>8,i&255],4)
+        except IOError as exc:raise IOError("Calibration knot {}/200: {}".format(i+1,exc)) from exc
+        if not 0<=v<16384:raise ValueError("Controller rejected calibration knot {}/200 (0x{:08X}); verify calibration validity and matching firmware.".format(i+1,v))
         out.append(v)
         if progress and ((i+1)%10==0):progress("Reading calibration table",i+1,200)
     if cancel.is_set() or not calibration_readable(c):
-        raise ValueError('Calibration changed or became invalid during read; no table exported')
+        raise ValueError("Calibration changed or became invalid during read; no table exported")
     return out
 
 
