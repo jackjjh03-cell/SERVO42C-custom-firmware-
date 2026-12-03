@@ -735,7 +735,18 @@ class NativeDashboard:
         self.disconnect(reopening=True)
         if self.close_pending:self.reopen=True
     def disconnect(self,exit_app=False,reopening=False):
-        if self.close_pending:return
+        if self.close_pending:
+            # X during a queued disconnect/reconnect must still exit.
+            if exit_app:self.exit_app=True;self.reopen=False
+            return
+        # A connection that has only read data can be cancelled without
+        # motor commands or waiting for another full snapshot.
+        if self.cached is None and self.initial_read_only and not self.disable_pending:
+            self.cancel.set();self.poll_cancel.set();self.pending_action=None
+            self.exit_app=exit_app;self.close_pending=True;self.reopen=False
+            self.app.connect_button.configure(text="Closing…",state="disabled")
+            self.app.message.set("Closing serial connection…")
+            return
         # Reconnect retains this page instance and its drafts. Ordinary
         # disconnect/exit destroys it, so require explicit discard.
         if not reopening:
@@ -768,6 +779,8 @@ class NativeDashboard:
             return
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
         self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False
+        self.app.connect_button.configure(text="Closing…",state="disabled")
+        self.app.message.set("Closing serial connection…")
         if stop_first and self.client is not None and not disabling:
             self.disable_pending=True
             self.app.message.set("Disabling output before disconnect. Independent stop remains available.")
@@ -848,6 +861,7 @@ class NativeDashboard:
                     if not close_anyway:
                         self.close_pending=False;self.exit_app=False;self.reopen=False
                         self.app.message.set("Shutdown not confirmed; disconnect cancelled. Use independent stop and retry Disable.")
+                        self.app.connect_button.configure(text="Reconnect",state="normal")
                         self.controls();return
                     self.app.message.set("Closing serial connection after operator-confirmed power removal; motor shutdown not verified.")
                     self.disable_pending=False
@@ -901,6 +915,15 @@ class NativeDashboard:
             self.schedule("poll",poll)
     def finish(self):
         a=self.app
+        # The serial close has completed on the worker. Exit directly;
+        # rebuilding the disconnected dashboard is unnecessary on exit and
+        # can run widget callbacks after their native controls are destroyed.
+        if self.exit_app:
+            try:a.save_ui_preferences()
+            except (OSError,ValueError,tk.TclError):pass
+            finally:
+                a.native=None;a.closing=True
+            return
         try:a.save_ui_preferences()
         except OSError as exc:a.message.set("Preferences not saved: "+str(exc))
         a.graph.unbind("<Motion>");a.graph.unbind("<Leave>")
@@ -914,7 +937,6 @@ class NativeDashboard:
         if self.initial_connection_error:
             a.port.set("");a.message.set(self.initial_connection_error)
         else:a.message.set("Disconnected; motor state not inferred.")
-        if self.exit_app:a.close()
     def graph(self):
         a=self.app
         history=self.frozen if a.graph_paused.get() else list(self.history)
