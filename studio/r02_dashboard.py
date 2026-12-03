@@ -84,7 +84,7 @@ class SnapshotCancelled(RuntimeError):
     pass
 
 
-def read_snapshot(client,full=False,cancel=None):
+def read_snapshot(client,full=False,cancel=None,settings_cache=None):
     def check():
         if cancel is not None and cancel.is_set():
             raise SnapshotCancelled("Telemetry cancelled for Disable")
@@ -120,6 +120,9 @@ def read_snapshot(client,full=False,cancel=None):
         except (IOError,ValueError):client.tuning_capable=False
     fields=range(len(FIELDS)) if full else LIVE_FIELDS
     data={};pulse_stamp=None
+    # Only slowly changing presentation values may be reused. Admission,
+    # calibration, motion state, direction and encoder fields remain live.
+    cached_fields=(4,13) if not full and settings_cache is not None else ()
     for i in fields:
         if i in OPTIONAL_FIELDS or i in ENCODER_FIELDS:continue
         data[i]=query(i)
@@ -153,6 +156,8 @@ def read_snapshot(client,full=False,cancel=None):
     if invalid:raise IOError("Invalid R02 readback: "+", ".join("{}={}".format(k,v) for k,v in invalid.items()))
     for i in fields:
         if i not in OPTIONAL_FIELDS:continue
+        if i in cached_fields and settings_cache.get(i) is not None:
+            data[i]=settings_cache[i];continue
         try:
             if i==28:
                 before=time.monotonic();data[i]=query(i);pulse_stamp=(before+time.monotonic())/2
@@ -259,7 +264,7 @@ class NativeDashboard:
         self.client=None;self.future=None;self.kind=None
         self.live=None;self.cached=None;self.full={};self.last_error=""
         self.disable_pending=False;self.close_pending=False;self.reopen=False;self.exit_app=False;self.close_hold_pending=False
-        self.next_poll=0;self.failures=0;self.initial_read_only=True;self.initial_connection_error=None
+        self.next_poll=0;self.failures=0;self.initial_read_only=True;self.initial_connection_error=None;self.settings_poll_at=0
         self.previous=None;self.position=None;self.speed=None
         self.history=deque(maxlen=6000);self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
@@ -320,7 +325,7 @@ class NativeDashboard:
         self.recovery_attempted=False;self.enable_confirmed=False;self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False;self.cancel.clear()
         self.timing.clear()
         self.pages.planner.clear_confirmed_timing()
-        self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None # Never transfer previous-session readings.
+        self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None;self.settings_poll_at=0 # Never transfer previous-session readings.
         a.message.set("Reading controller settings — no writes or motion.")
         def work():
             self.client=self.opener(self.device)
@@ -821,7 +826,9 @@ class NativeDashboard:
         # Schedule from completed rendering, not its start. Otherwise a
         # slow Tk redraw can consume the entire inter-poll window and
         # immediately queue a new worker before the UI can process clicks.
-        self.next_poll=time.monotonic()+.1
+        # Keep an idle gap proportional to measured wire throughput. Never
+        # shorten the client's per-request receive-turnaround guard.
+        self.next_poll=time.monotonic()+(.035 if getattr(self.client,"port",None) is not None and getattr(self.client.port,"baudrate",0)>=57600 else .1)
     def unknown(self,exc):
         # Explicitly mark a failed acquisition. Even a brief serial failure
         # must break the plotted line; it must not become a fictitious ramp
@@ -1077,9 +1084,12 @@ class NativeDashboard:
         if time.monotonic()>=self.next_poll and self.failures<3:
             velocity=self.velocity
             self.cancel.clear();self.poll_cancel.clear()
+            refresh_settings=time.monotonic()>=self.settings_poll_at
+            settings_cache=None if refresh_settings or velocity is not None else dict(self.full)
+            if refresh_settings:self.settings_poll_at=time.monotonic()+1.0
             def poll():
                 if velocity is not None:native.renew(self.client,*velocity,self.cancel)
-                return read_snapshot(self.client,full=self.cal_busy or self.first,cancel=self.poll_cancel)
+                return read_snapshot(self.client,full=self.cal_busy or self.first,cancel=self.poll_cancel,settings_cache=settings_cache)
             self.schedule("poll",poll)
     def finish(self):
         a=self.app
