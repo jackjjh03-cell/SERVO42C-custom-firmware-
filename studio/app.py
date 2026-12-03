@@ -2,6 +2,7 @@
 import csv
 import struct
 import time
+import traceback
 import tkinter as tk
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -69,6 +70,9 @@ class Studio:
         self.cancel_trial = Event()
         self.cancel_calibration = Event()
         self.closing = False
+        self.ui_error_path=self.preferences_path.with_name('studio-error.log')
+        self.last_connection_error=''
+        root.report_callback_exception=self.log_ui_exception
         self.snapshot = None
         self.history = deque(maxlen=1200)
         self.config_vars = []
@@ -132,6 +136,7 @@ class Studio:
         self.disconnect_button=ttk.Button(connection_bar,text="Disconnect",command=self.disconnect)
         self.disconnect_button.pack(side="left",padx=4)
         ttk.Label(connection_bar,textvariable=self.connection_text).pack(side="left",padx=10)
+        ttk.Button(connection_bar,text="Copy connection error",command=self.copy_connection_error).pack(side="left",padx=4)
         ttk.Button(connection_bar,text="Disable output",command=self.disable,style="Stop.TButton").pack(side="right")
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
         footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
@@ -1485,9 +1490,29 @@ class Studio:
             self.message.set("Settings saved (generation {}). Calibration does not require reboot. Confirm reference before enabling (older builds require reboot).".format(generation))
         self.submit(write,done)
 
+    def log_ui_exception(self,kind,value,tb):
+        detail="".join(traceback.format_exception(kind,value,tb))
+        self.last_connection_error=detail
+        try:
+            self.ui_error_path.parent.mkdir(parents=True,exist_ok=True)
+            self.ui_error_path.write_text(detail,encoding="utf-8")
+        except OSError:pass
+        self.message.set("Studio interface error: "+str(value)+". Use Copy connection error.")
+    def copy_connection_error(self):
+        details=self.last_connection_error or "No connection error recorded."
+        self.root.clipboard_clear();self.root.clipboard_append(details)
+        self.message.set("Connection error copied.")
     def pump(self):
         if self.native is not None:
-            self.native.pump();self.root.after(50,self.pump);return
+            # A Tk rendering exception must not permanently stop dispatching
+            # serial completions, including queued Disable and window close.
+            try:
+                self.native.pump()
+            except Exception as exc:
+                self.log_ui_exception(type(exc),exc,exc.__traceback__)
+            finally:
+                self.root.after(50,self.pump)
+            return
         if self.future is not None and self.future.done():
             failed = False
             future, done, quiet = self.future, self.done, self.quiet
