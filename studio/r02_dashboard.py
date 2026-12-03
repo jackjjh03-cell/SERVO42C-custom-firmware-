@@ -165,8 +165,18 @@ def read_snapshot(client,full=False,cancel=None):
                 display_origin=exchange(0x8d,[0xe5],4)
                 if exchange(0x8d,[0xe4],4)!=status:display_origin=None
         except (IOError,ValueError) as exc:warnings.append("Display reference: "+str(exc))
+    raw_encoder=None
+    if ext and (full or getattr(client,"raw_encoder_capable",None) is not False):
+        try:
+            encoded=exchange(0x8d,[0xe3],4)
+            if 0x10000<=encoded<=0x14000:
+                client.raw_encoder_capable=True
+                if encoded>0x10000 and not data.get(34):raw_encoder=encoded-0x10001
+            elif encoded in (0,0xffffffff) and not getattr(client,"raw_encoder_capable",False):client.raw_encoder_capable=False
+            else:raise IOError("Invalid raw encoder diagnostic")
+        except (IOError,ValueError) as exc:warnings.append("Raw encoder: "+str(exc))
     check()
-    return {"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable}
+    return {"raw_encoder":raw_encoder,"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable}
 
 
 def confirm_shutdown(client,result):
@@ -383,7 +393,7 @@ class NativeDashboard:
     def run_action(self,kind,fn,full):
         self.cancel.clear()
         if kind not in ("manual-read","Diagnostic read","Read settings") and not kind.startswith("Capture "):self.initial_read_only=False
-        if kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial"):self.auto_stop_sent=False
+        if kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial","Performance test"):self.auto_stop_sent=False
         def work():
             if self.cancel.is_set():raise SnapshotCancelled("Action cancelled before transmission")
             value=fn(self.client)
@@ -709,7 +719,8 @@ class NativeDashboard:
         # Position is absolute native feedback; a host target exists only
         # for an explicitly accepted absolute command and local reference.
         target=None if self.origin is None or self.target is None else self.origin+self.target
-        self.history.append((stamp-self.start_time,self.position,raw(27) if self.position is not None else None,
+        chart_position=self.position if not result.get("display_origin_capable") or self.origin is not None else None
+        self.history.append((stamp-self.start_time,chart_position,raw(27) if self.position is not None else None,
                              self.speed,raw(32),raw(42),raw(43),data.get(44),target))
         a.encoder_dial.delete("all")
         a.encoder_dial.create_oval(7,7,71,71,outline="#718198",width=2)
@@ -1023,7 +1034,7 @@ class NativeDashboard:
         lines=["OpenSERVO42C Studio", "Local firmware package build: "+package_build_info(), "Controller protocol: "+str(getattr(self.client,"interface","not identified"))+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / "+str(getattr(getattr(self.client,"port",None),"baudrate","unknown"))+" baud / address "+format(getattr(self.client,"address",0xe0),"02X"),"Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
         lines.extend(FIELDS[i]+": "+show(i,v) for i,v in sorted(self.full.items()))
         if self.cached:
-            lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"])))
+            lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"]),"Raw encoder (cached 14-bit): "+str(self.cached.get("raw_encoder")),"Display origin (low 32 bits): "+str(self.cached.get("display_origin"))))
         if hasattr(self.pages,"current_reference"):
             lines.extend(("", "Last explicit electrical reference capture (may be stale):",self.pages.current_reference.get()))
         if self.client is not None and hasattr(self.client,"traffic_text"):
