@@ -51,12 +51,12 @@ static int32_t bounded_pair(uint32_t offset){
 }
 /* Display origin only. The native calibrated accumulator and all motor
  * coordinates remain untouched. Capture after a fresh foreground sample. */
-static uint32_t display_origin;
+volatile uint32_t studio_display_origin;
 volatile uint8_t studio_display_origin_ready;
 __attribute__((used,noinline)) void studio_display_position_sample(void){
     if(!studio_display_origin_ready && LIVE->control_mode &&
        RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) && !RAM8(WORK_RAM(WS_ENCODER_STATUS))){
-        display_origin=RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW));
+        studio_display_origin=RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW));
         studio_display_origin_ready=1;
     }
 }
@@ -81,7 +81,7 @@ void render_telemetry(void){
         char *p=rows[0];while(*p)p++;
         copy_literal(p,TEXT_ADDR(RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE))?"ON":"OFF"));
         if(studio_display_origin_ready && LIVE->control_mode && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) && !RAM8(WORK_RAM(WS_ENCODER_STATUS)))
-            display_number(rows[1],"P ",angle_tenths((int32_t)(RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW))-display_origin)),1);
+            display_number(rows[1],"P ",angle_tenths((int32_t)(RAM32(WORK_RAM(WS_ENCODER_ACCUMULATOR_LOW))-studio_display_origin)),1);
         else copy_literal(rows[1],TEXT_ADDR("P --"));
         rpm_line(rows[2]);
     }else{
@@ -104,6 +104,27 @@ void render_telemetry(void){
         """    extern volatile uint8_t studio_display_origin_ready;
     if(v && studio_cal_state!=3)studio_display_origin_ready=0;
     if(v && (RAM32(0x4000580cu)&1u))factory_resume_control();""")
+    # Expose the display-only origin over the existing diagnostic protocol.
+    # A zero request never changes calibration, PID or flash. The origin is
+    # captured in foreground, not from inside the UART interrupt.
+    replace(root,"factory/src/sysinfo.c","uint32_t sysinfo_read(uint32_t index){",
+        """uint32_t sysinfo_read(uint32_t index){
+    extern volatile uint32_t studio_display_origin;
+    extern volatile uint8_t studio_display_origin_ready;
+    if(index==0xe4u)return studio_display_origin_ready?0x5a455231u:0;
+    if(index==0xe5u)return studio_display_origin;""")
+    replace(root,"factory/src/commands.c","        }else if(v<=3 && studio_inhibit",
+        """        }else if(v==6 && studio_owned && LIVE->control_mode && !MOTION_MODE &&
+                 !magnet_lock && !studio_cal_fault && !studio_storage_fault &&
+                 !studio_trial_active && RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) &&
+                 !RAM8(WORK_RAM(WS_ENCODER_STATUS))){
+            extern volatile uint8_t studio_display_origin_ready;
+            studio_display_origin_ready=0;result=1;
+        }else if(v<=3 && studio_inhibit""")
+    replace(root,"tools/test_sysinfo.py","  assert value==want,(idx,payload.hex(),hex(want))",
+        """  if idx==0xe4:want=0x5a455231 if w.ram[syms['studio_display_origin_ready']-BASE] else 0
+  if idx==0xe5:want=int.from_bytes(w.ram[syms['studio_display_origin']-BASE:syms['studio_display_origin']-BASE+4],'little')
+  assert value==want,(idx,payload.hex(),hex(want))""")
     # The factory main and first-calibration menus already dispatch to
     # factory_calibrate. Keep their exact descriptor tables and callbacks.
     # Display the full nine-letter label and give every 10-glyph row its
@@ -238,6 +259,8 @@ void render_menu_rows(void) {""")
  oled.execute(addr('studio_display_position_sample'))
  oled.execute(addr('render_telemetry'))
  assert screen[-1]==['FOC OFF','P 0.0','RPM --'],screen[-1]
+ oled.r[0]=0xe4;oled.execute(addr('sysinfo_read'));assert oled.r[0]==0x5a455231
+ oled.r[0]=0xe5;oled.execute(addr('sysinfo_read'));assert oled.r[0]==65518
  put(oled.ram,0x638,65518+16384,8)
  oled.execute(addr('studio_display_position_sample'))
  oled.execute(addr('render_telemetry'))
