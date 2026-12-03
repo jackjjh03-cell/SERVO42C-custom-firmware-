@@ -132,9 +132,10 @@ def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False
     intervals=max(4,min(10,int(h/34)))
     labels=axis_labels(lo,hi,intervals)
     # Use actual font metrics rather than a fixed width that clips large counts.
-    import tkinter.font as tkfont
-    font=tkfont.nametofont("TkDefaultFont",root=canvas)
-    left=min(width//2,max(78,max(font.measure(v) for v in labels)+14))
+    # Use the canvas Tcl interpreter directly. Python 3.8 nametofont()
+    # does not accept the root keyword, and a default root is not required.
+    label_width=max(int(canvas.tk.call("font","measure","TkDefaultFont",v)) for v in labels)
+    left=min(width//2,max(78,label_width+14))
     w=width-left-right
     if w<40:return
     end=rows[-1][0];start=end-seconds
