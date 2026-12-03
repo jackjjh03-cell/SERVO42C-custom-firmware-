@@ -13,7 +13,7 @@ from . import preferences, units, r02_native, current_calibration, pid_compariso
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .motion_planner import MotionPlanner
 from .motion_plan import CURVES
-from tools.factory_core.factory_motion import plan_increment
+from tools.factory_core.factory_motion import plan_increment,pulses_per_revolution
 
 class NativePages:
     def __init__(self,session):
@@ -66,15 +66,24 @@ class NativePages:
             if isinstance(child,ttk.Label) and child.cget('text') in ('Hold speed (RPM)','Hold: press and release   Steps: click once'):
                 self.old_labels.append((child,child.cget('text')))
                 child.configure(text='Speed (pulses/tick)' if child.cget('text')=='Hold speed (RPM)' else '')
-        self.jog_kind=tk.StringVar(value="Planned distance")
+        self.increment_unit=tk.StringVar(value="Degrees")
+        self.increment_custom=tk.BooleanVar(value=False)
+        self.increment_preset=tk.StringVar(value="10")
+        self.increment_info=tk.StringVar(value="Waiting for geometry")
         self.jog_distance=tk.StringVar(value="10")
         self.jog_row=ttk.Frame(a.dashboard_motion)
-        ttk.Label(self.jog_row,text="Jog type").pack(side="left")
-        self.jog_picker=ttk.Combobox(self.jog_row,textvariable=self.jog_kind,values=("Timed lease","Planned distance"),state="readonly",width=17)
-        self.jog_picker.pack(side="left",padx=4)
-        self.jog_picker.bind("<<ComboboxSelected>>",lambda _:self.s.controls())
-        self.jog_distance_label=ttk.Label(self.jog_row,text="Distance (deg)")
+        ttk.Label(self.jog_row,text="Increment").pack(side="left")
+        self.jog_picker=ttk.Combobox(self.jog_row,textvariable=self.increment_unit,values=("Degrees","Steps"),state="readonly",width=9)
+        self.jog_picker.pack(side="left",padx=3)
+        self.jog_picker.bind("<<ComboboxSelected>>",lambda _:self.increment_units_changed())
+        self.increment_choices=ttk.Combobox(self.jog_row,textvariable=self.increment_preset,values=("1","5","10","25","45","90","180","360"),state="readonly",width=7)
+        self.increment_choices.pack(side="left",padx=3)
+        self.custom_check=ttk.Checkbutton(self.jog_row,text="Custom",variable=self.increment_custom,command=self.increment_custom_changed)
+        self.custom_check.pack(side="left",padx=3)
+        self.jog_distance_label=ttk.Label(self.jog_row,text="Value")
         self.jog_distance_entry=ttk.Entry(self.jog_row,textvariable=self.jog_distance,width=10)
+        self.increment_details=ttk.Label(self.jog_row,textvariable=self.increment_info)
+        self.increment_details.pack(side="left",padx=4)
         self.planner_button=ttk.Button(session.motion_selector,text="Motion planner",command=self.toggle_planner)
         self.planner_button.pack(side="left",padx=4)
         self.motion_row=ttk.Frame(a.dashboard_motion)
@@ -237,7 +246,7 @@ class NativePages:
         self.planner=MotionPlanner(a.dashboard_motion,self)
         self.planner.frame.pack_forget()
         self.motion_traces=[]
-        for var in (self.speed,self.ramp,self.decel,self.curve,self.jog_distance,self.jog_kind,a.lease,a.torque,a.step_increment):
+        for var in (self.speed,self.ramp,self.decel,self.curve,self.jog_distance,self.increment_preset,a.lease,a.torque,a.step_increment):
             token=var.trace_add("write",lambda *_:self.s.controls())
             self.motion_traces.append((var,token))
         self.update_edit_toolbar()
@@ -417,34 +426,33 @@ class NativePages:
         log.pack(fill="both",expand=True);refresh()
     def native_motion_controls(self,selected,extended,move):
         # Repack only when the movement type changes, not on every poll.
-        planned=selected==4 and extended and self.jog_kind.get()=="Planned distance"
-        finite=selected==2 or planned
-        # Changing the local jog selector never sends a controller command.
+        finite=selected in (2,6)
         idle=bool(self.s.available() and not self.s.hold_active and not (self.s.live and self.s.live["data"].get(25)))
         self.jog_picker.configure(state="readonly" if idle else "disabled")
+        self.increment_choices.configure(state="readonly" if idle and not self.increment_custom.get() else "disabled")
+        self.custom_check.configure(state="normal" if idle else "disabled")
         self.jog_distance_entry.configure(state="normal" if idle else "disabled")
         independent=self.independent_ramps()
-        layout=(selected,extended,planned,independent)
+        layout=(selected,extended,independent)
         shaped=extended and self.curve.get()!="Constant"
         self.decel_picker.configure(values=("Same",)+tuple(str(i) for i in range(13)) if independent else ("Same",),state="readonly" if finite and shaped and idle else "disabled")
-        if getattr(self,"motion_layout",None)==layout:
-            if finite:self.ramp_picker.configure(state="readonly" if shaped else "disabled")
-            return
-        if selected==4 and extended:
+        if selected==2:
             if not self.jog_row.winfo_manager():self.jog_row.pack(fill="x",pady=(0,3),before=self.a.motion_panels[1].master)
-            if planned:
-                self.jog_distance_label.pack(side="left",padx=(8,2))
-                self.jog_distance_entry.pack(side="left",padx=4)
-            else:
-                self.jog_distance_label.pack_forget();self.jog_distance_entry.pack_forget()
+            self.increment_custom_changed(refresh=False)
+            try:
+                angle,count,ppr=self.increment_values()
+                self.increment_info.set("{} pulses | {:.4g}° | {}/rev".format(count,float(angle),ppr))
+            except (ValueError,TypeError,ArithmeticError,KeyError) as exc:self.increment_info.set(str(exc))
         else:self.jog_row.pack_forget()
+        if getattr(self,"motion_layout",None)==layout:
+            if finite:self.ramp_picker.configure(state="readonly" if shaped and idle else "disabled")
+            return
         self.motion_layout=layout
         for widget in (self.speed_label,self.speed_entry,self.motion_label,self.lease_entry,self.torque_label,self.torque_entry,
                        self.curve_label,self.curve_picker,self.ramp_label,self.ramp_picker,self.decel_label,self.decel_picker):widget.pack_forget()
         if finite:
             if not self.motion_row.winfo_manager():self.motion_row.pack(fill="x",pady=(0,5),before=self.a.motion_panels[1].master)
-            if planned:
-                self.speed_label.pack(side="left");self.speed_entry.pack(side="left",padx=4)
+            self.speed_label.pack(side="left");self.speed_entry.pack(side="left",padx=4)
             self.curve_label.pack(side="left");self.curve_picker.pack(side="left",padx=4)
             self.ramp_label.configure(text="Accel (2^n ticks)" if independent else "Ramp (2^n ticks)")
             self.ramp_label.pack(side="left",padx=(8,2));self.ramp_picker.pack(side="left",padx=4)
@@ -457,7 +465,7 @@ class NativePages:
                 self.torque_label.pack(side="left");self.torque_entry.pack(side="left",padx=4)
             else:
                 self.speed_label.pack(side="left");self.speed_entry.pack(side="left",padx=4)
-            if selected in (4,5):
+            if selected==5:
                 self.motion_label.pack(side="left",padx=4);self.lease_entry.pack(side="left",padx=4)
         else:self.motion_row.pack_forget()
     def draw_knots(self):
@@ -653,18 +661,34 @@ class NativePages:
             self.invalidate_trial("Controller configuration or feedback changed")
         if kind=="Review PID gains":
             self.copy_reviewed_gains(result)
-    def planned_jog_values(self):
+    def increment_units_changed(self):
+        steps=self.increment_unit.get()=="Steps"
+        self.increment_choices.configure(values=("1","5","10","25","50","100","200","400") if steps else ("1","5","10","25","45","90","180","360"))
+        self.increment_preset.set("10")
+        self.s.controls()
+    def increment_custom_changed(self,refresh=True):
+        if self.increment_custom.get():
+            if not self.jog_distance_entry.winfo_manager():self.jog_distance_entry.pack(side="left",before=self.increment_details,padx=3)
+        else:self.jog_distance_entry.pack_forget()
+        if refresh:self.s.controls()
+    def increment_values(self):
         from decimal import Decimal,InvalidOperation
-        try:distance=Decimal(self.jog_distance.get())
-        except InvalidOperation:raise ValueError("Enter a planned jog distance in degrees")
-        if not distance.is_finite() or not 0<distance<=360:raise ValueError("Planned jog distance must be greater than zero and at most 360 degrees")
-        # Check quantization against the actual known geometry; reject a
-        # nonzero angle that rounds to zero native pulses before dispatch.
+        try:value=Decimal(self.jog_distance.get() if self.increment_custom.get() else self.increment_preset.get())
+        except InvalidOperation:raise ValueError("Enter a valid increment")
+        if not value.is_finite() or value<=0:raise ValueError("Increment must be positive")
         live=self.s.live
-        if not live or not live.get("verified"):raise ValueError("Read controller geometry before jogging")
+        if not live or not live.get("verified"):raise ValueError("Read controller geometry first")
+        geom,micro=live["data"].get(11),self.s.full.get(3)
+        ppr=pulses_per_revolution(geom,micro)
         speed,_=self.motion_values()
-        plan_increment(distance,live["data"].get(11),self.s.full.get(3),speed)
-        return distance
+        if self.increment_unit.get()=="Steps":
+            if value!=value.to_integral_value() or value>ppr:raise ValueError("Enter 1–{} whole microstep pulses".format(ppr))
+            angle=value*360/Decimal(ppr)
+        else:angle=value
+        _,count=plan_increment(angle,geom,micro,speed)
+        return angle,count,ppr
+    def planned_jog_values(self):
+        return self.increment_values()[0]
     def independent_ramps(self):
         return bool(self.s.live and self.s.live.get("verified") and (self.s.live.get("extension") or {}).get("independent_ramps"))
     def motion_values(self):
@@ -686,15 +710,10 @@ class NativePages:
                 if not 1<=int(self.a.torque.get())<=1000:raise ValueError("Raw torque demand must be 1–1000")
             else:
                 if not 1<=int(self.speed.get())<=127:raise ValueError("Native speed must be 1–127")
-            if selected==4 and self.jog_kind.get()=="Planned distance":
-                self.planned_jog_values()
-            elif selected in (4,5):
+            if selected==2:self.increment_values()
+            elif selected==5:
                 if not 1<=int(self.a.lease.get())<=2000:raise ValueError("Lease must be 1–2000 native ticks")
-            elif selected==2 and self.a.step_increment.get()!="Hold":
-                self.motion_values()
-                geom=self.s.live["data"].get(11)
-                if geom not in (25,50):raise ValueError("Unknown native geometry")
-                if not 1<=int(self.a.step_increment.get())<=geom*8:raise ValueError("Increment exceeds one revolution")
+            elif selected==6:self.motion_values()
         except (ValueError,TypeError,ArithmeticError,KeyError) as exc:return str(exc) or "Invalid motion inputs"
         return ""
     def update_mode_status(self,name):
