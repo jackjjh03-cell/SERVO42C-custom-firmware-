@@ -198,6 +198,14 @@ def position_text(count,unit,lead):
     return "{:,.0f} ct".format(count) if unit=="Counts" else "{:,.3f} {}".format(count*factor,{"Degrees":"°","Revolutions":"rev","Millimeters":"mm","Inches":"in"}[unit])
 
 
+def stall_recovery_ready(result):
+    """Only acknowledge an isolated stall with verified disabled output."""
+    if not result or not result.get("verified") or result.get("warnings") or result.get("storage") or result.get("calibration"):return False
+    d=result.get("data",{});ext=result.get("extension") or {}
+    return (result.get("owner")==1 and result.get("inhibit")==1 and ext.get("gates")==0
+            and ext.get("cal_state") in (0,4) and d.get(26)==1 and d.get(24)==d.get(25)==d.get(31)==d.get(39)==0
+            and d.get(0) in (1,2) and d.get(34)==0 and all(d.get(i)==1 for i in (35,36,37)) and d.get(7)==1)
+
 class NativeDashboard:
     def __init__(self,app,device,opener):
         self.app=app;self.device=device;self.opener=opener
@@ -211,7 +219,7 @@ class NativeDashboard:
         self.timing=TimingObservation()
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
         self.progress_events=SimpleQueue()
-        self.origin=None;self.target=None;self.first=True;self.enable_confirmed=False
+        self.origin=None;self.target=None;self.first=True;self.enable_confirmed=False;self.recovery_attempted=False
         self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False
         self.motion_choice=tk.StringVar(value="Increment")
         self.motion_selector=ttk.Frame(app.dashboard_motion)
@@ -262,7 +270,7 @@ class NativeDashboard:
         a.demand_label.configure(text="Drive demand")
         self.history.clear();self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
-        self.enable_confirmed=False;self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False;self.cancel.clear()
+        self.recovery_attempted=False;self.enable_confirmed=False;self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False;self.cancel.clear()
         self.timing.clear()
         self.pages.planner.clear_confirmed_timing()
         self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None # Never transfer previous-session readings.
@@ -607,6 +615,7 @@ class NativeDashboard:
             a.connect_button.configure(text='Connected',state='disabled')
             a.workspace_status.set("Calibrating: {}/400".format(ext["cal_progress"]))
             a.setup_detail.set('Sweep {}/400; gate bits {}. Disable cancels before commit; independent stop remains essential.'.format(ext['cal_progress'],ext['gates']))
+            self.pages.encoder_info.set("Encoder readings suspended during calibration.")
             self.pages.cal_info.set(a.setup_detail.get());self.pages.cal_progress.set(ext['cal_progress']);self.controls();self.units();self.graph();return
         was_cal=self.cal_busy;self.cal_busy=False
         data=result["data"]
@@ -623,6 +632,7 @@ class NativeDashboard:
             self.timing.end_segment()
         old_geometry=(self.full.get(11),self.full.get(3))
         self.full.update(data);self.live=result;self.cached=result
+        if result.get("verified") and not result.get("warnings") and not data[26]:self.recovery_attempted=False
         if self.kind=="Enable" and result.get("verified") and result["owner"]==1 and not result["inhibit"]:self.enable_confirmed=True
         if old_geometry!=(self.full.get(11),self.full.get(3)) or not result.get("verified") or result.get("warnings") or result["storage"] or result["calibration"] or data[26] or data[34]:
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
@@ -750,6 +760,7 @@ class NativeDashboard:
         self.hold_active=False
         a.setup_detail.set("Use independent stop if necessary. "+str(exc))
         a.telemetry_text.set("No valid current snapshot.")
+        self.pages.encoder_info.set("Encoder feedback unavailable — link unknown.")
         a.workspace_status.set("LINK UNKNOWN")
         a.message.set(connection_hint(str(exc))+" "+str(exc)+" — Copy connection error for details.")
         a.encoder_dial.delete("all");self.units();self.controls();self.graph()
@@ -874,7 +885,7 @@ class NativeDashboard:
                 # An owned active motion or calibration gets one inhibit,
                 # never a retransmitted move or a standalone stop.
                 cached_active=bool(self.live and self.live.get("data",{}).get(25))
-                motion_failed=(kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial") or
+                motion_failed=(kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial","Performance test") or
                                self.velocity is not None or cached_active or (self.cal_busy and self.failures==0))
                 if kind in ("disable","Hold release"):motion_failed=False # release worker already attempted verified Disable
                 if kind=="UART transport":self.sync_transport()
@@ -951,6 +962,17 @@ class NativeDashboard:
             if self.cal_busy or (kind!="manual-read" and (self.live is None or (not self.live.get("verified") and kind not in ("Read settings","Diagnostic read")))):
                 self.app.message.set(kind+" cancelled: controller state changed.");self.controls();return
             self.run_action(kind,fn,full);return
+        if self.pages.stall_recovery.get()=="Clear isolated stall once" and not self.recovery_attempted and stall_recovery_ready(self.live) and self.available():
+            self.recovery_attempted=True
+            def recover(c):
+                # Fresh readback at dispatch; never acknowledge stale faults.
+                result=read_snapshot(c,cancel=self.cancel)
+                if not stall_recovery_ready(result):raise ValueError("Stall recovery conditions changed")
+                c.disabled()
+                if self.cancel.is_set():raise SnapshotCancelled("Stall recovery cancelled")
+                c.acknowledge_stall()
+                c.disabled()
+            self.run_action("Stall recovery",recover,False);return
         if time.monotonic()>=self.next_poll and self.failures<3:
             velocity=self.velocity
             self.cancel.clear();self.poll_cancel.clear()
