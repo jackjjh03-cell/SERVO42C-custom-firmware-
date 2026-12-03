@@ -195,8 +195,8 @@ def main():
         assert not c.writes
         planner.use_native()
         assert a.rate.get()=="5" and pages.ramp.get()=="4" and pages.curve.get()=="S-curve"
-        assert pages.jog_kind.get()=="Planned distance" and float(pages.jog_distance.get())==90
-        assert a.native.motion_choice.get()=="Jog" and not planner.frame.winfo_manager()
+        assert pages.increment_custom.get() and pages.increment_unit.get()=="Degrees" and float(pages.jog_distance.get())==90
+        assert a.native.motion_choice.get()=="Increment" and not planner.frame.winfo_manager()
         assert not c.writes
         planner.kind.set("Design preview");planner.refresh()
         assert planner.result["kind"]=="design"
@@ -217,8 +217,8 @@ def main():
         assert not c.writes
         # Keep the applied graph parameters unchanged through actual jog dispatch.
         pages.navigate("Dashboard");root.update()
-        a.mode_choice.set('UART');a.native.motion_choice.set('Position');a.choose_mode();root.update()
-        assert a.increment_row.winfo_manager() and a.native.pages.curve_picker.winfo_manager()
+        a.mode_choice.set('UART');a.native.motion_choice.set('Increment');a.choose_mode();root.update()
+        assert pages.jog_row.winfo_manager() and a.native.pages.curve_picker.winfo_manager()
         a.native.pages.navigate("Response trace");root.update()
         assert a.native.pages.trace_canvas.winfo_ismapped()
         assert a.display_unit is a.motion_unit
@@ -235,7 +235,7 @@ def main():
         assert "min" in a.native.pages.trace_stats.get()
         assert a.native.pages.trace_canvas.trace_view is not None
         a.native.pages.navigate("Dashboard")
-        a.native.motion_choice.set('Jog');a.choose_mode();root.update()
+        a.native.motion_choice.set('Increment');a.choose_mode();root.update()
         assert pages.jog_row.winfo_manager() and pages.jog_distance_entry.winfo_manager() and pages.curve_picker.winfo_manager()
         assert a.dashboard_enable.cget("text")=="Hold motor"
         a.dashboard_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
@@ -288,7 +288,7 @@ def main():
         c.query=interrupted
         wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         c.query=read
-        assert a.native.motion_choice.get()=="Jog", "Transient link loss discarded selected Jog mode"
+        assert a.native.motion_choice.get()=="Increment", "Transient link loss discarded selected Jog mode"
         assert c.events.count("disable")==stops+1 and c.writes==before
         assert not c.motion and not c.gates
         a.dashboard_enable.invoke();wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
@@ -298,7 +298,7 @@ def main():
         c.query=lambda i:(_ for _ in ()).throw(IOError("finite optional timeout")) if i==42 else read(i)
         wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         c.query=read
-        assert a.native.motion_choice.get()=="Jog", "Partial telemetry discarded selected Jog mode"
+        assert a.native.motion_choice.get()=="Increment", "Partial telemetry discarded selected Jog mode"
         assert c.events.count("disable")==stops+1 and not c.motion and not c.gates
         assert a.dashboard_enable.cget("text")=="Hold motor" and not c.gates
         assert str(a.dashboard_forward.cget("state"))=="disabled"
@@ -317,7 +317,7 @@ def main():
         # Exercise the real absolute-position path using a fresh read and
         # the existing native packet encoder. At +45 degrees, +90 degrees
         # needs another +45 degrees / 400 pulses for this geometry.
-        a.native.motion_choice.set("Position");a.choose_mode();root.update()
+        a.native.motion_choice.set("Absolute");a.choose_mode();root.update()
         a.motion_unit.set("Degrees");a.position.set("90");a.rate.set("3")
         a.native.absolute_move()
         wait(lambda:a.native.kind=="Move" and a.native.future is None)
@@ -327,13 +327,13 @@ def main():
         before=list(c.writes);a.position.set("45");a.native.absolute_move()
         wait(lambda:a.native.kind=="Move" and a.native.future is None)
         assert c.writes==before and a.native.target==8192
-        a.native.motion_choice.set("Jog");a.choose_mode();root.update()
+        a.native.motion_choice.set("Velocity (continuous rotation)");a.choose_mode();root.update()
         a.native.disable()
         wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
         c.encoder_sample=old_encoder
-        pages.jog_kind.set("Timed lease");a.rate.set("1");a.choose_mode();root.update()
+        a.rate.set("1");a.choose_mode();root.update()
         assert not a.increment_row.winfo_manager() and not a.native.pages.curve_picker.winfo_manager()
-        assert a.native.pages.speed_entry.winfo_manager() and a.native.pages.lease_entry.winfo_manager()
+        assert a.native.pages.speed_entry.winfo_manager() and not a.native.pages.lease_entry.winfo_manager()
         assert [a.native.pages.editor_tabs[t] for t in a.native.pages.setup_tabs.tabs()]==['System','OPEN','FOC','UART']
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
@@ -364,7 +364,7 @@ def main():
         assert c.gates==3 and not c.inhibited and c.motion==0
         # Press/release a jog repeatedly, including a release before
         # an in-flight start finishes. Renewal must cease after release.
-        a.native.motion_choice.set("Position");a.step_increment.set("Hold");a.choose_mode()
+        a.native.motion_choice.set("Hold-to-jog");a.choose_mode()
         for direction in (1,-1):
             assert a.native.hold_press(direction)=="break"
             wait(lambda:a.native.velocity is not None and a.native.future is None)
@@ -388,7 +388,7 @@ def main():
         assert c.events[-1]=='disable'
         # Disconnect during active motion: shutdown must be verified before
         # serial close; a failed shutdown must not silently drop the link.
-        a.native.pages.navigate('Dashboard');a.mode_choice.set('UART');a.native.motion_choice.set('Jog');a.choose_mode()
+        a.native.pages.navigate('Dashboard');a.mode_choice.set('UART');a.native.motion_choice.set('Velocity (continuous rotation)');a.choose_mode()
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
         a.native.move_steps(1);wait(lambda:c.motion==1 and a.native.future is None)
         c.fail_stop=True
