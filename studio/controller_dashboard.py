@@ -803,7 +803,7 @@ class NativeDashboard:
         previous_mode=self.cached["data"][0] if self.cached else None
         previous_drive=self.cached["data"][24] if self.cached else None
         previous_owner=self.cached.get("owner") if self.cached else None
-        previously_moving=bool(self.velocity is not None or (self.cached and self.cached["data"].get(25)))
+        previously_moving=bool(self.kind=="poll" and (self.velocity is not None or (self.cached and self.cached["data"].get(25))))
         changed=previous_mode is not None and previous_mode!=data[0]
         drive_changed=previous_drive is not None and previous_drive!=data[24]
         if drive_changed:
@@ -842,7 +842,8 @@ class NativeDashboard:
         active=data[0]==2 and bool(data[25]) and owned
         if result.get("verified") and not data[25] and not result.get("warnings"):
             self.auto_stop_sent=False
-        if (self.velocity is not None or active or (owned and previously_moving)) and (direction_changed or not result.get("verified") or result.get("warnings") or
+        shutdown_confirmed=(result.get("verified") and result.get("inhibit")==1 and not data[24] and not data[25] and (result.get("extension") or {}).get("gates")==0)
+        if (self.velocity is not None or active or (owned and previously_moving and not shutdown_confirmed)) and (direction_changed or not result.get("verified") or result.get("warnings") or
                 not result.get("extension") or result["extension"]["gates"]!=3 or
                 data[26] or data[34] or result["storage"] or result["calibration"]):
             self.request_motion_inhibit()
