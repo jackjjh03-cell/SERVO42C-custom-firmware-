@@ -29,6 +29,28 @@ class R02Tests(unittest.TestCase):
         self.assertTrue(all(kind in ("query","read") for kind,_ in c.requests))
         c.mode=0
         self.assertIsNone(read_snapshot(c)["sample"])
+    def test_direction_required_in_full_and_poll_snapshots(self):
+        from studio.r02_dashboard import FLAG_FIELDS,LIVE_FIELDS,OPTIONAL_FIELDS
+        self.assertFalse(set(FLAG_FIELDS).intersection(OPTIONAL_FIELDS))
+        self.assertTrue(set(FLAG_FIELDS).issubset(LIVE_FIELDS))
+        for full in (True,False):
+            for direction in (0,1):
+                c=Fake();query=c.query
+                c.query=lambda i:direction if i==5 else query(i)
+                self.assertEqual(read_snapshot(c,full)["data"][5],direction)
+            c=Fake();query=c.query
+            c.query=lambda i:2 if i==5 else query(i)
+            with self.assertRaisesRegex(IOError,"[Dd]ir"):
+                read_snapshot(c,full)
+            c=Fake();query=c.query
+            c.query=lambda i:(_ for _ in ()).throw(IOError("direction timeout")) if i==5 else query(i)
+            with self.assertRaisesRegex(IOError,"direction timeout"):
+                read_snapshot(c,full)
+    def test_direction_change_during_poll_rejected(self):
+        c=Fake();query=c.query;directions=iter((0,1))
+        c.query=lambda i:next(directions) if i==5 else query(i)
+        with self.assertRaisesRegex(IOError,"direction changed"):
+            read_snapshot(c)
     def test_poll_cancel_abandons_remaining_fields(self):
         c=Fake();cancel=Event();query=c.query
         def interrupt(i):
