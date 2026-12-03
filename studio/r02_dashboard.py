@@ -299,7 +299,8 @@ class NativeDashboard:
         mode=MODE_LABELS.index(self.app.mode_choice.get()) if self.app.mode_choice.get() in MODE_LABELS else 1
         return mode if mode<2 else 2+MOTION_LABELS.index(self.motion_choice.get())
     def direction_factor(self):
-        return -1 if self.live and self.live.get("direction_capable") and self.live["data"].get(5)==1 else 1
+        snapshot=self.live or self.cached
+        return -1 if snapshot and snapshot.get("direction_capable") and snapshot["data"].get(5)==1 else 1
     def direction_labels(self):
         native=self.pages.native_positive.get()
         if native not in ("CW","CCW"):return ("− Negative","+ Positive")
@@ -484,7 +485,7 @@ class NativeDashboard:
         if not live or not live.get("verified") or not self.available() or self.cal_busy or self.position is None:return False
         d=live["data"]
         if d[0] not in (1,2) or d[25] or d[26] or d[34] or not all(d[i]==1 for i in (35,36,37)) or live["calibration"] or live["storage"]:return False
-        if live["inhibit"] and not d[24]:return True
+        if live["inhibit"] and not d[24]:return not live.get("display_origin_capable") or live["owner"]==1
         return bool(live.get("display_origin_capable") and live["owner"]==1 and d[0]==2 and d[24]==1 and self.speed is not None and abs(self.speed)<64)
     def zero(self):
         if self.live and self.live.get("display_origin_capable"):
@@ -679,7 +680,7 @@ class NativeDashboard:
         active=data[0]==2 and bool(data[25]) and owned
         if result.get("verified") and not data[25] and not result.get("warnings"):
             self.auto_stop_sent=False
-        if (self.velocity is not None or active) and (not result.get("verified") or result.get("warnings") or
+        if (self.velocity is not None or active) and (direction_changed or not result.get("verified") or result.get("warnings") or
                 not result.get("extension") or result["extension"]["gates"]!=3 or
                 data[26] or data[34] or result["storage"] or result["calibration"]):
             self.request_motion_inhibit()
@@ -740,7 +741,10 @@ class NativeDashboard:
                     if self.origin!=shared_origin or self.kind=="Set zero":
                         self.origin=shared_origin;self.target=None
                         self.history.clear();self.frozen=[];a.graph_paused.set(False)
-                else:self.origin=self.target=None
+                else:
+                    if self.origin is not None:
+                        self.history.clear();self.frozen=[];a.graph_paused.set(False)
+                    self.origin=self.target=None
             if self.previous is not None and self.previous[2]==data[0]:
                 dt=stamp-self.previous[0]
                 if 0<dt<4:self.speed=signed_delta48(raw,self.previous[1])/dt
