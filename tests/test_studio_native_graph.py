@@ -42,6 +42,21 @@ class NativeGraphTests(unittest.TestCase):
         # the displayed numerical value and resolution, not that formatting.
         for i,label in enumerate(labels):
             self.assertAlmostEqual(float(label.replace(",","")),1000000.005-i*.001,places=6)
+    def test_renderer_uses_compatible_tcl_font_measurement(self):
+        # Exercise the populated graph path, not just series conversion.
+        # This works without a display and rejects newer Tk-only APIs.
+        from unittest.mock import Mock, patch
+        canvas=Mock()
+        canvas.winfo_width.return_value=600
+        canvas.winfo_height.return_value=250
+        canvas.tk.call.side_effect=lambda command,subcommand,font,value:len(value)*8
+        canvas.bbox.return_value=(0,0,60,14)
+        rows,series,label=graph.window([row(0,0),row(1,100)],10,"Position","Degrees")
+        with patch("tkinter.font.nametofont",side_effect=TypeError("Python 3.8 font API")):
+            graph.draw(canvas,rows,series,label,10)
+        self.assertIsNotNone(canvas.trace_view)
+        self.assertTrue(canvas.tk.call.called)
+        self.assertTrue(canvas.create_line.called)
     def test_no_invented_load(self):
         self.assertNotIn("Load",graph.VIEWS)
         with self.assertRaises(ValueError):graph.window([row(0)],10,"Load")
