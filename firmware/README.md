@@ -4,8 +4,8 @@ The firmware is intended for the original MKS SERVO42C with an HC32L130F8UA micr
 
 ## Downloads
 
-- [Application HEX](application/OpenSERVO42C-application.hex)
-- [Build manifest and checksums](application/BUILD.json)
+- [Application HEX](OpenSERVO42C-application.hex)
+- [Build manifest and checksums](BUILD.json)
 - [Matching firmware and Studio packages](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml)
 
 Use the firmware and Studio from the same successful build. The manifest identifies the exact source revision, image checksums and memory usage.
@@ -30,13 +30,13 @@ Reference: [HC32L13x datasheet, pages 28 and 37](https://unirec.ru/upload/datash
 
 UART communication remains available for configuration and monitoring in all three modes. The OLED provides local mode selection, calibration, UART baud/address and enable settings. Initial calibration may need to be completed onboard before the serial interface becomes available.
 
-Supported baud rates: 9600, 19200, 25000, 38400, 57600 and 115200. Addresses range from E0 to E9. A stored baud value of zero defaults to 115200.
+Supported baud rates: 9600, 19200, 25000, 38400, 57600 and 115200. Addresses range from E0 to E9. A stored baud value of zero defaults to 115200. The local UartBaud Disable selection turns communication off for the current session without changing the stored baud rate or releasing stationary motor hold. Select a baud rate to resume communication. Local UART disable is blocked during commanded UART motion.
 
 ## Motor control and motion profiles
 
 UART position movements use the factory motor-control path with constant-speed, trapezoidal or S-curve pulse scheduling. Acceleration and deceleration can be configured independently with the matching Studio package.
 
-A normal stop of Studio-controlled incremental, absolute, velocity or hold-to-jog movement stops pulse progression and leaves the position loop active. Disable, experimental torque shutdown, lease expiration and protective faults use the output shutdown path instead. Studio verifies the resulting controller state before admitting another movement.
+A normal stop of Studio-controlled incremental, absolute, velocity or hold-to-jog movement stops pulse progression and leaves the position loop active. Disable, experimental torque shutdown, lease expiration and protective faults use the output shutdown path instead. Studio verifies the resulting controller state before admitting another movement. With EN configured as Hold, Studio can leave a verified stationary UART motor energized when disconnecting or closing. Active movement and explicit Disable retain their separate shutdown paths.
 
 The controller stores one native settings record; separate mode profiles are managed by Studio on the PC. Position-loop gains use the factory Q9 format. Current-loop gain, PWM limit and OPEN Ma are separate settings. Electrical feedback and raw torque demand are not calibrated amperes or N·m. Software travel limits are not enabled.
 
@@ -45,6 +45,10 @@ The controller stores one native settings record; separate mode profiles are man
 The OLED and Studio share a volatile position reference, initialized after valid startup feedback and successful calibration. The manual zero command changes only the display reference. Pd and Ed indicate position and following error in degrees. The display-reference offset uses signed 32-bit encoder counts (approximately ±32,768 revolutions); native multi-turn readback remains 48-bit. Direction reversal changes display coordinates, not the retained factory control equations.
 
 Raw encoder diagnostics expose the last valid sample already acquired by the control path, without initiating additional SPI reads.
+
+## Calibration archives
+
+Studio can restore a checked archive for the same motor, controller, encoder and magnet alignment with matching geometry and compatible firmware. Output must remain inhibited. The controller stages all 200 knots in RAM, validates the complete sequence and regenerates the original lookup table after explicit commit. Studio verifies the staged records before commit and reads the committed records back afterward. Keep a separate backup. A cancelled transfer before commit leaves the stored calibration unchanged; interrupted flash programming may invalidate calibration and require an onboard sweep. Do not remove power during programming.
 
 ## Flash layout
 

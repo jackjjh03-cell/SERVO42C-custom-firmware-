@@ -11,7 +11,8 @@ OpenSERVO42C is custom firmware and a desktop application for the MKS SERVO42C c
 - PC-based motion planning and reusable motion presets.
 - Separate motor settings and named profiles for OPEN, FOC and UART, with automatic ownership and verified output inhibition when applying a mode.
 - Quick and thorough automatic PID tuning with response comparisons and manual gain adjustment.
-- Onboard and PC-controlled encoder calibration, synchronized position zero and live raw/calibrated encoder readings.
+- Onboard and PC-controlled encoder calibration, validated same-assembly calibration backup and restore, synchronized position zero and live raw/calibrated encoder readings.
+- Stationary EN Hold retained on confirmed serial disconnect; local UART Disable does not release an idle motor.
 - Performance testing with the existing PID gains, shared motor controls and optional stall acknowledgement.
 - Live graph overview, resizable graph windows, adjustable scaling, electrical feedback, CSV export and diagnostic reports.
 
@@ -23,11 +24,11 @@ The firmware is designed for the original SERVO42C with the HC32L130F8UA microco
 
 | File | Description |
 | --- | --- |
-| [Firmware HEX](firmware/application/OpenSERVO42C-application.hex) | Application image for the controller |
-| [Build information](firmware/application/BUILD.json) | Source revision, SHA-256 checksums and memory usage |
+| [Firmware HEX](firmware/OpenSERVO42C-application.hex) | Application image for the controller |
+| [Build information](firmware/BUILD.json) | Source revision, SHA-256 checksums and memory usage |
 | [Firmware and Studio packages](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) | Matching firmware, Studio and build files |
 
-Open the latest successful workflow and download its matched development package from the Artifacts section. GitHub may require you to sign in to download an artifact.
+Open the latest successful workflow and download its matching firmware and Studio package from the Artifacts section. The HEX and manifest are also directly in the firmware folder. GitHub may require you to sign in to download an artifact.
 
 ## Getting started
 
@@ -40,7 +41,7 @@ Open the latest successful workflow and download its matched development package
 
 The serial port is selected manually each time Studio starts.
 
-Start with an unloaded, secured motor and an independent means of cutting motor power. Connecting Studio does not enable the motor.
+Start with an unloaded, secured motor and an independent means of cutting motor power. Connecting Studio does not enable the motor. The current firmware is experimental; automated build and model verification do not replace testing on the physical controller.
 
 ## Documentation
 

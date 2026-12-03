@@ -17,17 +17,17 @@ The workflow:
 1. Reconstructs and checks the original application against the factory assembly reference.
 2. Builds the reference implementation.
 3. Applies the Studio interface, motion scheduler, calibration and OLED changes to the pinned source.
-4. Applies the firmware memory optimizations and UART extensions.
+4. Applies the firmware memory optimizations, UART extensions and calibration archive restoration.
 5. Builds the application using boundary link-time optimization.
 6. Checks the factory source changes, application layout, UART handling, settings persistence, calibration, motion and output protection.
 7. Compares the compiled current and position interrupt routines with the stock reference.
 8. Runs the Studio regression tests on Linux and Windows.
 
-The sine lookup table is stored as packed two-bit second differences for one quarter of the waveform and expanded into RAM at startup. The reconstructed table retains every original value. Memory reports are included in the build output.
+The sine lookup table is stored as packed two-bit second differences for one quarter of the waveform and expanded into RAM at startup. The reconstructed table retains every original value. The compact settings transfer preserves the original record fields, access widths and reserved bytes. This makes space for validated calibration staging and commitment without changing the application boundary. Memory reports are included in the build output; consult BUILD.json for the current remaining space.
 
 ## Build outputs
 
-The application HEX and build manifest are published in [firmware/application](../../firmware/application/) when the verification workflow succeeds.
+The application HEX and build manifest are published in [firmware](../../firmware/) when the verification workflow succeeds.
 
 The Actions artifacts contain the matching firmware and Studio package, generated source archive, linker map, build report and factory-control comparison logs. The manifest identifies the original source revision, integration commit, application checksum, HEX checksum and memory usage.
 

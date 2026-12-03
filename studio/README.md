@@ -69,7 +69,9 @@ There are two different ways to stop a UART movement:
 | Stop motion | Stops incremental, absolute, hold-to-jog or continuous UART movement and retains position hold when verified healthy |
 | Disable | Removes motor output |
 
-A normal stop lets you move again without re-enabling the motor. Experimental raw torque is stopped by inhibiting output instead of assuming a safe hold reference. Stop motion does not interrupt an external STEP/DIR source; use Disable or stop that source. If the normal stop cannot be confirmed, Studio requests output shutdown. Communication failures and expired continuous-motion leases also trigger the protective shutdown path. No motion resumes automatically after reconnecting.
+A normal stop lets you move again without re-enabling the motor. Experimental raw torque is stopped by inhibiting output instead of assuming a safe hold reference. Stop motion does not interrupt an external STEP/DIR source; use Disable or stop that source. If the normal stop cannot be confirmed, Studio requests output shutdown. Communication failures during active PC-owned motion and expired continuous-motion leases trigger the protective shutdown path. No motion resumes automatically after reconnecting.
+
+When EN is set to Hold, Disconnect and window close offer to retain a healthy stationary UART hold. Studio checks the stationary state again before closing. If local UART Disable has already made the link unavailable after the last verified stationary Hold state, Studio can close without sending commands after explicit confirmation that the current motor state is unknown. This exception is not available after uncertain movement or a requested Disable. Active motion must still be stopped and shutdown verified.
 
 Support any mechanical load before disabling the motor. Use an independent hardware power cutoff during setup and tuning.
 
@@ -87,7 +89,7 @@ For an increment, choose Degrees or Steps, then select a preset or enter a custo
 
 Finite movements are limited to one revolution per command. Speed is entered in pulses per auxiliary timer tick. Torque duration uses native timer ticks. Invalid movement parameters disable the movement controls until corrected.
 
-With matching firmware, **Set zero** establishes a shared OLED and Studio position reference while inhibited or during a confirmed stationary UART hold. The firmware establishes zero after startup and successful calibration. This does not alter the encoder calibration or motor-control coordinates. Older firmware uses a Studio-local zero instead. Enter absolute targets relative to the displayed zero.
+With matching firmware, **Set zero** establishes a shared OLED and Studio position reference while inhibited or during a confirmed stationary UART hold. The firmware establishes zero after startup and successful calibration. Studio displays actual controller encoder position even before a shared reference is available, and confirms shared zero through controller readback. This does not alter the encoder calibration or motor-control coordinates. Older firmware uses a Studio-local zero instead. Enter absolute targets relative to the displayed zero.
 
 The position display supports degrees, revolutions, millimeters, inches and encoder counts. Travel per revolution is the distance your mechanism moves during one motor revolution, in millimeters. For example, enter 8 for an 8 mm lead screw driven directly by the motor. This field appears when millimeters or inches are selected and is only used to convert display and position-command units.
 
@@ -190,7 +192,7 @@ Custom scaling uses each graph's own units and affects only that graph. Grid spa
 
 Use Freeze to inspect a captured view, Clear to remove the recorded trace, or Export CSV to save the available samples. Clearing the trace does not set the motor position to zero.
 
-Live telemetry polls prioritize responsive feedback and check the controller's status on each cycle. Full settings are read on connection, explicit refresh or configuration changes. Studio reduces the normal inter-poll delay to 100 ms and requests finer Windows timer resolution during the serial session while retaining the required UART receive-turnaround interval. The actual sample rate depends on the serial adapter, controller and host; the graph caption reports measured acquisition cadence, not firmware control-loop frequency.
+Live telemetry polls prioritize responsive feedback and check the controller's status on each cycle. Full settings are read on connection, explicit refresh or configuration changes. Studio uses a 35 ms inter-poll gap at 57600 baud or above and 100 ms at lower rates. Slowly changing OPEN Ma and PWM-limit readouts are refreshed separately, while live motion and protection checks stay in the main acquisition cycle. Studio requests finer Windows timer resolution during the serial session while retaining the required UART receive-turnaround interval. The actual sample rate depends on the serial adapter, controller and host; the graph caption reports measured acquisition cadence, not firmware control-loop frequency.
 
 Display units, graph range, window size and finite profile shape are remembered between sessions. Motion rate and raw demand start at conservative defaults.
 
@@ -208,7 +210,9 @@ This worksheet is a PC-side analysis tool. It does not change the controller's c
 
 For initial calibration, use the controller's onboard Calibrate menu if serial communication is unavailable.
 
-Once connected, the Calibration page can start the sweep, display progress and read the 200 stored records with output disabled or during idle UART hold. Read errors identify the failed condition or record. Save the table as CSV or a checked JSON calibration archive with assembly label and geometry. Inspect a saved archive to validate its structure and checksum. Controller restore is not available in the current firmware; inspecting a file never writes to the controller. Calibration is specific to the exact motor, controller and encoder alignment.
+Once connected, the Calibration page can start the sweep, display progress and read the 200 stored records with output disabled or during idle UART hold. Read errors identify the failed condition or record. Save the table as CSV or a checked JSON calibration archive with assembly label and geometry. Inspect a saved archive to validate its structure and checksum. Inspecting a file never writes to the controller. Calibration is specific to the exact motor, controller and encoder alignment.
+
+To restore an archive, disable output, click **Inspect saved file**, select the JSON archive and check its assembly label and geometry. Click **Restore selected file** and confirm the exact assembly label. Studio requires a compatible controller with output inhibited, transfers all 200 records to RAM and reads them back before committing. The controller validates the sequence, rebuilds the native lookup table, and Studio reads back the committed records. No automatic enable follows restoration. Cancellation before flash commitment preserves the old calibration; a power interruption during flash programming may require recalibration. Keep an independent backup and do not disconnect power during commit.
 
 The live encoder panel shows the raw 14-bit sensor reading, calibrated angle and native multi-turn position when available. These are sequential UART readings, not simultaneous measurements of calibration accuracy.
 
