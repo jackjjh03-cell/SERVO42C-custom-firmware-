@@ -41,6 +41,8 @@ class TestModes(unittest.TestCase):
             defaults=m.factory_defaults()
             lib=m.load_library(path,{"FOC":defaults})
             self.assertEqual(lib["FOC"],{"Previous profile":defaults})
+            self.assertEqual(lib["OPEN"],{"Default":defaults})
+            self.assertEqual(lib["UART"],{"Default":defaults})
             lib["FOC"]["Quiet"]=dict(defaults,**{"Kp raw":1200})
             lib["UART"]["Fast"]=defaults
             m.save_library(path,lib)
