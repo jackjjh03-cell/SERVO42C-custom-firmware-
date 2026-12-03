@@ -475,7 +475,9 @@ class NativeDashboard:
         if not self.live or not self.live.get("verified") or self.live["data"][0]==mode:return
         def work(c):
             c.stop_disable()
-            confirm_shutdown(c,read_snapshot(c,cancel=self.cancel))
+            shutdown=confirm_shutdown(c,read_snapshot(c,cancel=self.cancel))
+            if not shutdown.get("verified") or shutdown.get("owner")!=1:
+                raise IOError("PC ownership and disabled state not confirmed; no mode write sent")
             if self.cancel.is_set():raise SnapshotCancelled("Mode change cancelled")
             return self.pages.switch_mode(c,mode,profiles,location,self.cancel)
         if self.action("Mode",work,full=True):
@@ -865,13 +867,13 @@ class NativeDashboard:
         # disconnect/exit destroys it, so require explicit discard.
         if not reopening:
             unsaved=self.pages.unsaved_sections()
-            if unsaved and not messagebox.askyesno("Unsaved settings","Unsaved settings in {}. Discard these editor values and disconnect? STOP / Disable remains available.".format(", ".join(unsaved)),parent=self.app.root):return
+            if unsaved and not messagebox.askyesno("Unsaved settings","Unsaved settings in {}. Discard these editor values and disconnect? Disable remains available.".format(", ".join(unsaved)),parent=self.app.root):return
         # Explicitly stop a PC-owned active session before closing its port.
         # A read-only connection to standalone factory operation must never
         # silently take ownership, stop external STEP/DIR, or write settings.
         known=self.live or self.cached
         owned=bool(known and known["owner"])
-        active=bool(self.live is None or self.cal_busy or self.future is not None or
+        active=bool(self.live is None or self.cal_busy or (self.future is not None and self.kind!="poll") or
                     (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
         disabling=self.future is not None and self.kind=="disable"
         stop_first=self.disable_pending or disabling or (owned and active)
@@ -885,7 +887,7 @@ class NativeDashboard:
         # displayed. Re-evaluate before closing rather than using stale consent.
         known=self.live or self.cached
         owned=bool(known and known.get("owner")==1)
-        active=bool(self.live is None or self.cal_busy or self.future is not None or
+        active=bool(self.live is None or self.cal_busy or (self.future is not None and self.kind!="poll") or
                     (known and (not known["inhibit"] or known["data"][24] or known["data"][25])))
         disabling=self.future is not None and self.kind=="disable"
         if not stop_first and (self.disable_pending or disabling or (owned and active)):
