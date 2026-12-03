@@ -708,7 +708,7 @@ class NativeDashboard:
         # A continuous-motion lease is finite in native timer ticks. Avoid
         # an additional half-second idle delay after a potentially slow
         # serial snapshot. Never renew once control/feedback is uncertain.
-        self.next_poll=time.monotonic()+.025
+        self.next_poll=time.monotonic()+.1
         owned=result["owner"]==1 or (result["owner"] is None and previous_owner==1)
         active=data[0]==2 and bool(data[25]) and owned
         if result.get("verified") and not data[25] and not result.get("warnings"):
@@ -802,7 +802,7 @@ class NativeDashboard:
         # Schedule from completed rendering, not its start. Otherwise a
         # slow Tk redraw can consume the entire inter-poll window and
         # immediately queue a new worker before the UI can process clicks.
-        self.next_poll=time.monotonic()+.025
+        self.next_poll=time.monotonic()+.1
     def unknown(self,exc):
         # Explicitly mark a failed acquisition. Even a brief serial failure
         # must break the plotted line; it must not become a fictitious ramp
@@ -921,7 +921,7 @@ class NativeDashboard:
                 if kind=="manual-read":
                     self.app.message.set(result);self.pages.diagnostic_result.set(result);self.controls()
                     if self.live is None:self.failures=0;self.first=True
-                    self.next_poll=time.monotonic()+.025
+                    self.next_poll=time.monotonic()+.1
                 else:
                     if kind=="UART transport":self.sync_transport()
                     self.render(result)
