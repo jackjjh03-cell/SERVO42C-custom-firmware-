@@ -85,11 +85,14 @@ def copy_library(library):
 
 def load_library(path,legacy=None):
     if not path.exists():
-        return copy_library({mode:{"Previous profile":legacy[mode]} if legacy and mode in legacy else {} for mode in MODES})
+        return copy_library({mode:{"Previous profile":legacy[mode]} if legacy and mode in legacy else {"Default":factory_defaults()} for mode in MODES})
     with path.open(encoding="utf-8") as stream:doc=json.loads(stream.read(1048577))
     if not isinstance(doc,dict) or set(doc)!={"schema","modes"} or doc["schema"]!="named-mode-profiles-1":
         raise ValueError("Invalid named profile file")
-    return copy_library(doc["modes"])
+    library=copy_library(doc["modes"])
+    for mode in MODES:
+        if not library[mode]:library[mode]["Default"]=factory_defaults()
+    return library
 
 def save_library(path,library,expected=_UNCHECKED):
     # A missing file can be migrated from legacy profiles, but an existing
