@@ -475,16 +475,16 @@ def test_automatic_mode_switch():
         wait(lambda:a.native and a.native.live and a.native.future is None)
         assert not c.events and not c.writes
         assert a.native.live["owner"]==0 and a.dashboard_enable.cget("text")=="Disable"
-        assert a.mode_picker.cget("state")=="readonly"
+        assert str(a.mode_picker.cget("state"))=="readonly"
         messagebox.askyesno=lambda *args,**kwargs:(_ for _ in ()).throw(AssertionError("Unexpected mode confirmation"))
         a.mode_choice.set("FOC");a.choose_mode();root.update()
-        assert a.apply_mode_button.cget("state")=="normal"
+        assert str(a.apply_mode_button.cget("state"))=="normal"
         a.apply_mode_button.invoke()
         wait(lambda:c.mode==1 and a.native.live and a.native.live["data"][0]==1 and a.native.future is None)
         assert c.events[:2]==["disable",("mode",1)] and c.owner and c.inhibited and not c.gates
         assert a.dashboard_enable.cget("text")=="Enable"
         pages=a.native.pages;pages.navigate("Motor setup");root.update()
-        assert pages.mode_switch["OPEN"].cget("state")=="normal"
+        assert str(pages.mode_switch["OPEN"].cget("state"))=="normal"
         pages.mode_switch["OPEN"].invoke()
         wait(lambda:c.mode==0 and a.native.live and a.native.live["data"][0]==0 and a.native.future is None)
         assert c.inhibited and not c.gates
