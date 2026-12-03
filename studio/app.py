@@ -109,7 +109,7 @@ class Studio:
         style.map("TNotebook.Tab", background=[("selected", "#47576b")])
         root.configure(background="#20252d")
         bar = ttk.Frame(root, padding=10); bar.pack(fill="x")
-        self.port = tk.StringVar(value=prefs["port"])
+        self.port = tk.StringVar(value="")
         self.connection_text=tk.StringVar(value="DISCONNECTED")
         ttk.Label(bar, text="Serial port").pack(side="left")
         self.port_picker=ttk.Combobox(bar,textvariable=self.port,width=18)
@@ -654,7 +654,7 @@ class Studio:
         self.demand_label.configure(text="Drive demand")
         self.graph_picker.configure(values=native_graph.VIEWS)
         self.port_picker.configure(state="normal");self.baud_picker.configure(state="readonly");self.address_picker.configure(state="readonly")
-        self.disconnect_button.configure(state="disabled");self.connect_button.configure(text="Connect controller")
+        self.disconnect_button.configure(state="disabled");self.connect_button.configure(text="Connect controller",state="normal")
         self.recovery_button.configure(state="normal");self.verify_flash_button.configure(state="normal")
         self.draw_graph()
     def navigate_workspace(self,name):
@@ -812,8 +812,7 @@ class Studio:
             from serial.tools import list_ports
             ports = tuple(sorted(port.device for port in list_ports.comports()))
             self.port_picker["values"] = ports
-            if not self.connected and self.future is None and len(ports) == 1 and self.port.get().strip() not in ports:
-                self.port.set(ports[0])
+            # Never select a port automatically. The operator chooses the device.
         except Exception as exc:
             self.message.set("Port enumeration failed: "+str(exc)+". Enter the port manually.")
 
@@ -841,7 +840,7 @@ class Studio:
             opener=lambda port:open_r02(port,baud,address)
         self.native=NativeDashboard(self,device,opener)
         self.port_picker.configure(state="disabled");self.baud_picker.configure(state="disabled");self.address_picker.configure(state="disabled")
-        self.disconnect_button.configure(state="normal");self.connect_button.configure(text="Reconnect")
+        self.disconnect_button.configure(state="normal");self.connect_button.configure(text="Connecting…",state="disabled")
         self.recovery_button.configure(state="disabled");self.verify_flash_button.configure(state="disabled")
         self.native.start()
 
@@ -2433,7 +2432,7 @@ class Studio:
 
     def save_ui_preferences(self):
         prefs=dict(self.ui_preferences)
-        prefs.update(port=self.port.get(),baud=self.native_baud.get(),address=self.native_address.get(),
+        prefs.update(port="",baud=self.native_baud.get(),address=self.native_address.get(),
             graph_range=self.graph_range.get(),graph_view=self.graph_view.get(),graph_scale=self.graph_scale.get(),
             display_unit=self.display_unit.get(),travel_per_rev=self.travel_per_rev.get(),
             window_width=self.root.winfo_width(),window_height=self.root.winfo_height(),increment=self.step_increment.get())
