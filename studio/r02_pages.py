@@ -123,7 +123,7 @@ class NativePages:
         ttk.Label(heading,text="Controller settings",style="Heading.TLabel").pack(side="left")
         self.setup_enable=ttk.Button(heading,text="Enable motor",command=session.toggle_motor,state="disabled")
         self.setup_enable.pack(side="right",padx=3)
-        self.setup_stop=ttk.Button(heading,text="STOP / Disable",command=session.disable,style="Stop.TButton",state="disabled")
+        self.setup_stop=ttk.Button(heading,text="Stop motion",command=session.stop_motion,style="Stop.TButton",state="disabled")
         self.setup_stop.pack(side="right",padx=3)
         self.setup_enable_note=tk.StringVar(value="")
         ttk.Label(setup,textvariable=self.setup_enable_note,wraplength=620,foreground="#92c6f4").pack(anchor="w")
@@ -641,7 +641,7 @@ class NativePages:
         self.refresh_settings.configure(state="normal" if online and self.s.velocity is None else "disabled")
         self.system_apply.configure(state="normal" if disabled and self.system_baseline is not None and not self.system_conflict else "disabled")
         self.update_system_note()
-        self.system_mode.configure(state="readonly" if disabled else "disabled")
+        self.system_mode.configure(state=self.a.mode_picker.cget("state"))
         self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
         ext=(self.s.live.get("extension") or {}) if self.s.live else {}
         transport_ok=bool(disabled and ext.get("transport_config") and self.s.live["owner"]==1 and not self.s.live["storage"])
@@ -649,7 +649,7 @@ class NativePages:
             picker.configure(state="readonly" if transport_ok else "disabled");button.configure(state="normal" if transport_ok else "disabled")
         for name in modes.MODES:
             active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
-            self.mode_switch[name].configure(state="normal" if disabled and not active else "disabled")
+            self.mode_switch[name].configure(state="normal" if online and self.s.live.get("verified") and not active else "disabled")
             self.mode_capture[name].configure(state="normal" if online and active and self.s.velocity is None else "disabled")
             self.update_mode_status(name)
         if hasattr(self,"current_read"):
@@ -1041,7 +1041,7 @@ class NativePages:
             if self.s.live["data"][0]!=target:raise ValueError("Select "+name+" first")
         except (ValueError,TypeError,KeyError) as exc:self.a.message.set(str(exc));return
         self.s.action("Apply "+name+" profile",lambda c:modes.apply_mode(c,target,values,baseline,self.s.cancel,self.s.progress),
-            "Apply the edited "+name+" settings with output disabled? The controller readback will be verified. Named profiles change only when saved.",True)
+            full=True)
     def switch_mode(self,client,target,profiles,location,cancel):
         return modes.switch(client,target,profiles,cancel,location,self.s.progress)
     def system_dirty(self):
@@ -1111,7 +1111,8 @@ class NativePages:
     def apply(self):
         try:draft=self.draft();baseline=dict(self.system_baseline)
         except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
-        self.s.action("Save system settings",lambda c:c.apply_system_settings(draft,baseline,self.s.cancel,self.s.progress),"Apply changed system settings? Motor output remains disabled. Mode-specific current and PID settings will not change.",True)
+        self.s.action("Save system settings",lambda c:c.apply_system_settings(draft,baseline,self.s.cancel,self.s.progress),
+            "EN Hold ignores the external enable pin. Apply this change?" if draft.get("EN (0=L, 1=H, 2=Hold)")==2 and baseline.get("EN (0=L, 1=H, 2=Hold)")!=2 else None,True)
     def import_selected(self):
         name=self.selected_editor()
         if name not in modes.MODES or not self.s.available():return
