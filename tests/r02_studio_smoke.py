@@ -81,6 +81,19 @@ def main():
         assert a.factory_window is None and a.connection_text.get()=="CONNECTED"
         assert a.connect_button.cget("text")=="Connected" and str(a.connect_button.cget("state"))=="disabled"
         assert a.dashboard_motion.winfo_ismapped()
+        # A populated graph must render on the actual Python/Tk version.
+        root.update()
+        a.native.graph()
+        assert a.graph.trace_view is not None
+        # Reproduce the reported renderer exception: communication remains
+        # valid and a later successful redraw restores the trace.
+        with patch("studio.native_graph.draw",side_effect=TypeError("simulated graph font API failure")):
+            a.native.graph()
+        assert a.native.live is not None and a.connection_text.get()=="CONNECTED"
+        assert "simulated graph font API failure" in a.last_connection_error
+        assert not c.writes
+        a.native.graph()
+        assert a.graph.trace_view is not None
         # Actual FOC mode: no UART jog panel or direction controls.
         assert not a.native.motion_selector.winfo_manager()
         assert not a.dashboard_forward.winfo_manager() and not a.dashboard_reverse.winfo_manager()
