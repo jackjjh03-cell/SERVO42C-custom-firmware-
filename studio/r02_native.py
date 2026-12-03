@@ -161,6 +161,24 @@ def stop_hold(c):
     if c.exchange(0x8d,[0xf0],4)!=0:raise IOError('Motion lease still active after release')
 
 
+def set_shared_zero(c,cancel):
+    """Request the display-only zero once, then verify foreground capture."""
+    import time
+    if cancel.is_set():raise MotionCancelled("Zero cancelled")
+    if c.exchange(0x8e,[6],1)!=1:raise IOError("Controller rejected display zero")
+    deadline=time.monotonic()+1.0
+    while time.monotonic()<deadline:
+        if cancel.is_set():raise MotionCancelled("Zero readback cancelled")
+        status=c.exchange(0x8d,[0xe4],4)
+        if status in (0x5a455231,0x5a455233):
+            origin=c.exchange(0x8d,[0xe5],4)
+            if c.exchange(0x8d,[0xe4],4)==status:return origin
+        elif status not in (0x5a455230,0x5a455232):
+            raise IOError("Invalid shared zero status")
+        time.sleep(.025)
+    raise IOError("Controller accepted zero but did not confirm encoder reference capture")
+
+
 def parse_diagnostic(text):
     """Native diagnostic selector only; never dispatch arbitrary opcodes."""
     words=text.split()
