@@ -81,6 +81,25 @@ class ExtensionTests(unittest.TestCase):
         c=Client();c.inhibited=True;c.gates=0
         n.start_calibration(c,Event());self.assertEqual(c.writes,[(0x8e,[5])]);self.assertTrue(read_snapshot(c)['cal_busy'])
         c.state=4;self.assertEqual(len(n.read_knots(c,Event())),200);self.assertFalse(read_snapshot(c).get('cal_busy'))
+    def test_read_calibration_during_idle_uart_hold_is_read_only(self):
+        c=Client();c.state=4
+        records=n.read_knots(c,Event())
+        self.assertEqual(len(records),200)
+        self.assertEqual(c.gates,3)
+        self.assertEqual(c.writes,[])
+        c.motion=1
+        with self.assertRaisesRegex(ValueError,"Stop commanded movement"):
+            n.read_knots(c,Event())
+        c.motion=0;c.mode=1
+        with self.assertRaisesRegex(ValueError,"Disable output"):
+            n.read_knots(c,Event())
+    def test_rejected_record_reports_index(self):
+        c=Client();c.state=4
+        exchange=c.exchange
+        c.exchange=lambda op,args,count:0xffffffff if op==0xab and args==[0,16] else exchange(op,args,count)
+        with self.assertRaisesRegex(ValueError,"17/200"):
+            n.read_knots(c,Event())
+        self.assertEqual(c.writes,[])
     def test_reject_failed_or_interrupted_calibration_table(self):
         c=Client();c.inhibited=True;c.gates=0
         c.state=5
