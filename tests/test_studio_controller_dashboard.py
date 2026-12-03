@@ -29,6 +29,48 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(all(kind in ("query","read") for kind,_ in c.requests))
         c.mode=0
         self.assertIsNone(read_snapshot(c)["sample"])
+    def test_monitor_cache_never_replaces_motion_or_encoder_checks(self):
+        from studio.controller_dashboard import SLOW_MONITOR_FIELDS
+        c=Fake()
+        before=read_snapshot(c,True)
+        c.requests.clear()
+        snap=read_snapshot(c,settings_cache=before["data"],monitor=True)
+        self.assertEqual(set(snap["cached_fields"]),set(SLOW_MONITOR_FIELDS))
+        self.assertFalse(set(("query",i) for i in SLOW_MONITOR_FIELDS)&set(c.requests))
+        for i in (0,3,5,6,7,11,19,24,25,26,27,28,30,31,32,34,35,36,37,39,42,43,44):
+            self.assertIn(("query",i),c.requests)
+        self.assertGreater(snap["transactions"],0)
+        self.assertGreaterEqual(snap["acquisition_seconds"],0)
+    def test_monitor_stops_reading_after_transport_failure(self):
+        c=Fake();original=c.query
+        def fail(i):
+            if i==27:
+                c.requests.append(("failed",i));raise IOError("transport timeout")
+            return original(i)
+        c.query=fail
+        with self.assertRaisesRegex(IOError,"transport timeout"):
+            read_snapshot(c,monitor=True)
+        self.assertEqual(c.requests[-1],("failed",27))
+    def test_monitor_gap_budget_and_leased_motion(self):
+        from studio.controller_dashboard import monitor_gap
+        self.assertEqual(monitor_gap(115200,.05),.035)
+        self.assertAlmostEqual(monitor_gap(115200,.4),.1)
+        self.assertEqual(monitor_gap(115200,2),.15)
+        self.assertEqual(monitor_gap(9600,.1),.1)
+        self.assertEqual(monitor_gap(115200,2,leased=True),.035)
+    def test_idle_calibration_progress_cache_never_caches_state_or_gates(self):
+        from studio import controller_native as n
+        calls=[]
+        def exchange(op,args,count):
+            calls.append(args[0])
+            return {0xed:n.SIGNATURE,0xf1:4,0xf5:400,0xf6:3}[args[0]]
+        c=Fake()
+        ext=n.read_extension(c,exchange,progress_cache={"cal_state":4,"cal_progress":400})
+        self.assertEqual(calls,[0xed,0xf1,0xf6])
+        self.assertEqual(ext["cal_progress"],400)
+        calls.clear()
+        n.read_extension(c,exchange,progress_cache={"cal_state":0,"cal_progress":0})
+        self.assertIn(0xf5,calls)
     def test_direction_required_in_full_and_poll_snapshots(self):
         from studio.controller_dashboard import FLAG_FIELDS,LIVE_FIELDS,OPTIONAL_FIELDS
         self.assertFalse(set(FLAG_FIELDS).intersection(OPTIONAL_FIELDS))

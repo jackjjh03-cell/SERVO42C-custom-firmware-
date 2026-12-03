@@ -36,6 +36,13 @@ OPTIONAL_FIELDS = (1,2,4,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,32,
 LIVE_FIELDS = (0,3,4,5,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
 FLAG_FIELDS = (5,7,24,26,31,35)
 ENCODER_FIELDS=(34,35,36,37)
+# Diagnostic-only readouts, never used for motion admission or plotted traces.
+SLOW_MONITOR_FIELDS=(4,13,29,33,38)
+
+def monitor_gap(baud,elapsed,leased=False):
+    """Bound background acquisition duty without extending leased-motion gaps."""
+    minimum=.035 if baud>=57600 else .1
+    return minimum if leased else max(minimum,min(.15,max(0.,elapsed)*.25))
 # Motion-critical flags must be present before validation in every snapshot.
 assert set(FLAG_FIELDS).issubset(LIVE_FIELDS) and not set(FLAG_FIELDS).intersection(OPTIONAL_FIELDS)
 MODE_LABELS = ("OPEN","FOC","UART")
@@ -84,20 +91,27 @@ class SnapshotCancelled(RuntimeError):
     pass
 
 
-def read_snapshot(client,full=False,cancel=None,settings_cache=None):
+def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=False,progress_cache=None):
+    started=time.monotonic();requests=0;cached_reads=[]
+    def metrics(result):
+        result.update(acquisition_seconds=time.monotonic()-started,transactions=requests,cached_fields=tuple(cached_reads))
+        return result
     def check():
         if cancel is not None and cancel.is_set():
             raise SnapshotCancelled("Telemetry cancelled for Disable")
     def query(i):
-        check();return client.query(i)
+        nonlocal requests
+        check();requests+=1;return client.query(i)
     def exchange(op,args,n):
-        check();return client.exchange(op,args,n)
+        nonlocal requests
+        check();requests+=1;return client.exchange(op,args,n)
     check()
     if not hasattr(client,"abi"):client.identify()
     check()
     warnings=[]
-    try:ext=native.read_extension(client,exchange)
+    try:ext=native.read_extension(client,exchange,progress_cache=progress_cache if monitor and not full else None)
     except (IOError,ValueError) as exc:
+        if monitor:raise
         ext=None;warnings.append("Extended capabilities: "+str(exc))
     if ext is not None:
         client.rework=True
@@ -118,7 +132,7 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
     # During the original blocking foreground calibration, never present the
     # temporary gains/mode or ordinary enable state as a synchronized report.
     if ext and ext['cal_state'] in native.CAL_BUSY_STATES:
-        return {"cal_busy":True,"extension":ext,"received":time.monotonic()}
+        return metrics({"cal_busy":True,"extension":ext,"received":time.monotonic()})
     if full or not hasattr(client,"tuning_capable"):
         try:client.tuning_capable=exchange(0x8d,[0xfa],4)==0x54554e45
         except (IOError,ValueError):client.tuning_capable=False
@@ -126,7 +140,7 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
     data={};pulse_stamp=None
     # Only slowly changing presentation values may be reused. Admission,
     # calibration, motion state, direction and encoder fields remain live.
-    cached_fields=(4,13) if not full and settings_cache is not None else ()
+    cached_fields=SLOW_MONITOR_FIELDS if monitor and not full and settings_cache is not None else (4,13) if not full and settings_cache is not None else ()
     for i in fields:
         if i in OPTIONAL_FIELDS or i in ENCODER_FIELDS:continue
         data[i]=query(i)
@@ -135,15 +149,20 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
             value=exchange(0x8d,[selector],4)
             if value in (0,1):return value
             warnings.append(name+" unavailable: "+hex(value))
-        except (IOError,ValueError) as exc:warnings.append(name+": "+str(exc))
+        except (IOError,ValueError) as exc:
+            if monitor:raise
+            warnings.append(name+": "+str(exc))
         return None
     inhibit=optional_status("PC inhibit",0xfc) if guarded else None
     owner=optional_status("PC ownership",0xfb) if guarded else None
     storage=optional_status("Storage fault",0xf2) if guarded else None
     if guarded:
         check()
-        try:calibration=client.calibration_fault()
-        except (IOError,ValueError) as exc:calibration=None;warnings.append("Calibration fault: "+str(exc))
+        try:
+            requests+=1;calibration=client.calibration_fault()
+        except (IOError,ValueError) as exc:
+            if monitor:raise
+            calibration=None;warnings.append("Calibration fault: "+str(exc))
     else:calibration=None
     # Unknown control state remains read-only, not a lost serial connection.
     # Once this controller advertised the primary native extensions, a missing
@@ -161,12 +180,13 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
     for i in fields:
         if i not in OPTIONAL_FIELDS:continue
         if i in cached_fields and settings_cache.get(i) is not None:
-            data[i]=settings_cache[i];continue
+            data[i]=settings_cache[i];cached_reads.append(i);continue
         try:
             if i==28:
                 before=time.monotonic();data[i]=query(i);pulse_stamp=(before+time.monotonic())/2
             else:data[i]=query(i)
         except (IOError,ValueError) as exc:
+            if monitor:raise
             data[i]=None;warnings.append(FIELDS[i]+": "+str(exc))
     check()
     if 2 in data and data[2] is not None and hasattr(client,"address") and data[2]!=client.address:
@@ -177,10 +197,13 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
     for i in ENCODER_FIELDS:data[i]=query(i)
     if data[35] not in (0,1):raise IOError("Invalid native readback: LUT ready={}".format(data[35]))
     try:
-        if hasattr(client,"encoder_sample_from_snapshot"):sample=client.encoder_sample_from_snapshot(data,check)
+        if hasattr(client,"encoder_sample_from_snapshot"):
+            if data[0] in (1,2) and all(data[i]==v for i,v in ((34,0),(35,1),(36,1),(37,1))):requests+=1
+            sample=client.encoder_sample_from_snapshot(data,check)
         elif hasattr(client,"encoder_sample_checked"):sample=client.encoder_sample_checked(data[0],check)
         else:sample=client.encoder_sample(data[0])
     except (IOError,ValueError) as exc:
+        if monitor:raise
         sample=None;warnings.append("Encoder position: "+str(exc))
     if query(0)!=data[0] or query(24)!=data[24] or query(5)!=data[5]:
         raise IOError("Native mode/output/direction changed during snapshot; read again")
@@ -192,7 +215,7 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
         if final_state in native.CAL_BUSY_STATES:
             current=native.read_extension(client,exchange)
             if current and current['cal_state'] in native.CAL_BUSY_STATES:
-                return {"cal_busy":True,"extension":current,"received":time.monotonic()}
+                return metrics({"cal_busy":True,"extension":current,"received":time.monotonic()})
             raise IOError("Native calibration state changed during snapshot; read again")
         if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
     # Older firmware returns 0xffffffff for unknown diagnostic selectors.
@@ -208,7 +231,9 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
             if status in (0x5a455231,0x5a455233):
                 display_origin=exchange(0x8d,[0xe5],4)
                 if exchange(0x8d,[0xe4],4)!=status:display_origin=None
-        except (IOError,ValueError) as exc:warnings.append("Display reference: "+str(exc))
+        except (IOError,ValueError) as exc:
+            if monitor:raise
+            warnings.append("Display reference: "+str(exc))
     raw_encoder=None
     if ext and (full or getattr(client,"raw_encoder_capable",None) is not False):
         try:
@@ -218,9 +243,11 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None):
                 if encoded>0x10000 and not data.get(34):raw_encoder=encoded-0x10001
             elif encoded in (0,0xffffffff) and not getattr(client,"raw_encoder_capable",False):client.raw_encoder_capable=False
             else:raise IOError("Invalid raw encoder diagnostic")
-        except (IOError,ValueError) as exc:warnings.append("Raw encoder: "+str(exc))
+        except (IOError,ValueError) as exc:
+            if monitor:raise
+            warnings.append("Raw encoder: "+str(exc))
     check()
-    return {"direction_capable":getattr(client,"direction_capable",False),"raw_encoder":raw_encoder,"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable}
+    return metrics({"direction_capable":getattr(client,"direction_capable",False),"raw_encoder":raw_encoder,"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable})
 
 
 def confirm_shutdown(client,result):
@@ -268,7 +295,7 @@ class NativeDashboard:
         self.client=None;self.future=None;self.kind=None
         self.live=None;self.cached=None;self.full={};self.last_error=""
         self.disable_pending=False;self.close_pending=False;self.reopen=False;self.exit_app=False;self.close_hold_pending=False;self.lost_stationary_hold=False
-        self.next_poll=0;self.failures=0;self.initial_read_only=True;self.initial_connection_error=None;self.settings_poll_at=0
+        self.next_poll=0;self.failures=0;self.initial_read_only=True;self.initial_connection_error=None;self.settings_poll_at=0;self.last_monitor_stamp=None;self.monitor_period=None;self.graph_draw_at=0
         self.previous=None;self.position=None;self.speed=None
         self.history=deque(maxlen=6000);self.frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
@@ -330,7 +357,7 @@ class NativeDashboard:
         self.recovery_attempted=False;self.enable_confirmed=False;self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False;self.cancel.clear()
         self.timing.clear()
         self.pages.planner.clear_confirmed_timing()
-        self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None;self.settings_poll_at=0 # Never transfer previous-session readings.
+        self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None;self.settings_poll_at=0;self.last_monitor_stamp=None;self.monitor_period=None;self.graph_draw_at=0 # Never transfer previous-session readings.
         a.message.set("Reading controller settings — no writes or motion.")
         def work():
             self.client=self.opener(self.device)
@@ -709,6 +736,13 @@ class NativeDashboard:
             self.pages.cal_info.set(a.setup_detail.get());self.pages.cal_progress.set(ext['cal_progress']);self.controls();self.units();self.graph();return
         was_cal=self.cal_busy;self.cal_busy=False
         data=result["data"]
+        if self.kind=="poll":
+            now=result["received"]
+            if self.last_monitor_stamp is not None and 0<now-self.last_monitor_stamp<4:
+                period=now-self.last_monitor_stamp
+                self.monitor_period=period if self.monitor_period is None else .75*self.monitor_period+.25*period
+            self.last_monitor_stamp=now
+        else:self.last_monitor_stamp=None;self.monitor_period=None
         previous_mode=self.cached["data"][0] if self.cached else None
         previous_drive=self.cached["data"][24] if self.cached else None
         previous_owner=self.cached.get("owner") if self.cached else None
@@ -780,7 +814,7 @@ class NativeDashboard:
         if data[39]:faults.append("Startup state "+str(data[39]))
         a.setup_state.set(" / ".join(faults) if faults else "Output "+("enabled" if data[24] else "disabled (readback)"))
         a.setup_detail.set("PC inhibit: {} | Protection: {} | Stored OPEN Ma: {}".format("unknown" if result["inhibit"] is None else "active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
-        a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC feedback raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43])))
+        a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43]))+(" | Monitor {:.1f} Hz".format(1/self.monitor_period) if self.monitor_period else "")+(" | {:.0f} ms read".format(1000*result["acquisition_seconds"]) if "acquisition_seconds" in result else ""))
         if faults:state="FAULT / CHECK OUTPUT"
         elif not result.get("verified"):state="Read only / control unknown"
         elif data[25] and data[24]:state="Continuous rotation active" if self.velocity and not self.hold_active else "Moving (UART)"
@@ -835,13 +869,14 @@ class NativeDashboard:
             angle=(self.position%65536)*2*math.pi/65536
             a.encoder_dial.create_line(39,39,39+25*math.sin(angle),39-25*math.cos(angle),fill="#66bdf7",width=3)
         a.unit_text.set("Position is encoder feedback. "+("Shared zero not yet confirmed; showing native position. " if result.get("display_origin_capable") and self.origin is None else "")+"Speed is estimated from host samples; demand and current feedback are raw values.")
-        self.pages.render(result,self.kind);self.units();self.controls();self.graph()
+        self.pages.render(result,self.kind);self.units();self.controls();self.graph(force=self.kind!="poll")
         # Schedule from completed rendering, not its start. Otherwise a
         # slow Tk redraw can consume the entire inter-poll window and
         # immediately queue a new worker before the UI can process clicks.
         # Keep an idle gap proportional to measured wire throughput. Never
         # shorten the client's per-request receive-turnaround guard.
-        self.next_poll=time.monotonic()+(.035 if getattr(self.client,"port",None) is not None and getattr(self.client.port,"baudrate",0)>=57600 else .1)
+        baud=getattr(getattr(self.client,"port",None),"baudrate",0)
+        self.next_poll=time.monotonic()+monitor_gap(baud,result.get("acquisition_seconds",0),bool(self.velocity or active))
     def unknown(self,exc):
         # A read-only link loss after verified stationary Hold is distinct
         # from uncertainty after a write, active motion or a requested stop.
@@ -852,6 +887,7 @@ class NativeDashboard:
         stamp=time.monotonic()-self.start_time
         if self.history and any(v is not None for v in self.history[-1][1:]):
             self.history.append((max(stamp,self.history[-1][0]),)+(None,)*8)
+        self.last_monitor_stamp=None;self.monitor_period=None
         a=self.app;self.last_error="{}: {}".format(type(exc).__name__,exc);detail="".join(traceback.format_exception(type(exc),exc,exc.__traceback__));a.last_connection_error="Port: {}\nBaud: {}\nAddress: {}\nOperation: {}\n{}".format(self.device,a.native_baud.get(),a.native_address.get(),self.kind,detail);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
         # A failed action may have changed persistent settings before the
         # acknowledgement was lost. A recovered link needs a complete fresh
@@ -1111,11 +1147,13 @@ class NativeDashboard:
             velocity=self.velocity
             self.cancel.clear();self.poll_cancel.clear()
             refresh_settings=time.monotonic()>=self.settings_poll_at
-            settings_cache=None if refresh_settings or velocity is not None else dict(self.full)
+            full=self.cal_busy or self.first
+            settings_cache=None if refresh_settings or velocity is not None or full else dict(self.full)
+            progress_cache=None if refresh_settings or full or not self.live else self.live.get("extension")
             if refresh_settings:self.settings_poll_at=time.monotonic()+1.0
             def poll():
                 if velocity is not None:native.renew(self.client,*velocity,self.cancel)
-                return read_snapshot(self.client,full=self.cal_busy or self.first,cancel=self.poll_cancel,settings_cache=settings_cache)
+                return read_snapshot(self.client,full=full,cancel=self.poll_cancel,settings_cache=settings_cache,monitor=True,progress_cache=progress_cache)
             self.schedule("poll",poll)
     def finish(self):
         a=self.app
@@ -1141,8 +1179,11 @@ class NativeDashboard:
         if self.initial_connection_error:
             a.port.set("");a.message.set(self.initial_connection_error)
         else:a.message.set("Disconnected; motor state not inferred.")
-    def graph(self):
+    def graph(self,force=True):
         a=self.app
+        now=time.monotonic()
+        if not force and (a.graph_paused.get() or now<self.graph_draw_at):return
+        self.graph_draw_at=now+.1
         history=self.frozen if a.graph_paused.get() else list(self.history)
         origin=self.frozen_origin if a.graph_paused.get() else self.origin
         view=a.graph_view.get()
@@ -1190,6 +1231,8 @@ class NativeDashboard:
         lines=["OpenSERVO42C Studio", "Local firmware package build: "+package_build_info(), "Controller protocol: "+str(getattr(self.client,"interface","not identified"))+" / extensions "+str(bool(self.cached and self.cached.get("extension"))),"Port: "+str(self.device)+" / "+str(getattr(getattr(self.client,"port",None),"baudrate","unknown"))+" baud / address "+format(getattr(self.client,"address",0xe0),"02X"),"Connection: "+a.connection_text.get(),"Last error: "+(self.last_error or "none"),"Initial full settings plus latest monitor (not a synchronized snapshot):"]
         lines.extend(FIELDS[i]+": "+show(i,v) for i,v in sorted(self.full.items()))
         if self.cached:
+            lines.append("Latest acquisition: {} monitored transactions; {:.1f} ms; cached diagnostic fields: {}".format(self.cached.get("transactions","unknown"),1000*self.cached.get("acquisition_seconds",0),", ".join(FIELDS[i] for i in self.cached.get("cached_fields",())) or "none"))
+            lines.append("Measured monitor cadence: "+("{:.2f} Hz".format(1/self.monitor_period) if self.monitor_period else "not available"))
             lines.extend(("PC inhibit: "+str(self.cached["inhibit"]),"Storage fault: "+str(self.cached["storage"]),"Calibration fault: "+str(self.cached["calibration"]),"Raw encoder (cached 14-bit): "+str(self.cached.get("raw_encoder")),"Display origin (low 32 bits): "+str(self.cached.get("display_origin"))))
         if hasattr(self.pages,"current_reference"):
             lines.extend(("", "Last explicit electrical reference capture (may be stale):",self.pages.current_reference.get()))

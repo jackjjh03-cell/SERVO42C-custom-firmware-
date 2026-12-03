@@ -4,7 +4,7 @@ CALIBRATION_RESTORE_SIGNATURE=0x43414c31
 CAL_BUSY_STATES=(1,2,3,6,7,8,9)
 
 
-def read_extension(c,exchange=None):
+def read_extension(c,exchange=None,progress_cache=None):
     # A dashboard poll supplies its cancellation-aware serial wrapper;
     # synchronous motion/calibration callers retain the native client.
     exchange=exchange or c.exchange
@@ -14,9 +14,13 @@ def read_extension(c,exchange=None):
     # on the first snapshot of an ABI-identified native controller.
     c.rework=True
     state=exchange(0x8d,[0xf1],4)
-    progress=exchange(0x8d,[0xf5],4)
+    # Progress is presentation-only and immutable while a sweep is idle.
+    # State and physical gates are always queried, including during motion.
+    if progress_cache and state not in CAL_BUSY_STATES and progress_cache.get("cal_state")==state:
+        progress=progress_cache.get("cal_progress")
+    else:progress=exchange(0x8d,[0xf5],4)
     gates=exchange(0x8d,[0xf6],4)
-    if state not in range(10) or not 0<=progress<=400 or gates not in range(4):raise IOError('Invalid native calibration/gate status')
+    if state not in range(10) or type(progress) is not int or not 0<=progress<=400 or gates not in range(4):raise IOError('Invalid native calibration/gate status')
     return dict(cal_state=state,cal_progress=progress,gates=gates)
 
 

@@ -843,8 +843,13 @@ class NativePages:
                     self.a.message.set("Controller applied; PC restore profile not saved: "+str(exc))
                 self.set_editor(name,values,checkpoint=True)
         for name in modes.MODES:self.update_mode_status(name)
-        for i,v in data.items():self.tree.item(self.ids[i],values=(FIELDS[i],show(i,v)))
-        for i,label in self.factory_readback.items():label.configure(text=show(i,self.s.full.get(i)))
+        cached=set(result.get("cached_fields",()))
+        for i,v in data.items():
+            values=(FIELDS[i],show(i,v)+(" (cached)" if i in cached else ""))
+            if tuple(self.tree.item(self.ids[i],"values"))!=values:self.tree.item(self.ids[i],values=values)
+        for i,label in self.factory_readback.items():
+            value=show(i,self.s.full.get(i))+(" (cached)" if i in cached else "")
+            if label.cget("text")!=value:label.configure(text=value)
         sensor=result.get("raw_encoder");sample=result.get("sample")
         calibrated=sample[1]&65535 if sample is not None and self.s.position is not None else None
         self.encoder_info.set("Raw sensor: {}\nCalibrated single-turn angle: {}\nMulti-turn encoder: {}".format("Unavailable" if sensor is None else "{} / 16384 ({:.3f}°)".format(sensor,sensor*360/16384),"Unavailable" if calibrated is None else "{} / 65536 ({:.3f}°)".format(calibrated,calibrated*360/65536),"Unavailable" if self.s.position is None else "{:.6f} rev".format(self.s.position/65536)))
