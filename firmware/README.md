@@ -1,55 +1,70 @@
-# Firmware
+# OpenSERVO42C firmware
 
-The firmware is intended for the original MKS SERVO42C using the HC32L130F8UA and MT6816 encoder. It retains the factory motor-control routines, calibration and flash layout.
+The firmware is intended for the original MKS SERVO42C with an HC32L130F8UA microcontroller and MT6816 magnetic encoder. It retains the factory position and current control loops, encoder calibration, nonvolatile settings and flash layout. Additional commands allow Studio to configure the controller, plan movements, tune gains and monitor its operation.
 
 ## Downloads
 
-- [Current HEX](r02-development/R02-application.hex)
-- [Build information and checksum](r02-development/R02-BUILD.json)
+- [Application HEX](r02-development/R02-application.hex)
+- [Build manifest and checksums](r02-development/R02-BUILD.json)
 - [Matching firmware and Studio packages](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml)
 
-## Flashing
+Use the firmware and Studio from the same successful build. The manifest identifies the exact source revision, image checksums and memory usage.
 
-Use a compatible HC32 programmer. Read the full 64 KiB flash twice and confirm that both backups match before programming the new application.
+## Programming
 
-**Do not mass erase.** The HEX contains only the application. Leave the original identity, settings and calibration data intact. If an older custom firmware used a different flash layout, restore your original backup first.
+Use a compatible HC32 ISP programmer, such as the HDSC/XHSC programming utility.
 
-Studio can prepare a recovery image using supported backups, but flashing is done with an external programmer.
+1. Confirm the controller hardware and establish a programmer connection.
+2. Read the entire 64 KiB flash twice and compare the backups. Retain both copies privately.
+3. Select the OpenSERVO42C application HEX and program only the application area.
+4. Before booting the firmware, read back the entire flash and check that the application matches the new image and that the reserved regions match your original backup.
+5. Reboot, check the OLED menu and perform onboard calibration if required.
+6. Set the UART baud rate and address to match Studio.
 
-## Modes
+**Do not mass erase the chip.** The HEX does not contain board identity or encoder calibration data. If a previous firmware used a different flash layout, restore the original same-board backup before installing OpenSERVO42C.
 
-| Mode | Description |
-|---|---|
-| OPEN | Open-loop STEP/DIR |
-| FOC | Closed-loop STEP/DIR with encoder feedback |
-| UART | Position, velocity, jog and experimental raw torque commands |
+Studio's Firmware update workflow helps check backups, locate the programmer, select the application image and verify a post-programming readback. Programming itself is performed by the external ISP utility. The recovery image tool can combine the application with verified backups from the same board.
 
-UART remains available for normal monitoring and settings in all three modes. Disable the motor before changing its operating mode or settings in Studio.
+## Operating modes
 
-The OLED menu includes calibration, UartBaud and UartAddr, including in the restricted menu. A saved baud of zero defaults to 115200 at startup. The controller may need its initial onboard calibration before serial communication starts.
+| Mode | Motor control |
+| --- | --- |
+| OPEN | Open-loop external STEP/DIR |
+| FOC | Closed-loop external STEP/DIR with encoder feedback |
+| UART | Serial position, jog, continuous velocity and bounded raw torque commands |
 
-The position PID uses the original Q9 gains. Current-loop gain and PWM limit are separate settings. Current and torque values are raw controller units, not calibrated amps or Nm.
+UART communication remains available for configuration and monitoring in all three modes. The OLED provides local mode selection, calibration, UART baud/address and enable settings. Initial calibration may need to be completed onboard before the serial interface becomes available.
+
+Supported baud rates: 9600, 19200, 25000, 38400, 57600 and 115200. Addresses range from E0 to E9. A stored baud value of zero defaults to 115200.
+
+## Motor control and motion profiles
+
+UART position movements use the factory motor-control path with constant-speed, trapezoidal or S-curve pulse scheduling. Acceleration and deceleration can be configured independently with the matching Studio package.
+
+A normal stop of a Studio-controlled velocity or hold-to-jog movement stops pulse progression and leaves the position loop active. STOP / Disable, lease expiration and protective faults use the output shutdown path instead. Studio verifies the resulting controller state before admitting another movement.
+
+The controller stores one native settings record; separate mode profiles are managed by Studio on the PC. Position-loop gains use the factory Q9 format. Current-loop gain, PWM limit and OPEN Ma are separate settings. Electrical feedback and raw torque demand are not calibrated amperes or N·m. Software travel limits are not enabled.
 
 ## Flash layout
 
 | Address range | Contents |
-|---|---|
+| --- | --- |
 | `0x0000–0x79FF` | Application (31,232 bytes maximum) |
-| `0x7A00–0x7BFF` | Identity |
+| `0x7A00–0x7BFF` | Controller identity |
 | `0x7C00–0x7DFF` | Factory settings |
 | `0x7E00–0x7FFF` | Calibration knots and metadata |
 | `0x8000–0xFFFF` | Encoder lookup table |
 
-See the build manifest for the current application size and remaining flash space.
+The published HEX is restricted to the application region. The build manifest records the application extent, available flash and RAM usage.
 
-## Building and testing
+## Operation and commissioning
 
-See the [build tools](../tools/factory_core/README.md) for the source and build procedure. Generated source, build reports and the linker map are included with successful builds.
+Secure the motor, disconnect its mechanical load and use an appropriate current-limited supply when setting up a controller. Keep an independent hardware power cutoff available, including during calibration and PID tuning. The software Disable command is not an emergency stop. Stored enable settings can energize the motor at startup; the PC inhibit is not retained through a power cycle.
 
-Start with a secured, unloaded motor, a current-limited supply and a separate way to cut motor power. Stored settings can energize the motor at startup, and the PC inhibit does not survive a reboot. See the [test procedure](../docs/factory-candidate-validation.md).
+See the [commissioning checklist](../docs/factory-candidate-validation.md) and [hardware reference](../docs/hardware.md) for setup checks.
 
-Travel limits and calibrated torque control are not currently supported.
+## Building from source
 
-[Studio](../studio/README.md) | [Project home](../README.md)
+The [firmware build guide](../tools/factory_core/README.md) describes the original source dependency, build scripts and verification workflow. Successful Actions builds include the generated C source, linker map, build report and application image.
 
-The development firmware now integrates the qualified independent acceleration/deceleration scheduler (ASY1). Use the matching Studio package; older firmware remains compatible with linked ramps. All primary build and regression gates must pass before publication. Physical operation still needs bench testing. For rollback to the previous verified symmetric-ramp build, use the HEX and Studio at commit 3a1ddc4c508d8bd109928d4266acff6cece71959.
+[Project home](../README.md) · [Studio user guide](../studio/README.md)
