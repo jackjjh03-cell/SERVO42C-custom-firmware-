@@ -21,17 +21,24 @@ def apply(root):
     assert expected==original
     digest=hashlib.sha256(struct.pack('<1280h',*original)).hexdigest()
     print('Exact factory sine table SHA256:',digest)
-    # Exact first differences fit in one byte, so retain the complete
-    # factory waveform with 258 fewer bytes of constant storage.
+    # Second differences are exactly -2..+1 in the pinned factory data.
+    # Pack four per byte and reconstruct the initial quarter without any
+    # approximation; the compiled full-table SHA-256 check is retained.
     delta=[b-a for a,b in zip(q,q[1:])]
-    assert q[0]==0 and len(delta)==256 and all(0<=d<=255 for d in delta)
-    rows=',\n'.join('    '+','.join(str(x) for x in delta[i:i+16]) for i in range(0,256,16))
-    file.write_text(s[:m.start()]+'''static const uint8_t sine_delta[256] = {\n'''+rows+'''\n};
+    second=[b-a for a,b in zip(delta,delta[1:])]
+    assert q[0]==0 and delta[0]==101 and len(second)==255 and all(-2<=d<=1 for d in second)
+    second.append(0)
+    packed=[sum((second[i+j]+2)<<(2*j) for j in range(4)) for i in range(0,256,4)]
+    rows=',\n'.join('    '+','.join(str(x) for x in packed[i:i+16]) for i in range(0,64,16))
+    file.write_text(s[:m.start()]+'''static const uint8_t sine_delta2[64] = {\n'''+rows+'''\n};
 _Alignas(4) __attribute__((section(".sine_ram"))) int16_t sine_q14[1280];
 __attribute__((used,noinline)) void initialize_sine_table(void){
-    sine_q14[0]=0;
-    for(unsigned i=1;i<=256;i++)
-        sine_q14[i]=sine_q14[i-1]+sine_delta[i-1];
+    int32_t delta=101;
+    sine_q14[0]=0;sine_q14[1]=101;
+    for(unsigned i=0;i<255;i++){
+        delta+=(int32_t)((sine_delta2[i>>2]>>(2u*(i&3u)))&3u)-2;
+        sine_q14[i+2]=(int16_t)(sine_q14[i+1]+delta);
+    }
     for(unsigned i=257;i<1280;i++){
         unsigned index=i&255u;
         int16_t v=sine_q14[(i&256u)?256u-index:index];
