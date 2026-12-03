@@ -136,6 +136,9 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_studio*.py'
       - name: Python 3.8 Tk connection, populated graphs and window close
         run: python tests/controller_studio_smoke.py
+      - name: Python 3.8 extended controller workflow and recovery
+        run: python tests/controller_extended_smoke.py
+      - run: python -m unittest discover -s tests -p test_distribution.py
   publish:
     needs: [build, studio-tests, studio-windows]
     if: github.ref == 'refs/heads/main'
