@@ -102,7 +102,7 @@ void render_telemetry(void){
     # foreground sample establishes zero without changing calibration.
     replace(root,"factory/src/calibration_work.c","    if(v && (RAM32(0x4000580cu)&1u))factory_resume_control();",
         """    extern volatile uint8_t studio_display_origin_ready;
-    if(v)studio_display_origin_ready=0;
+    if(v && studio_cal_state!=3)studio_display_origin_ready=0;
     if(v && (RAM32(0x4000580cu)&1u))factory_resume_control();""")
     # The factory main and first-calibration menus already dispatch to
     # factory_calibrate. Keep their exact descriptor tables and callbacks.
