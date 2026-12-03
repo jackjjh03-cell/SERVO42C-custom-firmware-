@@ -31,8 +31,8 @@ def package_build_info(path=None):
     return "not available"
 # Missing optional telemetry is not evidence that the controller is offline.
 OPTIONAL_FIELDS = (1,2,4,5,8,9,10,12,13,14,15,16,17,18,20,21,22,23,27,28,29,30,32,33,38,40,41,42,43,44)
-LIVE_FIELDS = (0,3,4,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
-FLAG_FIELDS = (7,24,26,31,35)
+LIVE_FIELDS = (0,3,4,5,6,7,11,13,19,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,42,43,44)
+FLAG_FIELDS = (5,7,24,26,31,35)
 MODE_LABELS = ("OPEN","FOC","UART")
 MOTION_LABELS = ("Increment","Velocity (continuous rotation)","Hold-to-jog","Torque (experimental)","Absolute")
 NATIVE_BAUDS=tuple(str(x) for x in (9600,19200,25000,38400,57600,115200))
@@ -157,11 +157,12 @@ def read_snapshot(client,full=False,cancel=None):
     if ext and (full or getattr(client,"display_origin_capable",None) is not False):
         try:
             status=exchange(0x8d,[0xe4],4)
-            if status==0x5a455231:client.display_origin_capable=True
-            elif status==0x5a455230:client.display_origin_capable=True
+            if status in (0x5a455230,0x5a455231,0x5a455232,0x5a455233):
+                client.display_origin_capable=True
+                client.direction_capable=status in (0x5a455232,0x5a455233)
             elif status in (0,0xffffffff) and not getattr(client,"display_origin_capable",False):client.display_origin_capable=False
             else:raise IOError("Invalid display reference status")
-            if status==0x5a455231:
+            if status in (0x5a455231,0x5a455233):
                 display_origin=exchange(0x8d,[0xe5],4)
                 if exchange(0x8d,[0xe4],4)!=status:display_origin=None
         except (IOError,ValueError) as exc:warnings.append("Display reference: "+str(exc))
@@ -176,7 +177,7 @@ def read_snapshot(client,full=False,cancel=None):
             else:raise IOError("Invalid raw encoder diagnostic")
         except (IOError,ValueError) as exc:warnings.append("Raw encoder: "+str(exc))
     check()
-    return {"raw_encoder":raw_encoder,"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable}
+    return {"direction_capable":getattr(client,"direction_capable",False),"raw_encoder":raw_encoder,"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable}
 
 
 def confirm_shutdown(client,result):
@@ -297,8 +298,18 @@ class NativeDashboard:
     def selected_motion(self):
         mode=MODE_LABELS.index(self.app.mode_choice.get()) if self.app.mode_choice.get() in MODE_LABELS else 1
         return mode if mode<2 else 2+MOTION_LABELS.index(self.motion_choice.get())
+    def direction_factor(self):
+        return -1 if self.live and self.live.get("direction_capable") and self.live["data"].get(5)==1 else 1
+    def direction_labels(self):
+        native=self.pages.native_positive.get()
+        if native not in ("CW","CCW"):return ("− Negative","+ Positive")
+        positive=native if self.direction_factor()==1 else ("CW" if native=="CCW" else "CCW")
+        negative="CCW" if positive=="CW" else "CW"
+        return ("− "+negative,"+ "+positive)
     def controls(self):
         a=self.app;d=self.live["data"] if self.live else {}
+        negative,positive=self.direction_labels()
+        a.dashboard_reverse.configure(text=negative);a.dashboard_forward.configure(text=positive)
         online=self.live is not None and self.available()
         disabled=online and self.live.get("verified") and not self.cal_busy and self.live["inhibit"]==1 and not d[24] and not d[25] and (not self.live.get("extension") or self.live["extension"]["gates"]==0)
         ready=self.ready()
@@ -500,7 +511,10 @@ class NativeDashboard:
             if not value.is_finite() or not 0<abs(value)<=360:raise ValueError("Finite increments must be nonzero and no more than one revolution")
             speed,profile=self.pages.motion_values()
         except (ValueError,ArithmeticError) as exc:self.app.message.set(str(exc));return
+        expected_direction=self.live["data"].get(5) if self.live and self.live.get("direction_capable") else None
         def work(c):
+            # Reject a changed native sign convention before issuing motion.
+            if expected_direction is not None and c.query(5)!=expected_direction:raise ValueError("Direction changed; no move sent")
             # Native finite dispatch verifies ownership, calibration, protection, idle and output before writing.
             count=c.start_increment(value,speed,profile,self.cancel,expected_geometry=expected_geometry)
             return (str(value),count,target)
@@ -515,7 +529,7 @@ class NativeDashboard:
             self.start_leased(selected,direction);return
         try:distance=self.pages.planned_jog_values()
         except ValueError as exc:self.app.message.set(str(exc));return
-        self.move(direction*distance,expected_geometry=(self.live["data"].get(11),self.full.get(3)))
+        self.move(direction*self.direction_factor()*distance,expected_geometry=(self.live["data"].get(11),self.full.get(3)))
     def hold_press(self,direction):
         a=self.app
         if a.mode_choice.get()!=MODE_LABELS[2] or self.motion_choice.get()!="Hold-to-jog":return None
@@ -552,7 +566,10 @@ class NativeDashboard:
             ticks=2000 if selected==3 else int(self.app.lease.get())
             if not 1<=ticks<=2000 or not 1<=speed<=(1000 if torque else 127):raise ValueError("Check native speed/demand and lease ticks")
         except ValueError as exc:self.app.message.set(str(exc));return False
+        expected_direction=self.live["data"].get(5) if self.live and self.live.get("direction_capable") else None
+        direction*=self.direction_factor()
         def work(c):
+            if expected_direction is not None and c.query(5)!=expected_direction:raise ValueError("Direction changed; no move sent")
             native.leased_motion(c,speed,ticks,direction,torque,self.cancel)
             return (speed,direction) if selected==3 else None
         return self.action("Hold jog" if hold else "Velocity" if selected==3 else "Jog" if selected==4 else "Raw torque",work,"Apply experimental raw torque for the selected lease?" if torque else None)
@@ -566,10 +583,11 @@ class NativeDashboard:
         if self.origin is None or self.position is None:
             a.message.set("Disable and set a local zero first.");return
         try:
-            target=units.command_counts(a.position.get(),a.motion_unit.get(),a.travel_per_rev.get())
+            target=self.direction_factor()*units.command_counts(a.position.get(),a.motion_unit.get(),a.travel_per_rev.get())
         except ValueError as exc:a.message.set(str(exc));return
         # Fresh encoder read on the serial worker, rather than moving by a stale GUI sample.
         origin=self.origin
+        expected_direction=self.live['data'].get(5) if self.live and self.live.get('direction_capable') else None
         try:speed,profile=self.pages.motion_values()
         except ValueError as exc:a.message.set(str(exc));return
         def work(c):
@@ -577,6 +595,7 @@ class NativeDashboard:
                 if self.cancel.is_set():raise ValueError("Absolute move cancelled")
             check()
             if c.identify()!=2:raise ValueError("Select UART for absolute positioning")
+            if expected_direction is not None and c.query(5)!=expected_direction:raise ValueError("Direction changed; no move sent")
             check()
             sample=(c.encoder_sample_checked(2,check) if hasattr(c,"encoder_sample_checked") else c.encoder_sample(2))
             if sample is None:raise IOError('No valid fresh encoder position')
@@ -593,14 +612,14 @@ class NativeDashboard:
         for var in a.metric_vars:var.set("—")
         if self.live is None:return
         if self.position is not None and (not self.live.get("display_origin_capable") or self.origin is not None):
-            try:a.metric_vars[0].set(position_text(self.position-(self.origin or 0),a.display_unit.get(),a.travel_per_rev.get()))
+            try:a.metric_vars[0].set(position_text(self.direction_factor()*(self.position-(self.origin or 0)),a.display_unit.get(),a.travel_per_rev.get()))
             except ValueError as exc:a.unit_text.set(str(exc))
         if self.target is not None:
-            try:a.metric_vars[1].set(position_text(self.target,a.display_unit.get(),a.travel_per_rev.get()))
+            try:a.metric_vars[1].set(position_text(self.direction_factor()*self.target,a.display_unit.get(),a.travel_per_rev.get()))
             except ValueError:pass
-        if self.speed is not None:a.metric_vars[3].set("{:.1f} RPM".format(self.speed*60/65536))
+        if self.speed is not None:a.metric_vars[3].set("{:.1f} RPM".format(self.direction_factor()*self.speed*60/65536))
         if self.position is not None and self.live["data"][27] is not None:
-            try:a.metric_vars[2].set(position_text(signed32(self.live["data"][27]),a.display_unit.get(),a.travel_per_rev.get()))
+            try:a.metric_vars[2].set(position_text(self.direction_factor()*signed32(self.live["data"][27]),a.display_unit.get(),a.travel_per_rev.get()))
             except ValueError:pass
         demand=self.live["data"].get(32)
         if demand is not None:a.metric_vars[4].set("{} raw".format(signed32(demand)))
@@ -631,7 +650,11 @@ class NativeDashboard:
             self.previous=None;self.target=None
             self.timing.end_segment()
         old_geometry=(self.full.get(11),self.full.get(3))
+        direction_changed=bool(self.cached and result.get("direction_capable") and self.cached["data"].get(5)!=data.get(5))
         self.full.update(data);self.live=result;self.cached=result
+        if direction_changed:
+            self.target=None;self.previous=None
+            self.history.clear();self.frozen=[];a.graph_paused.set(False)
         if result.get("verified") and not result.get("warnings") and not data[26]:self.recovery_attempted=False
         if self.kind=="Enable" and result.get("verified") and result["owner"]==1 and not result["inhibit"]:self.enable_confirmed=True
         if old_geometry!=(self.full.get(11),self.full.get(3)) or not result.get("verified") or result.get("warnings") or result["storage"] or result["calibration"] or data[26] or data[34]:
@@ -1017,7 +1040,7 @@ class NativeDashboard:
         self.pages.update_graph_controls()
         try:
             rows,series,label=native_graph.window(history,int(a.graph_range.get().split()[0]),view,
-                a.display_unit.get(),a.travel_per_rev.get(),origin)
+                a.display_unit.get(),a.travel_per_rev.get(),origin,self.direction_factor())
         except ValueError as exc:
             rows=[];series=[];label=str(exc)
         suffix=(" · frozen" if a.graph_paused.get() else "")+(" · stale" if self.live is None else "")
@@ -1038,7 +1061,7 @@ class NativeDashboard:
         for name,cv,caption,stats in self.pages.graph_targets(view):
             if name==view:r,v,l=rows,series,label
             else:
-                try:r,v,l=native_graph.window(history,int(a.graph_range.get().split()[0]),name,a.display_unit.get(),a.travel_per_rev.get(),origin)
+                try:r,v,l=native_graph.window(history,int(a.graph_range.get().split()[0]),name,a.display_unit.get(),a.travel_per_rev.get(),origin,self.direction_factor())
                 except ValueError as exc:r,v,l=[],[],str(exc)
             caption.set(native_graph.caption(r,v,l)+suffix)
             stats.set(native_graph.statistics_text(v))
