@@ -214,6 +214,16 @@ class FactoryClient:
         for i,v in ((34,0),(35,1),(36,1),(37,1)):
             check()
             if self.query(i)!=v:return None
+        return self._read_encoder_count(check)
+
+    def encoder_sample_from_snapshot(self,data,check):
+        """Reuse freshly validated read-only calibration fields in Studio."""
+        check()
+        if data[0] not in (1,2) or any(data[i]!=v for i,v in ((34,0),(35,1),(36,1),(37,1))):
+            return None
+        return self._read_encoder_count(check)
+
+    def _read_encoder_count(self,check):
         check()
         start=time.monotonic()
         count=self.exchange(0x30,[],6)
