@@ -339,22 +339,59 @@ class NativePages:
         self.trace_caption=self.graph_cards["Position"][2]
         self.trace_stats=self.graph_cards["Position"][3]
         ttk.Label(trace,text="Hover over a plot for sample values. Freeze affects display only.",wraplength=650).pack(anchor="w",pady=3)
-        tune=self.frames["PID tuning"]
-        ttk.Label(tune,text="Native PID tuning (Q9)",style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(tune,text="Compare individual and combined Kp/Ki/Kd changes with repeated forward/reverse trials. The baseline and best candidate are repeated. Temporary gains roll back on Disable; nothing is saved automatically. Quiet is an effort proxy.",wraplength=650).pack(anchor="w",pady=8)
+        tuning_page=self.frames["PID tuning"]
+        ttk.Label(tuning_page,text="PID tuning",style="Heading.TLabel").pack(anchor="w")
+        tuning_scroll=tk.Canvas(tuning_page,background="#20252d",highlightthickness=0,height=150,width=1)
+        tuning_bar=ttk.Scrollbar(tuning_page,orient="vertical",command=tuning_scroll.yview)
+        tuning_bar.pack(side="right",fill="y");tuning_scroll.pack(side="left",fill="both",expand=True)
+        tuning_scroll.configure(yscrollcommand=tuning_bar.set)
+        tune=ttk.Frame(tuning_scroll,padding=4)
+        tune_window=tuning_scroll.create_window((0,0),window=tune,anchor="nw")
+        def resize_tuning(event=None):
+            tuning_scroll.itemconfigure(tune_window,width=max(1,tuning_scroll.winfo_width()))
+            tuning_scroll.configure(scrollregion=(0,0,max(1,tuning_scroll.winfo_width()),tune.winfo_reqheight()))
+        tune.bind("<Configure>",resize_tuning);tuning_scroll.bind("<Configure>",resize_tuning)
+        ttk.Label(tune,text="Adjust the active mode's position-loop gains, or measure the response with controlled UART test moves. Automatic tuning compares temporary gain changes and restores the original values before offering a recommendation.",wraplength=620).pack(anchor="w",pady=4)
         self.tuning_status=tk.StringVar(value="Connect a controller.")
         ttk.Label(tune,textvariable=self.tuning_status,wraplength=680,foreground="#92c6f4").pack(anchor="w",pady=4)
-        manual=ttk.LabelFrame(tune,text="Current PID gains (Q9)",padding=6);manual.pack(fill="x",pady=4)
+        manual=ttk.LabelFrame(tune,text="Manual gains",padding=8);manual.pack(fill="x",pady=4)
         self.gain_readback=tk.StringVar(value="Kp —  |  Ki —  |  Kd —")
-        ttk.Label(manual,textvariable=self.gain_readback).pack(side="left",padx=4)
-        self.manual_gain_button=ttk.Button(manual,text="Edit gains",command=self.open_manual_gains)
-        self.manual_gain_button.pack(side="right",padx=4)
+        self.gain_mode=tk.StringVar(value="Select FOC or UART")
+        ttk.Label(manual,textvariable=self.gain_mode).pack(anchor="w")
+        ttk.Label(manual,textvariable=self.gain_readback).pack(anchor="w",pady=2)
+        self.pid_editors={}
+        self.pid_widgets={}
+        descriptions=(("Kp raw","Kp — response strength","Higher Kp corrects position error more aggressively; too much can oscillate."),
+                      ("Ki raw","Ki — steady error correction","Higher Ki removes persistent error; too much can overshoot or wind up."),
+                      ("Kd raw","Kd — damping","Higher Kd can reduce overshoot; too much may amplify encoder noise."))
+        for name in ("FOC","UART"):
+            panel=ttk.Frame(manual);self.pid_editors[name]=panel;self.pid_widgets[name]=[]
+            for row,(key,label,description) in enumerate(descriptions):
+                ttk.Label(panel,text=label).grid(row=row*2,column=0,sticky="w",pady=(4,0))
+                entry=ttk.Entry(panel,textvariable=self.mode_vars[name][key],width=12)
+                entry.grid(row=row*2,column=1,sticky="w",padx=6);self.pid_widgets[name].append(entry)
+                ttk.Label(panel,text=description,wraplength=560).grid(row=row*2+1,column=0,columnspan=2,sticky="w")
+                self.bind_help(key,entry)
+        ttk.Label(manual,text="Raw fixed-point gains (Q9), 0–65535. Disable output before applying. These are the same values as the active Motor setup profile.",wraplength=620).pack(anchor="w",pady=4)
+        self.manual_gain_button=ttk.Button(manual,text="Apply PID gains",command=self.apply_pid_gains)
+        self.manual_gain_button.pack(anchor="w",pady=3)
+        self.pid_visible=None
         auto=ttk.LabelFrame(tune,text="Automatic tuning",padding=6);auto.pack(fill="x",pady=4)
         self.objective=tk.StringVar(value=PROFILES[1]);self.depth=tk.StringVar(value="Quick")
-        ttk.Label(auto,text="Objective").pack(side="left",padx=4)
-        ttk.Combobox(auto,textvariable=self.objective,values=PROFILES,state="readonly",width=17).pack(side="left",padx=3)
-        ttk.Label(auto,text="Depth").pack(side="left",padx=4)
-        ttk.Combobox(auto,textvariable=self.depth,values=DEPTHS,state="readonly",width=10).pack(side="left",padx=3)
+        choices=ttk.Frame(auto);choices.pack(fill="x")
+        ttk.Label(choices,text="Prioritize").pack(side="left",padx=4)
+        objective=ttk.Combobox(choices,textvariable=self.objective,values=PROFILES,state="readonly",width=19)
+        objective.pack(side="left",padx=3)
+        ttk.Label(choices,text="Test coverage").pack(side="left",padx=4)
+        depth=ttk.Combobox(choices,textvariable=self.depth,values=DEPTHS,state="readonly",width=10)
+        depth.pack(side="left",padx=3)
+        explanations=dict(zip(PROFILES,("Precision: minimize tracking error and overshoot.","Balanced: trade off accuracy, settling speed and control effort.","Speed: prioritize faster settling; overshoot and error still count.","Quiet: reduce corrective drive effort; this is not a noise measurement.")))
+        self.objective_help=tk.StringVar()
+        def explain(event=None):self.objective_help.set(explanations.get(self.objective.get(),"Choose what the test should prioritize."))
+        objective.bind("<<ComboboxSelected>>",explain);explain()
+        ttk.Label(auto,textvariable=self.objective_help,wraplength=590).pack(anchor="w",pady=4)
+        tooltip(objective,"The selected priority changes the scoring weights; no gains change until you apply a recommendation.")
+        tooltip(depth,"Quick tests Kp. Thorough tests Kp, Ki, Kd and combined changes.")
         actions=ttk.Frame(tune);actions.pack(fill="x")
         self.tune=self.button(actions,"Start automatic tuning",self.start_tune,True)
         self.performance=self.button(actions,"Test performance",lambda:self.start_tune(performance=True),True)
@@ -369,7 +406,7 @@ class NativePages:
         self.trial_direction=ttk.Combobox(compare,values=pid_comparison.DIRECTIONS,state="readonly",width=8);self.trial_direction.current(0);self.trial_direction.pack(side="left",padx=3)
         self.trial_view=ttk.Combobox(compare,values=pid_comparison.VIEWS,state="readonly",width=20);self.trial_view.current(0);self.trial_view.pack(side="left",padx=3)
         for picker in (self.trial_pick,self.trial_direction,self.trial_view):picker.bind("<<ComboboxSelected>>",lambda _:self.draw_trials())
-        self.trial_canvas=tk.Canvas(tune,height=170,background="#151a21",highlightthickness=0);self.trial_canvas.pack(fill="both",expand=True,pady=4)
+        self.trial_canvas=tk.Canvas(tune,height=290,background="#151a21",highlightthickness=0);self.trial_canvas.pack(fill="x",pady=4)
         self.trial_canvas.bind("<Configure>",lambda _:self.draw_trials())
         self.trial_stats=tk.StringVar(value="Measured host response; not control-rate telemetry.")
         ttk.Label(tune,textvariable=self.trial_stats,wraplength=650).pack(anchor="w")
@@ -648,7 +685,16 @@ class NativePages:
             self.use.configure(state="normal" if disabled and ready and self.recommendation_valid() else "disabled")
             d=self.s.full
             self.gain_readback.set(" | ".join("{} {}".format(key,d.get(i) if d.get(i) is not None else "—") for key,i in (("Kp",21),("Ki",22),("Kd",23))))
-            self.manual_gain_button.configure(state="normal" if self.s.live and self.s.live["data"][0] in (1,2) else "disabled")
+            name=modes.MODES[self.s.live["data"][0]] if self.s.live else None
+            if name not in self.pid_editors:name=None
+            if name!=self.pid_visible:
+                for panel in self.pid_editors.values():panel.pack_forget()
+                if name:self.pid_editors[name].pack(fill="x",before=self.manual_gain_button)
+                self.pid_visible=name
+            self.gain_mode.set("Active mode: "+name if name else "Select FOC or UART to edit position-loop gains")
+            for mode,entries in self.pid_widgets.items():
+                for entry in entries:entry.configure(state="normal" if disabled and mode==name and self.baseline is not None else "disabled")
+            self.manual_gain_button.configure(state="normal" if disabled and name and self.baseline is not None else "disabled")
         if hasattr(self,'cal_start'):
             ext=self.s.live.get('extension') if self.s.live else None
             cal_ok=bool(disabled and ext and self.s.live['data'][0]!=0 and not self.s.live['storage'] and not ext['gates'])
@@ -1132,7 +1178,10 @@ class NativePages:
         return bool(self.recommendation is not None and self.trial_context is not None and self.baseline is not None and self.s.live and self.s.live.get("verified") and self.s.live["data"][0]==2 and tuning_context(self.s.full)==self.trial_context)
     def draw_trials(self):
         report=self.trial_report;index=self.trial_pick.current()
-        if report is None or index<0:return
+        if report is None or index<0:
+            self.trial_canvas.delete("all")
+            self.trial_canvas.create_text(15,15,text="Run a performance test or automatic tuning to measure the motor response.\nThe target and actual curves will be shown here.",anchor="nw",fill="#aebaca",width=max(180,self.trial_canvas.winfo_width()-30))
+            return
         direction=self.trial_direction.get();view=self.trial_view.get()
         pid_comparison.draw(self.trial_canvas,report,index,direction,view)
         base=report["trials"][0][direction.lower()];selected=report["trials"][index][direction.lower()]
@@ -1144,11 +1193,15 @@ class NativePages:
         try:
             with open(path,"w",newline="",encoding="utf-8") as stream:pid_comparison.export(stream,self.trial_report)
         except OSError as exc:self.a.message.set(str(exc))
-    def open_manual_gains(self):
-        if not self.s.live or self.s.live["data"][0] not in (1,2):return
+    def apply_pid_gains(self):
+        if not self.s.live or self.s.live["data"][0] not in (1,2) or self.baseline is None:return
         name=modes.MODES[self.s.live["data"][0]]
-        self.navigate("Motor setup");self.setup_tabs.select(modes.MODES.index(name)+1)
-        self.parameter_help.set("Edit Kp, Ki and Kd with output disabled, then Apply to controller. Save a named profile separately.")
+        try:
+            current=modes.capture(self.baseline);draft=self.mode_draft(name)
+            if any(draft[k]!=current[k] for k in current if k not in ("Kp raw","Ki raw","Kd raw")):
+                raise ValueError("Other mode settings have pending changes. Apply or discard those in Motor setup first.")
+        except (ValueError,TypeError,KeyError) as exc:self.a.message.set(str(exc));return
+        self.apply_mode_profile(name)
     def tuning_blocker(self,disabled):
         live=self.s.live
         if self.s.cal_busy:return "Calibration in progress."
@@ -1205,7 +1258,8 @@ class NativePages:
         self.mode_redo.pop("UART",None)
         values.update(zip(("Kp raw","Ki raw","Kd raw"),self.recommendation))
         self.set_editor("UART",values)
-        self.navigate("Motor setup");self.setup_tabs.select(3)
+        self.navigate("PID tuning")
+        self.a.message.set("Recommended gains loaded into the shared UART editor. Review and Apply PID gains.")
     def bind_graph_canvas(self,cv):
         cv.bind("<Configure>",lambda _:self.s.graph())
         cv.bind("<Map>",lambda _:self.s.graph())
