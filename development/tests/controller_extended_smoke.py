@@ -531,6 +531,12 @@ def test_automatic_mode_switch():
         wait(lambda:c.mode==0 and a.native.live and a.native.live["data"][0]==0 and a.native.future is None)
         assert c.inhibited and not c.gates
         assert c.events[-2:]==["disable",("mode",0)]
+        pages.mode_switch["UART"].invoke()
+        wait(lambda:c.mode==2 and a.native.live and a.native.live["data"][0]==2 and a.native.future is None)
+        assert c.gates==3 and not c.inhibited and c.motion==0
+        assert a.dashboard_enable.cget("text")=="Disable"
+        assert "hold confirmed" in a.message.get()
+        assert not any(op in (0xfd,0xf6,0xaa) for op,args in c.writes)
         messagebox.askyesno=lambda *args,**kwargs:True
         a.disconnect();wait(lambda:a.native is None)
         a.worker.shutdown(wait=True)

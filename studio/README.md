@@ -57,7 +57,7 @@ Use the mouse wheel or scrollbar to move through longer pages.
 
 UART communication remains available for monitoring and configuration in OPEN and FOC. Direct movement controls are shown when UART mode is selected and confirmed by the controller.
 
-Select the desired operating mode and click **Apply mode**. Studio establishes PC ownership, inhibits output, verifies shutdown, changes mode and restores its last applied or captured PC settings if available. Output remains disabled after the change.
+Select the desired operating mode and click **Apply mode**. Studio establishes PC ownership, inhibits output, verifies shutdown, changes mode and restores its last applied or captured PC settings if available. OPEN and FOC remain inhibited after a change. Selecting UART establishes stationary hold at the current shaft angle after the profile is restored and protection, calibration and safe enable conditions are confirmed. If those checks fail, output remains inhibited. No movement command is sent when switching modes.
 
 ### Enabling and stopping the motor
 
@@ -93,7 +93,7 @@ Support any mechanical load before disabling the motor. Use an independent hardw
 
 For an increment, choose Degrees or Steps, then select a preset or enter a custom value. Steps are individual commanded microstep pulses, not full motor steps. Studio displays the pulse count, equivalent angle and pulses per revolution based on the controller's geometry and microstep setting.
 
-Finite movements are limited to one revolution per command. Speed is entered in pulses per auxiliary timer tick. Torque duration uses native timer ticks. Invalid movement parameters disable the movement controls until corrected.
+Relative increments are limited to one revolution. Absolute positioning supports multiple revolutions in the selected coordinate units. Moves exceeding the native 102,400-pulse limit are split into monitored segments; Studio confirms each intermediate endpoint before proceeding and never automatically retries a rejected move. Speed is entered in pulses per auxiliary timer tick. Torque duration uses native timer ticks. Invalid movement parameters disable the movement controls until corrected.
 
 With matching firmware, **Set zero** establishes a shared OLED and Studio position reference while inhibited or during a confirmed stationary UART hold. The firmware establishes zero after startup and successful calibration. Studio displays actual controller encoder position even before a shared reference is available, and confirms shared zero through controller readback. This does not alter the encoder calibration or motor-control coordinates. Older firmware uses a Studio-local zero instead. Enter absolute targets relative to the displayed zero.
 

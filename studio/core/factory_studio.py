@@ -420,7 +420,7 @@ class FactoryClient:
             raise IOError("Trajectory configuration rejected")
         if self.profile_config()!=(curve,ramp_shift):
             raise IOError("Trajectory configuration readback differs")
-    def start_increment(self,degrees,speed_raw,profile=None,cancel=None,expected_geometry=None):
+    def start_increment(self,degrees,speed_raw,profile=None,cancel=None,expected_geometry=None,absolute=False):
         # No automatic mode change, enable, retry or continuous velocity.
         def check():
             if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before transmission")
@@ -448,7 +448,7 @@ class FactoryClient:
         geometry=(query(11),query(3))
         if expected_geometry is not None and geometry!=expected_geometry:
             raise ValueError("Motor geometry changed; no absolute move sent")
-        args,count=plan_increment(degrees,*geometry,speed_raw)
+        args,count=plan_increment(degrees,*geometry,speed_raw,absolute=absolute)
         if self.abi==0x00010005 and not getattr(self,"rework",False):
             flags,lower,upper,_=self.limit_state()
             if flags&8:raise ValueError("Native travel fault latched")

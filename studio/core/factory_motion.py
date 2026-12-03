@@ -8,6 +8,9 @@ controller-side travel limit or a guarantee of physical travel.
 """
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+# Verified firmware finite scheduler limit, including constant-speed moves.
+NATIVE_FINITE_MAX_PULSES=102400
+
 
 def pulses_per_revolution(geometry, microsteps):
     if type(geometry) is not int or geometry not in (25, 50):
@@ -29,7 +32,7 @@ def nominal_encoder_delta(pulses,geometry,microsteps):
     magnitude=(abs(pulses)*scale+geometry//2)//geometry
     return magnitude if pulses>=0 else -magnitude
 
-def plan_increment(degrees, geometry, microsteps, speed_raw):
+def plan_increment(degrees, geometry, microsteps, speed_raw, absolute=False):
     """Return native argument bytes and nominal pulse count; never send."""
     if type(speed_raw) is not int or not 1 <= speed_raw <= 127:
         raise ValueError("Native speed field must be 1–127 pulses per auxiliary tick")
@@ -38,11 +41,14 @@ def plan_increment(degrees, geometry, microsteps, speed_raw):
         angle = Decimal(str(degrees))
     except InvalidOperation as exc:
         raise ValueError("Enter a finite relative angle") from exc
-    if not angle.is_finite() or not 0 < abs(angle) <= 360:
-        raise ValueError("Commissioning increment must be nonzero and at most 360 degrees")
+    limit=NATIVE_FINITE_MAX_PULSES if absolute else ppr
+    max_angle=(Decimal(limit)+Decimal("0.5"))*360/ppr if absolute else Decimal(360)
+    if not angle.is_finite() or not 0 < abs(angle) <= max_angle:
+        raise ValueError("Absolute segment exceeds native pulse limit" if absolute else "Increment must be nonzero and at most 360 degrees")
     count = int((abs(angle) * ppr / 360).to_integral_value(rounding=ROUND_HALF_UP))
     if count == 0:
         raise ValueError("Increment is smaller than one commanded microstep")
+    if count>limit:raise ValueError("Finite move exceeds native pulse limit")
     args = bytes((speed_raw | (0x80 if angle > 0 else 0),)) + count.to_bytes(4, "big")
     return args, count
 
@@ -65,3 +71,19 @@ def absolute_increment(delta_counts,geometry,microsteps):
     signed=count if delta_counts>=0 else -count
     angle=Decimal(signed)*360/ppr
     return angle,count,delta_counts-nominal_encoder_delta(signed,geometry,microsteps)
+
+
+def absolute_pulses(delta_counts,geometry,microsteps):
+    """Quantize an absolute encoder displacement once, without a one-turn cap."""
+    scale=native_pulse_scale(geometry,microsteps)
+    if type(delta_counts) is not int or abs(delta_counts)>0xffffffff:
+        raise ValueError("Absolute displacement outside supported coordinate range")
+    count=(2*abs(delta_counts)*geometry+scale)//(2*scale)
+    return count if delta_counts>=0 else -count
+
+def absolute_segment(pulses,geometry,microsteps):
+    """Encode one bounded segment of an already-quantized absolute move."""
+    ppr=pulses_per_revolution(geometry,microsteps)
+    if type(pulses) is not int or not 0<abs(pulses)<=NATIVE_FINITE_MAX_PULSES:
+        raise ValueError("Invalid absolute segment pulse count")
+    return Decimal(pulses)*360/ppr

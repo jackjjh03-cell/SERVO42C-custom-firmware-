@@ -1,6 +1,6 @@
 import unittest
 from studio.factory_motion import plan_increment, pulses_per_revolution
-from studio.core.factory_motion import absolute_increment,native_pulse_scale,nominal_encoder_delta
+from studio.core.factory_motion import absolute_increment,native_pulse_scale,nominal_encoder_delta,absolute_pulses,absolute_segment,NATIVE_FINITE_MAX_PULSES
 
 class FactoryMotionTests(unittest.TestCase):
     def test_factory_geometry(self):
@@ -26,6 +26,18 @@ class FactoryMotionTests(unittest.TestCase):
                     else:self.assertEqual(angle,0)
         for delta in (65537,-65537,True,1.2):
             with self.assertRaises(ValueError):absolute_increment(delta,25,16)
+    def test_multi_turn_absolute_pulse_encoding(self):
+        for g in (25,50):
+            for m in (1,16,37,256):
+                for delta in (-655360,655360,65537):
+                    total=absolute_pulses(delta,g,m)
+                    count=min(abs(total),NATIVE_FINITE_MAX_PULSES)
+                    angle=absolute_segment(count if total>0 else -count,g,m)
+                    args,n=plan_increment(angle,g,m,3,absolute=True)
+                    self.assertEqual(n,count)
+                    self.assertEqual(bool(args[0]&128),delta>0)
+        self.assertEqual(absolute_pulses(655360,25,16),32000)
+        with self.assertRaises(ValueError):absolute_segment(102401,25,16)
     def test_reject_invalid_inputs(self):
         for angle in (0, 361, -361, "NaN", "Infinity", "bad", 0.00001):
             with self.assertRaises(ValueError):plan_increment(angle, 25, 16, 1)

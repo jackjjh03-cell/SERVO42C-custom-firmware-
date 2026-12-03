@@ -10,7 +10,7 @@ from collections import deque
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 from studio.core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
-from studio.core.factory_motion import absolute_increment
+from .absolute_motion import execute_absolute_move, uart_hold_state
 from . import units, native_graph
 from .controller_pages import NativePages
 from decimal import Decimal
@@ -380,6 +380,7 @@ class NativeDashboard:
         self.timing=TimingObservation()
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
         self.progress_events=SimpleQueue()
+        self.absolute_updates=SimpleQueue()
         self.origin=None;self.target=None;self.first=True;self.enable_confirmed=False;self.recovery_attempted=False
         self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False
         self.motion_choice=tk.StringVar(value="Increment")
@@ -581,6 +582,13 @@ class NativeDashboard:
                 value=None;read_error=str(exc)
             if kind=="manual-read":return value
             result=read_snapshot(self.client,full,self.cancel)
+            if kind=="Mode":
+                value,note=value
+                result["mode_hold_note"]=note
+                if not result.get("verified") or result.get("warnings") or (note.endswith("hold confirmed.") and not uart_hold_state(result,True)):
+                    self.client.stop_disable()
+                    result=confirm_shutdown(self.client,read_snapshot(self.client,full=True))
+                    result["mode_hold_note"]="Mode selected; output inhibited because final hold readback was not confirmed."
             result["action_value"]=value
             if read_error:result["calibration_read_error"]=read_error
             return result
@@ -607,13 +615,34 @@ class NativeDashboard:
         location=self.pages.mode_file
         target=MODE_LABELS[mode]
         if not self.live or not self.live.get("verified") or self.live["data"][0]==mode:return
+        allow_protection=False
+        if mode==2 and self.live["data"].get(7)==0:
+            allow_protection=messagebox.askyesno("UART position hold","Protection is off. Enable stall protection and engage stationary hold after switching to UART? No leaves the motor inhibited.",parent=self.app.root)
         def work(c):
             c.stop_disable()
             shutdown=confirm_shutdown(c,read_snapshot(c,cancel=self.cancel))
             if not shutdown.get("verified") or shutdown.get("owner")!=1:
                 raise IOError("PC ownership and disabled state not confirmed; no mode write sent")
             if self.cancel.is_set():raise SnapshotCancelled("Mode change cancelled")
-            return self.pages.switch_mode(c,mode,profiles,location,self.cancel)
+            switched=self.pages.switch_mode(c,mode,profiles,location,self.cancel)
+            if mode!=2:return switched,""
+            if self.cancel.is_set():raise SnapshotCancelled("Mode change cancelled")
+            snapshot=read_snapshot(c,cancel=self.cancel)
+            if not uart_hold_state(snapshot,False,require_protection=not allow_protection):
+                return switched,"UART selected; output remains inhibited. Check protection, calibration and controller status."
+            try:
+                if snapshot["data"][7]==0:
+                    enabled=c.prepare_protected_uart_enable(True,self.cancel)
+                else:enabled=c.release_inhibit(self.cancel)
+                if not enabled:raise ValueError("Native enable did not engage")
+                final=read_snapshot(c,cancel=self.cancel)
+                if not uart_hold_state(final,True):raise IOError("Stationary hold not confirmed")
+            except (ValueError,IOError) as exc:
+                c.stop_disable()
+                confirm_shutdown(c,read_snapshot(c))
+                if self.cancel.is_set():raise SnapshotCancelled("Mode hold cancelled")
+                return switched,"UART selected; hold unavailable, output inhibited: "+str(exc)
+            return switched,"UART selected; stationary position hold confirmed."
         if self.action("Mode",work,full=True):
             self.velocity=None;self.hold_active=False
     def sync_transport(self):
@@ -719,7 +748,7 @@ class NativeDashboard:
         live=self.live
         if not live or not live.get("verified") or live.get("owner")!=1 or live["data"][0]!=2:return False
         return bool(self.hold_active or self.velocity is not None or live["data"][25] or
-            (self.future is not None and self.kind in ("Move","Velocity","Hold jog","Raw torque")) or
+            (self.future is not None and self.kind in ("Move","Absolute progress","Velocity","Hold jog","Raw torque")) or
             (self.pending_action and self.pending_action[0] in ("Move","Velocity","Hold jog","Raw torque")))
     def stop_motion(self):
         if not self.can_stop_motion():return
@@ -761,22 +790,10 @@ class NativeDashboard:
         expected_direction=self.live['data'].get(5) if self.live and self.live.get('direction_capable') else None
         try:speed,profile=self.pages.motion_values()
         except ValueError as exc:a.message.set(str(exc));return
+        shared=bool(self.live and self.live.get("display_origin_capable"))
         def work(c):
-            def check():
-                if self.cancel.is_set():raise ValueError("Absolute move cancelled")
-            check()
-            if c.identify()!=2:raise ValueError("Select UART for absolute positioning")
-            if expected_direction is not None and c.query(5)!=expected_direction:raise ValueError("Direction changed; no move sent")
-            check()
-            sample=(c.encoder_sample_checked(2,check) if hasattr(c,"encoder_sample_checked") else c.encoder_sample(2))
-            if sample is None:raise IOError('No valid fresh encoder position')
-            check();geometry=c.query(11);check();microsteps=c.query(3);check()
-            delta=target-signed_delta48(sample[1],origin)
-            angle,count,residual=absolute_increment(delta,geometry,microsteps)
-            if not count:return ("0",0,target)
-            actual=c.start_increment(angle,speed,profile,self.cancel,expected_geometry=(geometry,microsteps))
-            if actual!=count:raise IOError("Absolute command pulse count differs")
-            return (str(angle),actual,target)
+            return execute_absolute_move(c,target,origin,expected_direction,speed,profile,self.cancel,read_snapshot,self.progress,
+                                         lambda result,target:self.absolute_updates.put((result,target)),shared)
         self.action("Move",work)
     def units(self):
         a=self.app
@@ -840,7 +857,7 @@ class NativeDashboard:
             self.target=None;self.previous=None
             self.history.clear();self.frozen=[];a.graph_paused.set(False)
         if result.get("verified") and not result.get("warnings") and not data[26]:self.recovery_attempted=False
-        if self.kind=="Enable" and result.get("verified") and result["owner"]==1 and not result["inhibit"]:self.enable_confirmed=True
+        if self.kind in ("Enable","Mode") and result.get("verified") and result["owner"]==1 and not result["inhibit"]:self.enable_confirmed=True
         if old_geometry!=(self.full.get(11),self.full.get(3)) or not result.get("verified") or result.get("warnings") or result["storage"] or result["calibration"] or data[26] or data[34]:
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
         if was_cal or changed or self.kind=="Mode":
@@ -1079,6 +1096,16 @@ class NativeDashboard:
         self.controls()
     def pump(self):
         self.render_progress()
+        latest=None
+        while True:
+            try:latest=self.absolute_updates.get_nowait()
+            except Empty:break
+        if latest is not None and self.future is not None and self.kind=="Move" and not self.cancel.is_set():
+            result,target=latest
+            self.kind="Absolute progress";self.target=target
+            try:self.render(result)
+            finally:self.kind="Move"
+            self.controls()
         if self.future is not None:
             if not self.future.done():return
             f=self.future;kind=self.kind;self.future=None
@@ -1108,6 +1135,7 @@ class NativeDashboard:
                 elif kind in ("Read knots","Restore calibration") and result.get("calibration_read_error"):self.app.message.set(result["calibration_read_error"])
                 elif kind=="Restore calibration":self.app.message.set("Calibration restored and all 200 committed records verified; motor disabled.")
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
+                elif kind=="Mode" and result.get("mode_hold_note"):self.app.message.set(result["mode_hold_note"])
                 elif kind=="Enable" and not result.get("action_value"):self.app.message.set("PC inhibit released; motor not enabled. Check native EN input and drive status.")
                 elif kind not in ("open","poll","Move","manual-read","Review PID gains") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
             except (SnapshotCancelled,native.MotionCancelled) as exc:
@@ -1125,7 +1153,7 @@ class NativeDashboard:
                 # An owned active motion or calibration gets one inhibit,
                 # never a retransmitted move or a standalone stop.
                 cached_active=bool(self.live and self.live.get("data",{}).get(25))
-                motion_failed=(kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial","Performance test") or
+                motion_failed=(kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Mode","Enable","Calibration","PID trial","Performance test") or
                                self.velocity is not None or cached_active or (self.cal_busy and self.failures==0))
                 if kind in ("disable","Hold release"):motion_failed=False # release worker already attempted verified Disable
                 if kind=="UART transport":self.sync_transport()
