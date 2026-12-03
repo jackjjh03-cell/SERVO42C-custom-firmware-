@@ -10,10 +10,10 @@ OpenSERVO42C is custom firmware and a desktop application for the MKS SERVO42C c
 - Constant-speed, trapezoidal and S-curve motion profiles with independent acceleration and deceleration.
 - PC-based motion planning and reusable motion presets.
 - Separate motor settings and named profiles for OPEN, FOC and UART.
-- Automatic PID tuning with response comparisons and manual gain adjustment.
+- Quick and thorough automatic PID tuning with response comparisons and manual gain adjustment.
 - Onboard and PC-controlled encoder calibration.
-- Live graphs, electrical feedback, CSV export and diagnostic reports.
-- Firmware backup, recovery and programming guidance through OpenSERVO42C Studio.
+- Live graph overview, resizable graph windows, adjustable scaling, electrical feedback, CSV export and diagnostic reports.
+- Offline firmware backup verification and recovery tools in Studio's Advanced tools menu.
 
 ## Hardware
 
@@ -37,6 +37,8 @@ Open the latest successful workflow and download its matched development package
 4. On Windows, install Python with Tcl/Tk support, run `setup_studio.cmd`, then open `Start Studio.vbs`. Use Python 3.8 on Windows 7.
 5. Connect a compatible USB-to-UART adapter and select its COM port in Studio. Match the controller's baud rate and address (normally 115200 and E0).
 6. Click **Connect controller**. Select UART for direct motor movement from Studio, or keep OPEN/FOC for external STEP/DIR control.
+
+The serial port is selected manually each time Studio starts. Firmware programming and recovery are separate from the normal workspace; open **Advanced tools** while disconnected to access those utilities.
 
 Start with an unloaded, secured motor and an independent means of cutting motor power. Connecting Studio does not enable the motor.
 
