@@ -6,14 +6,12 @@ OpenSERVO42C Studio brings these features together in a single desktop applicati
 
 ## Downloads
 
-| Download | Description |
+| Download | Documentation |
 | --- | --- |
-| [OpenSERVO42C firmware](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/raw/refs/heads/main/firmware/OpenSERVO42C-application.hex) | Ready-to-flash HEX file |
-| [OpenSERVO42C Studio](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) | Desktop application with matching firmware and documentation |
+| [Firmware HEX](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/raw/refs/heads/main/firmware/OpenSERVO42C-application.hex) | [Flashing instructions](firmware/README.md) |
+| [OpenSERVO42C Studio](https://github.com/jackjjh03-cell/SERVO42C-custom-firmware-/actions/workflows/factory-core.yml) | [Operation documentation](studio/README.md) |
 
-For Studio, open the latest successful build and download the `OpenSERVO42C-matched` archive under **Artifacts**. GitHub may require you to sign in.
-
-[Flashing instructions](firmware/README.md) · [Studio user guide](studio/README.md)
+To download Studio, open the latest successful build and select the `OpenSERVO42C-matched` archive under **Artifacts**. The archive includes the matching firmware. GitHub may require you to sign in.
 
 ## OpenSERVO42C Studio
 
@@ -45,7 +43,7 @@ A 3.3 V USB-to-UART adapter is required for serial communication. See the [hardw
 4. Connect the USB-to-UART adapter using a common ground and crossed TX/RX connections.
 5. Select the serial port, baud rate and address in Studio (normally 115200 baud and E0), then click **Connect controller**.
 
-Studio supports Windows and Linux. Use Python 3.8 on Windows 7. See the [Studio user guide](studio/README.md) for Linux setup and detailed operating instructions.
+Studio supports Windows and Linux. Use Python 3.8 on Windows 7. See the [operation documentation](studio/README.md) for Linux setup and detailed operating instructions.
 
 Connecting Studio does not enable the motor. Secure the motor before enabling output and keep an independent means of disconnecting motor power.
 
