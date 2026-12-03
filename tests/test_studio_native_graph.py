@@ -57,6 +57,24 @@ class NativeGraphTests(unittest.TestCase):
         self.assertIsNotNone(canvas.trace_view)
         self.assertTrue(canvas.tk.call.called)
         self.assertTrue(canvas.create_line.called)
+    def test_minimum_span_and_fixed_limits(self):
+        lo,hi=graph.axis_limits([-.00058,-.00066],"Position (rev)","Minimum span",".01")
+        self.assertAlmostEqual(hi-lo,.01)
+        self.assertLess(lo,-.00066);self.assertGreater(hi,-.00058)
+        lo,hi=graph.axis_limits([0,100],"Position (deg)","Minimum span","1")
+        self.assertLess(lo,0);self.assertGreater(hi,100)
+        self.assertEqual(graph.axis_limits([2043,2066],"Current feedback","Manual range",lower="2000",upper="2100"),(2000,2100))
+        for lo,hi in (("1","0"),("nan","1"),("0","inf"),("","1")):
+            with self.assertRaises(ValueError):graph.axis_limits([0,1],"Position","Manual range",lower=lo,upper=hi)
+        with self.assertRaises(ValueError):graph.axis_limits([0,1],"Position","Minimum span","0")
+    def test_manual_scale_clips_without_replacing_samples(self):
+        trace=[(0,-2),(1,2),(2,3),(3,0)]
+        segments=graph.clipped_segments(trace,-1,1)
+        self.assertEqual(len(segments),2)
+        self.assertEqual(segments[0],[(.25,-1),(.75,1)])
+        self.assertEqual(segments[1][-1],(3,0))
+        self.assertEqual(trace,[(0,-2),(1,2),(2,3),(3,0)])
+        self.assertEqual(graph.clipped_segments([(0,5),(1,5)],-1,1),[])
     def test_no_invented_load(self):
         self.assertNotIn("Load",graph.VIEWS)
         with self.assertRaises(ValueError):graph.window([row(0)],10,"Load")
