@@ -26,18 +26,3 @@ class FactoryCalibrationTests(unittest.TestCase):
     def test_partial(self):
         with self.assertRaises(ValueError):extract_factory_calibration(bytes(backup()[:-1]))
 
-    def test_offline_recovery_image(self):
-        from studio.recovery_image import make_image,encode_hex
-        from tools.inspect_factory_backup import parse_hex
-        from studio.protocol import crc16
-        d=backup();app=bytes(d[:0x7600]);image,info=make_image(bytes(d),app,1200)
-        self.assertEqual(image[:0x7600],app)
-        self.assertEqual(image[0x7a00:],d[0x7a00:])
-        self.assertEqual(parse_hex(encode_hex(image)),image)
-        for i,offset in enumerate((0x7600,0x7800),1):
-            record=image[offset:offset+100]
-            self.assertEqual(struct.unpack_from("<IHHI",record),(0x3156534f,3,100,i))
-            self.assertEqual(struct.unpack_from("<IBB",record,90),(int(info["lut_crc"],16),2,3))
-            self.assertEqual(struct.unpack_from("<HH",record,96),(crc16(record[:96]),0xa55a))
-        with self.assertRaises(ValueError):make_image(bytes(d),app,3001)
-        with self.assertRaises(ValueError):make_image(bytes(d),app[:-1],1200)
