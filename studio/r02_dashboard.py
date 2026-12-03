@@ -230,7 +230,7 @@ class NativeDashboard:
         ttk.Label(self.motion_selector,text="UART movement").pack(side="left")
         self.motion_picker=ttk.Combobox(self.motion_selector,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=28)
         self.motion_picker.pack(side="left",padx=4);self.motion_picker.bind("<<ComboboxSelected>>",lambda _:(self.hold_release(abort=True),self.controls()))
-        self.normal_stop=ttk.Button(app.dashboard_stop.master,text="Stop motion / Hold",command=self.stop_motion)
+        app.dashboard_stop.configure(text="Stop motion",command=self.stop_motion)
         self.pages=NativePages(self)
         for cv in (app.graph,self.pages.trace_canvas):
             cv.bind("<Motion>",lambda e,c=cv:native_graph.cursor(c,e),add="+")
@@ -321,7 +321,8 @@ class NativeDashboard:
         calibrated=bool(d.get(35)==d.get(36)==d.get(37)==1 and d.get(34)==0)
         extended=bool(self.live and self.live.get("extension"))
         move=ready and calibrated and selected>=2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"] and (not extended or self.live["extension"]["gates"]==3)
-        a.mode_picker.configure(values=MODE_LABELS,state="readonly" if disabled else "disabled")
+        switch_allowed=bool(online and self.live.get("verified") and not self.cal_busy)
+        a.mode_picker.configure(values=MODE_LABELS,state="readonly" if switch_allowed else "disabled")
         # A failed/partial read is not proof that trajectory support is absent.
         # Retain the user\'s motion selection across link recovery; controls
         # remain blocked until fresh native readiness is verified.
@@ -335,7 +336,7 @@ class NativeDashboard:
             if not self.motion_selector.winfo_manager():self.motion_selector.pack(fill="x",pady=3,before=a.dashboard_stop.master)
             self.motion_picker.configure(values=MOTION_LABELS if extended else ("Increment","Absolute"),state="readonly" if online and not self.hold_active and not d.get(25) else "disabled")
         else:self.motion_selector.pack_forget()
-        a.apply_mode_button.configure(text="Switch mode",state="normal" if disabled and min(selected,2)!=d[0] else "disabled")
+        a.apply_mode_button.configure(text="Apply mode",state="normal" if switch_allowed and min(selected,2)!=d[0] else "disabled")
         a.save_mode_button.configure(state="disabled")
         a.save_mode_button.pack_forget()
         # Actual native readback, not a remembered toggle preference.
@@ -343,12 +344,12 @@ class NativeDashboard:
         released=verified and not self.live["inhibit"]
         edits=self.pages.pending_controller_edits() if disabled else ""
         can_hold=(ready or (d.get(0)==2 and self.ready(False))) and disabled and min(selected,2)==d[0] and (not selected or calibrated) and not edits
-        if released and self.live["owner"]:
-            a.dashboard_enable.configure(text="Release motor",style="Stop.TButton",state="normal" if not self.close_pending and not self.disable_pending else "disabled")
-        elif released:
-            a.dashboard_enable.configure(text="Take control / release",style="TButton",state="normal" if online else "disabled")
+        if released or self.cal_busy or (self.future is not None and self.kind in ("Enable","PID trial","Performance test","Calibration","Mode")):
+            a.dashboard_enable.configure(text="Disable",style="Stop.TButton",state="normal" if self.client is not None and not self.close_pending and not self.disable_pending else "disabled")
+        elif not verified and self.client is not None and self.cached is not None:
+            a.dashboard_enable.configure(text="Disable",style="Stop.TButton",state="normal" if not self.close_pending and not self.disable_pending else "disabled")
         else:
-            a.dashboard_enable.configure(text="Hold motor" if selected>=2 else "Enable motor",style="Enable.TButton",state="normal" if can_hold else "disabled")
+            a.dashboard_enable.configure(text="Enable",style="Enable.TButton",state="normal" if can_hold else "disabled")
         input_error=self.pages.motion_input_error(selected) if move else ""
         for b in (a.dashboard_forward,a.dashboard_reverse):
             b.configure(state="normal" if uart_visible and move and not input_error and selected!=6 and (selected==2 or extended) else "disabled")
@@ -356,12 +357,6 @@ class NativeDashboard:
             else:b.grid_remove()
         # STOP is independent of the UART panel and must remain accessible.
         a.dashboard_stop.grid_configure(column=2 if uart_visible and selected!=6 else 0,columnspan=1 if uart_visible and selected!=6 else 3)
-        if uart_visible and selected==3:
-            self.normal_stop.grid(row=1,column=0,columnspan=3,sticky="ew",pady=(4,0))
-            stopping=self.hold_stop_pending or self.disable_pending or self.close_pending
-            requested=self.velocity is not None or (self.future is not None and self.kind=="Velocity") or (self.pending_action and self.pending_action[0]=="Velocity")
-            self.normal_stop.configure(state="normal" if requested and not stopping else "disabled")
-        else:self.normal_stop.grid_remove()
         shared=bool(self.live and self.live.get("display_origin_capable"))
         a.zero_button.configure(text="Set zero" if shared else "Set local zero",
             state="normal" if self.can_zero() else "disabled")
@@ -372,23 +367,23 @@ class NativeDashboard:
             for b in buttons:b.configure(state="normal" if move and visible_motion==6 and mode==1 and not input_error and self.origin is not None and self.position is not None else "disabled")
         a.increment_row.pack_forget()
         a.arm_button.configure(state="disabled");a.motor_current_picker.configure(state="disabled")
-        a.dashboard_stop.configure(text="STOP / Disable",state="normal" if self.client is not None and not self.close_pending else "disabled")
+        a.dashboard_stop.configure(text="Stop motion",state="normal" if self.can_stop_motion() else "disabled")
         a.dashboard_ack.configure(state="normal" if disabled and d.get(26) else "disabled")
-        hints=("External STEP/DIR; native EN mode applies.","External STEP/DIR; native EN mode applies.","Click a direction to move by the selected increment.","Continuous rotation: click a direction to start; Stop motion / Hold retains holding torque. STOP / Disable removes output. Lease expiry disables output.","Press and hold a direction button; release to stop and hold position.","Experimental bounded raw torque request; not calibrated N·m. Direction buttons apply the demand.","Enter a target coordinate and click Absolute move. Set local zero first.")
+        hints=("External STEP/DIR; native EN mode applies.","External STEP/DIR; native EN mode applies.","Click a direction to move by the selected increment.","Continuous rotation: click a direction to start; Stop motion retains holding torque. Disable removes output. Lease expiry disables output.","Press and hold a direction button; release to stop and hold position.","Experimental bounded raw torque request; not calibrated N·m. Direction buttons apply the demand.","Enter a target coordinate and click Absolute move. Set local zero first.")
         if self.client is None:hint="Connecting — select mode after readback."
         elif self.cal_busy:hint="Calibration in progress. Disable cancels the sweep."
         elif not self.available():hint="Controller busy — Disable remains available."
         elif not online or not self.live.get("verified"):hint="Control state unknown; use Diagnostics to inspect communication."
-        elif not self.live["inhibit"] and not self.live["owner"]:hint="Monitoring only. Press Disable to take control before changing settings."
-        elif disabled and not d.get(7):hint=("Protection is off. Hold motor can explicitly enable and save Protection before energizing." if d.get(0)==2 else "Enable Protection in Motor setup → System before enabling the motor.")
+        elif not self.live["inhibit"] and not self.live["owner"]:hint="Monitoring only. Apply a mode to take control automatically, or Disable before editing settings."
+        elif disabled and not d.get(7):hint=("Protection is off. Enable can explicitly enable and save Protection before energizing." if d.get(0)==2 else "Enable Protection in Motor setup → System before enabling the motor.")
         elif disabled and d.get(0) and not calibrated:hint="Encoder not calibrated or faulted. Check Calibration before enabling."
         elif disabled and not ready:hint="Inspect the fault/status below before enabling."
         elif disabled and min(selected,2)!=d[0]:hint="Switch mode to apply the selected operating mode."
         elif disabled and edits:hint=edits
-        elif disabled:hint="Motor output released. Use Hold motor in UART or Enable motor in OPEN/FOC."
+        elif disabled:hint="Motor output released. Use Enable to energize the selected mode."
         elif not d[24]:hint="PC inhibit released; waiting for native EN input or motor readiness."
-        elif d[0]==2 and not d[25]:hint="UART holding position — ready to move. Release motor for free shaft movement."
-        else:hint="Motor enabled. Release or Stop before changing mode or settings."
+        elif d[0]==2 and not d[25]:hint="UART holding position — ready to move. Disable for free shaft movement."
+        else:hint="Motor enabled. Apply a mode to switch with output inhibited; Disable before editing settings."
         if input_error:hint="Motion blocked: "+input_error+". "+hint
         a.dashboard_hint.set(hint+" "+hints[selected])
         if not uart_visible and self.pages.planner.frame.winfo_manager():
@@ -400,7 +395,7 @@ class NativeDashboard:
         def admissible():
             return (self.client is not None and self.live is not None and
                 (self.live.get("verified") or kind in ("Diagnostic read","Read settings")) and
-                not self.cal_busy and self.available() and self.velocity is None)
+                not self.cal_busy and self.available() and (self.velocity is None or kind=="Mode"))
         if not admissible():
             a.message.set("Controller busy, moving or link unknown. Disable remains available.");return False
         if confirm and not messagebox.askyesno("Confirm "+kind,confirm,parent=a.root):return False
@@ -446,8 +441,14 @@ class NativeDashboard:
         profiles={k:dict(v) for k,v in self.pages.mode_profiles.items()}
         location=self.pages.mode_file
         target=MODE_LABELS[mode]
-        detail=" Restore its saved PC profile." if target in profiles else " No saved target profile; existing shared values will remain."
-        self.action("Mode",lambda c:self.pages.switch_mode(c,mode,profiles,location,self.cancel),"Switch to "+target+" while output is inhibited?"+detail+" The current mode is captured if not already saved.",True)
+        if not self.live or not self.live.get("verified") or self.live["data"][0]==mode:return
+        def work(c):
+            c.stop_disable()
+            confirm_shutdown(c,read_snapshot(c,cancel=self.cancel))
+            if self.cancel.is_set():raise SnapshotCancelled("Mode change cancelled")
+            return self.pages.switch_mode(c,mode,profiles,location,self.cancel)
+        if self.action("Mode",work,full=True):
+            self.velocity=None;self.hold_active=False
     def sync_transport(self):
         c=self.client
         if c is None:return
@@ -459,11 +460,9 @@ class NativeDashboard:
         self.action("UART transport",lambda c:c.change_transport(baud,address,self.cancel),
                     "Change the controller's stored UART setting while output is inhibited? Studio will reconnect at the requested setting. If communication is lost, check the OLED and reconnect manually.",True)
     def toggle_motor(self):
-        if not self.live or not self.live.get("verified"):
-            self.app.message.set("Motor state unknown; use STOP / Disable or independent cutoff.");return
-        if not self.live["inhibit"]:
-            if not self.live["owner"] and not messagebox.askyesno("Take control","Stop standalone motion and release motor output to establish Studio ownership?",parent=self.app.root):return
+        if self.app.dashboard_enable.cget("text")=="Disable":
             self.disable();return
+        if not self.live or not self.live.get("verified"):return
         self.enable()
     def enable(self):
         mode=MODE_LABELS.index(self.app.mode_choice.get())
@@ -499,9 +498,7 @@ class NativeDashboard:
             self.action("Set zero",work)
             return
         if self.live is None or not self.live["inhibit"] or self.live["data"][24] or self.position is None:return
-        if not messagebox.askyesno("Set local zero","Set Studio's session-relative position zero? This does not change the factory calibration or flash.",parent=self.app.root):return
-        # The confirmation dialog permits polling and fault/mode changes.
-        # Never capture a zero from an invalidated or newly enabled sample.
+        # Set zero changes only the display coordinate, not calibration or flash.
         if not (self.live and self.live.get("verified") and self.live["inhibit"] and
                 not self.live["data"][24] and not self.live["data"][25] and self.position is not None and
                 self.live["data"][0] in (1,2) and not self.live["data"][34] and
@@ -550,18 +547,18 @@ class NativeDashboard:
             return 'break'
         if self.app.mode_choice.get()==MODE_LABELS[2] and self.motion_choice.get()=="Hold-to-jog":return 'break'
         return None
+    def can_stop_motion(self):
+        if self.client is None or self.disable_pending or self.close_pending or self.hold_stop_pending:return False
+        live=self.live
+        if not live or not live.get("verified") or live.get("owner")!=1 or live["data"][0]!=2:return False
+        return bool(self.hold_active or self.velocity is not None or live["data"][25] or
+            (self.future is not None and self.kind in ("Move","Velocity","Hold jog","Raw torque")) or
+            (self.pending_action and self.pending_action[0] in ("Move","Velocity","Hold jog","Raw torque")))
     def stop_motion(self):
-        # Only a locally requested velocity/jog may retain drive on release.
-        # STOP/Disable, faults and torque continue using the shutdown path.
-        if not self.hold_active and self.velocity is None and not (
-                self.future is not None and self.kind in ("Velocity","Hold jog")) and not (
-                self.pending_action and self.pending_action[0] in ("Velocity","Hold jog")):
-            return
-        if self.disable_pending or self.close_pending:return
+        if not self.can_stop_motion():return
         self.hold_active=False;self.velocity=None;self.hold_stop_pending=True
         self.cancel.set();self.poll_cancel.set()
-        if self.pending_action and self.pending_action[0] in ("Hold jog","Velocity"):
-            self.pending_action=None
+        self.pending_action=None
         self.controls()
         self.app.message.set("Stopping motion; native position hold will be verified.")
     def start_leased(self,selected,direction,hold=False):
@@ -701,7 +698,7 @@ class NativeDashboard:
             self.last_error="; ".join(result["warnings"])
             a.message.set("Connected; optional readback unavailable: "+result["warnings"][0])
         selected=MODE_LABELS.index(a.mode_choice.get()) if a.mode_choice.get() in MODE_LABELS else -1
-        if self.first or changed or self.kind=="Mode" and min(selected,2)!=data[0] or data[24] and min(selected,2)!=data[0]:
+        if self.first or changed or self.kind=="Mode" and min(selected,2)!=data[0]:
             a.mode_choice.set(MODE_LABELS[data[0]])
         if len(data)==len(FIELDS):self.first=False
         a.active_mode.set("Controller mode: "+MODE_LABELS[data[0]])
@@ -1024,9 +1021,9 @@ class NativeDashboard:
         try:a.save_ui_preferences()
         except OSError as exc:a.message.set("Preferences not saved: "+str(exc))
         a.graph.unbind("<Motion>");a.graph.unbind("<Leave>")
-        self.normal_stop.destroy();self.pages.close();a.native=None
+        a.dashboard_stop.configure(command=a.disable);self.pages.close();a.native=None
         a.mode_picker.configure(values=__import__("studio.presentation",fromlist=["MODE_LABELS"]).MODE_LABELS)
-        a.apply_mode_button.configure(text="Apply")
+        a.apply_mode_button.configure(text="Apply mode")
         a.save_mode_button.pack(side="left",padx=4,after=a.apply_mode_button)
         a.increment_picker.configure(values=("Hold","1","5","10","25","50","100","200"))
         a.native_report_button.pack_forget();a.native_save_button.pack_forget()
