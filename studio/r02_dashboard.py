@@ -87,6 +87,9 @@ def read_snapshot(client,full=False,cancel=None):
     # temporary gains/mode or ordinary enable state as a synchronized report.
     if ext and ext['cal_state'] in (1,2,3):
         return {"cal_busy":True,"extension":ext,"received":time.monotonic()}
+    if full or not hasattr(client,"tuning_capable"):
+        try:client.tuning_capable=exchange(0x8d,[0xfa],4)==0x54554e45
+        except (IOError,ValueError):client.tuning_capable=False
     fields=range(len(FIELDS)) if full else LIVE_FIELDS
     data={};pulse_stamp=None
     for i in fields:
@@ -150,7 +153,7 @@ def read_snapshot(client,full=False,cancel=None):
             raise IOError("Native calibration state changed during snapshot; read again")
         if final_state!=ext['cal_state']:raise IOError("Native calibration state changed during snapshot; read again")
     check()
-    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified}
+    return {"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable}
 
 
 def confirm_shutdown(client,result):
