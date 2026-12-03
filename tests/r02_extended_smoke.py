@@ -414,6 +414,26 @@ def main():
         assert window is not None and window.title()=="Firmware update / recovery"
         assert c.writes==old
         window.destroy()
+        # The window manager close must take the same safe path as Disconnect
+        # when Studio owns a running motor, including failed shutdown consent.
+        c.fail_stop=False;c.events.clear();c.inhibited=False;c.gates=3;c.motion=0
+        a.connect_native()
+        wait(lambda:a.native and a.native.live and a.native.future is None)
+        a.native.motion_choice.set("Velocity (continuous rotation)");a.choose_mode()
+        a.native.move_steps(1)
+        wait(lambda:a.native.velocity is not None and a.native.future is None)
+        destroyed=[]
+        root.bind("<Destroy>",lambda event:destroyed.append(True) if event.widget is root else None)
+        c.fail_stop=True
+        messagebox.askyesno=lambda title,*args,**kwargs:title!="Shutdown not confirmed"
+        root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+        wait(lambda:a.native and not a.native.close_pending and a.native.future is None)
+        assert not destroyed and c.gates==3 and 'close' not in c.events
+        c.fail_stop=False
+        root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+        wait(lambda:bool(destroyed))
+        assert a.native is None and c.events[-2:]==['disable','close']
+        assert c.inhibited and not c.gates and not c.motion and a.worker._shutdown
         a.worker.shutdown(wait=True)
-    root.destroy();print('PASS: extended native Studio connection, jog, disable, calibration progress, knot readback and confirmed shutdown before disconnect.')
+    print('PASS: extended native Studio connection, jog, disable, calibration progress, knot readback and confirmed shutdown before disconnect or window close.')
 if __name__=='__main__':main()
