@@ -57,6 +57,8 @@ To change modes, disable motor output, select the desired operating mode and app
 
 If the controller is operating independently, **Take control / release** allows Studio to stop it and establish control. With output inhibited, **Hold motor** enables stationary position hold in UART mode. In OPEN and FOC, **Enable motor** releases the PC inhibit and the controller follows its configured EN input.
 
+The same enable/release and stop controls are available in Motor setup. Unapplied active settings block enabling. Studio confirms the first enable in each connection; enabling protection separately still requires consent.
+
 The button changes to **Release motor** when Studio's inhibit is released. The displayed motor status reflects the controller's actual enable, movement and fault state.
 
 There are two different ways to stop a UART movement:
@@ -85,7 +87,7 @@ For an increment, choose Degrees or Steps, then select a preset or enter a custo
 
 Finite movements are limited to one revolution per command. Speed is entered in pulses per auxiliary timer tick. Torque duration uses native timer ticks. Invalid movement parameters disable the movement controls until corrected.
 
-To use absolute positioning, disable output and select **Set local zero**. Enter the desired position using the selected position units. The local zero is retained across ordinary enable/disable transitions; it is separate from encoder calibration and does not change the OLED position reference. Re-establish the local reference after a calibration, mode change or loss of valid position data.
+With matching firmware, **Set zero** establishes a shared OLED and Studio position reference while inhibited or during a confirmed stationary UART hold. The firmware establishes zero after startup and successful calibration. This does not alter the encoder calibration or motor-control coordinates. Older firmware uses a Studio-local zero instead. Enter absolute targets relative to the displayed zero.
 
 The position display supports degrees, revolutions, millimeters, inches and encoder counts. Travel per revolution is the distance your mechanism moves during one motor revolution, in millimeters. For example, enter 8 for an 8 mm lead screw driven directly by the motor. This field appears when millimeters or inches are selected and is only used to convert display and position-command units.
 
@@ -103,6 +105,12 @@ The settings page is divided into four tabs.
 Disable output before writing controller settings. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over or focus a setting for its description and accepted range.
 
 **Apply** writes the selected settings and verifies controller readback. The controller's factory settings are stored in flash. Saving a PC profile is a separate operation.
+
+### Direction and fault recovery
+
+With matching firmware, reversing the controller direction also reverses the displayed position, following error and Studio movement convention. In System, select the observed native positive shaft direction to label the movement buttons CW and CCW. Until verified on the bench, the buttons show positive and negative. CSV samples retain native coordinates.
+
+Stall recovery defaults to Manual. The optional one-shot acknowledgement clears an isolated stall only after verified output shutdown. It never enables the motor, restarts a movement or clears unrelated faults.
 
 ### Named profiles
 
@@ -202,11 +210,13 @@ For initial calibration, use the controller's onboard Calibrate menu if serial c
 
 Once connected, the Calibration page can start the native sweep, display its progress and read the stored calibration knots. The table can be graphed and exported to CSV. Calibration is specific to the motor and encoder alignment; do not import another controller's calibration table.
 
+The live encoder panel shows the raw 14-bit sensor reading, calibrated angle and native multi-turn position when available. These are sequential UART readings, not simultaneous measurements of calibration accuracy.
+
 The calibration procedure moves the shaft even while normal output is inhibited. Disconnect the mechanical load, secure the motor and keep a separate power cutoff available.
 
 ## PID tuning
 
-Select UART mode, disable output and open PID tuning. The page shows the current Kp, Ki and Kd values and explains any conditions that prevent automatic tuning. The motor must be calibrated, protected and under Studio control. **Edit gains** opens the active mode's settings for manual adjustment.
+Select UART mode and open PID tuning with output inhibited or in a confirmed stationary Studio-owned hold. The page shows the current Kp, Ki and Kd values and explains any conditions that prevent automatic tuning. The motor must be calibrated, protected and under Studio control. **Edit gains** opens the active mode's settings for manual adjustment.
 
 Choose an optimization objective:
 
@@ -221,7 +231,11 @@ Choose **Quick** to compare proportional gain adjustments in up to five pairs of
 
 The results include position, error and demand traces, RMS error, overshoot, settling time and control effort. Select a trial and direction to compare it with the original response. Export the trial samples if you want to retain them.
 
-Trial gains are temporary. The original gains are restored and the motor remains disabled after the procedure. Use **Review recommended gains** to transfer the recommendation into the UART editor after verifying the tested settings are still applicable. Review, apply and save the profile separately. Manual gain adjustments are available in Motor setup.
+Trial gains are temporary. The original gains are restored. If the trial began in a confirmed stationary hold, Studio attempts to restore that hold only after successful completion and fresh safety readback. Otherwise output remains inhibited. Cancellation or failure does not restore hold. Use **Review recommended gains** to transfer the recommendation into the UART editor after verifying the tested settings are still applicable. Review, apply and save the profile separately. Manual gain adjustments are available in Motor setup.
+
+### Performance test
+
+Run the performance test to measure three forward/reverse 10-degree response pairs using the existing gains. It reports endpoint repeatability, response metrics and recorded traces without adjusting gains. The same motion checks and cancellation behavior apply.
 
 ## Diagnostics
 
