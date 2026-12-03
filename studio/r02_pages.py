@@ -158,15 +158,17 @@ class NativePages:
         inner=ttk.Frame(canvas);win=canvas.create_window((0,0),window=inner,anchor="nw")
         self.system_scroll=canvas
         self.system_inner=inner
-        def resize_system(event=None):
-            if not canvas.winfo_exists():return
-            width=max(1,canvas.winfo_width())
-            canvas.itemconfigure(win,width=width)
-            height=max(inner.winfo_reqheight(),inner.winfo_height())
-            canvas.configure(scrollregion=(0,0,width,height))
+        def resize_system(event=None,c=canvas,w=win,body=inner):
+            # The later mode-editor loop reuses canvas/inner/win names.
+            # Bind the System widgets now, rather than resizing UART later.
+            if not c.winfo_exists():return
+            width=max(1,c.winfo_width())
+            c.itemconfigure(w,width=width)
+            height=max(body.winfo_reqheight(),body.winfo_height())
+            c.configure(scrollregion=(0,0,width,height))
         inner.bind("<Configure>",resize_system)
         canvas.bind("<Configure>",resize_system)
-        canvas.bind("<Map>",lambda _:canvas.after_idle(resize_system))
+        canvas.bind("<Map>",lambda _,c=canvas:c.after_idle(resize_system))
         canvas.after_idle(resize_system)
         ttk.Label(inner,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
         ttk.Label(inner,text="Disable before editing settings. Apply writes changes; controller values are shown beside each field.",wraplength=620).pack(anchor="w",pady=(0,4))
@@ -216,7 +218,7 @@ class NativePages:
         def toggle_details():
             if factory.winfo_manager():factory.pack_forget();detail_toggle.configure(text="Show additional settings")
             else:factory.pack(fill="x",pady=4);detail_toggle.configure(text="Hide additional settings")
-            inner.after_idle(resize_system)
+            self.system_inner.after_idle(resize_system)
         detail_toggle.configure(command=toggle_details)
         self.factory_readback={}
         for row,(i,label,reason) in enumerate(((10,"Alternate microsteps","Factory custom-step memory"),
