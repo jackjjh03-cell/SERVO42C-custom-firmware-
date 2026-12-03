@@ -57,11 +57,11 @@ Use the mouse wheel or scrollbar to move through longer pages.
 
 UART communication remains available for monitoring and configuration in OPEN and FOC. Direct movement controls are shown when UART mode is selected and confirmed by the controller.
 
-Select the desired operating mode and click **Apply mode**. Studio establishes PC ownership, inhibits output, verifies shutdown, changes mode and restores its last applied or captured PC settings if available. OPEN and FOC remain inhibited after a change. Selecting UART establishes stationary hold at the current shaft angle after the profile is restored and protection, calibration and safe enable conditions are confirmed. If those checks fail, output remains inhibited. No movement command is sent when switching modes.
+Select the desired operating mode and click **Apply mode**. Studio establishes PC ownership, inhibits output, verifies shutdown, changes mode and restores its last applied or captured PC settings if available. OPEN and FOC remain inhibited after a change. Selecting UART arms the native enable request after the profile is restored and protection and calibration are confirmed. The controller holds the current shaft position when the configured EN policy permits output; otherwise Studio shows that it is armed and waiting for physical EN. If the safety checks fail, output remains inhibited. No movement command is sent when switching modes.
 
 ### Enabling and stopping the motor
 
-The green **Enable** button energizes stationary hold in UART mode or releases the PC inhibit in OPEN/FOC, allowing the configured external EN input to control the motor. The red **Disable** button inhibits output, including standalone operation when explicitly pressed.
+The green **Enable** button releases the PC inhibit. In OPEN, FOC and UART, EN L enables on a low input, EN H enables on a high input, and EN Hold ignores the pin. UART holds the current shaft angle when armed and enabled. The red **Disable** button disarms output regardless of the EN pin. A physical disable cancels active UART motion; interrupted continuous-motion leases retain a protective inhibit and require explicit Enable again.
 
 The same Enable/Disable and Stop motion controls are available in Motor setup. Unapplied active settings block enabling. Studio confirms the first enable in each connection; enabling protection separately still requires consent.
 

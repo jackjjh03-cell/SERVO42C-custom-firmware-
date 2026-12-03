@@ -497,7 +497,10 @@ def main():
 def test_automatic_mode_switch():
     class Standalone(Fake):
         def __init__(self):
-            super().__init__();self.owner=0
+            super().__init__();self.owner=0;self.pin_active=True
+        def release_inhibit(self,cancel):
+            self.inhibited=False;self.gates=3 if self.pin_active else 0
+            return bool(self.gates)
         def exchange(self,op,args,n):
             if op==0x8d and args==[0xfb]:return self.owner
             return super().exchange(op,args,n)
@@ -542,6 +545,18 @@ def test_automatic_mode_switch():
         assert c.gates==3 and not c.inhibited and c.motion==0
         assert a.dashboard_enable.cget("text")=="Disable"
         assert "hold confirmed" in a.message.get()
+        pages.mode_switch["OPEN"].invoke()
+        wait(lambda:c.mode==0 and a.native.live and a.native.live["data"][0]==0 and a.native.future is None)
+        c.pin_active=False
+        pages.mode_switch["UART"].invoke()
+        wait(lambda:c.mode==2 and a.native.live and a.native.live["data"][0]==2 and a.native.future is None)
+        assert not c.inhibited and c.gates==0 and c.motion==0
+        assert a.dashboard_enable.cget("text")=="Disable"
+        assert "waiting for physical EN" in a.message.get()
+        assert "waiting for EN L" in a.workspace_status.get()
+        c.pin_active=True;c.gates=3
+        wait(lambda:a.native.live and a.native.live["data"][24]==1 and a.native.future is None)
+        assert not c.inhibited and c.motion==0
         assert not any(op in (0xfd,0xf6,0xaa) for op,args in c.writes)
         messagebox.askyesno=lambda *args,**kwargs:True
         a.disconnect();wait(lambda:a.native is None)

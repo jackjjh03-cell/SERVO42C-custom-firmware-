@@ -4,16 +4,22 @@ from .core.factory_motion import absolute_pulses, absolute_segment, nominal_enco
 from .core.factory_studio import signed_delta48
 from .controller_native import MotionCancelled
 
-def uart_hold_state(result,enabled,require_protection=True):
+def uart_hold_state(result,enabled,require_protection=True,armed=None):
+    if armed is None:armed=enabled
     if not result or not result.get("verified") or result.get("warnings") or result.get("cal_busy"):return False
     d=result.get("data",{});ext=result.get("extension") or {}
-    return (result.get("owner")==1 and result.get("inhibit")==int(not enabled)
+    return (result.get("owner")==1 and result.get("inhibit")==int(not armed)
             and result.get("storage")==result.get("calibration")==0
             and d.get(0)==2 and (d.get(7)==1 or not require_protection and d.get(7)==0) and d.get(19)==65535
-            and d.get(24)==d.get(31)==int(enabled)
+            and d.get(24)==int(enabled) and d.get(31)==int(armed)
+            and (not armed or enabled or d.get(6) in (0,1))
             and d.get(25)==d.get(26)==d.get(34)==d.get(39)==0
             and all(d.get(i)==1 for i in (35,36,37))
             and ext.get("gates")== (3 if enabled else 0) and ext.get("cal_state") in (0,4))
+
+def uart_waiting_for_en(result):
+    """Armed UART output is physically disabled by the configured L/H input."""
+    return uart_hold_state(result,False,armed=True)
 
 def execute_absolute_move(c,target,origin,expected_direction,speed,profile,cancel,read_snapshot,progress=None,telemetry=None,shared_origin=False,clock=time.monotonic,sleep=time.sleep):
     """Quantize once, dispatch exactly the intended pulses, never retry."""

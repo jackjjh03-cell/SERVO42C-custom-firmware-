@@ -1,6 +1,6 @@
 import unittest
 from threading import Event
-from studio.absolute_motion import execute_absolute_move,uart_hold_state
+from studio.absolute_motion import execute_absolute_move,uart_hold_state,uart_waiting_for_en
 from studio.controller_native import MotionCancelled
 from studio.core.factory_motion import plan_increment,nominal_encoder_delta
 
@@ -62,3 +62,16 @@ class AbsoluteTests(unittest.TestCase):
         self.assertTrue(uart_hold_state(r,False,False))
         r["data"][34]=1
         self.assertFalse(uart_hold_state(r,False,False))
+
+    def test_armed_external_en_wait(self):
+        r=Fake().snapshot()
+        r["data"][6]=0;r["data"][24]=0;r["extension"]["gates"]=0
+        self.assertTrue(uart_waiting_for_en(r))
+        r["data"][6]=1
+        self.assertTrue(uart_waiting_for_en(r))
+        r["data"][6]=2
+        self.assertFalse(uart_waiting_for_en(r))
+        r["data"][6]=1;r["data"][25]=2
+        self.assertFalse(uart_waiting_for_en(r))
+        r["data"][25]=0;r["inhibit"]=1
+        self.assertFalse(uart_waiting_for_en(r))
