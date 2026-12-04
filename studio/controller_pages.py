@@ -863,7 +863,7 @@ class NativePages:
         for name in modes.MODES:self.update_mode_status(name)
         cached=set(result.get("cached_fields",()))
         for i,v in data.items():
-            values=(FIELDS[i],show(i,v)+(" (cached)" if i in cached else ""))
+            values=(FIELDS[i],show(i,v))
             if tuple(self.tree.item(self.ids[i],"values"))!=values:self.tree.item(self.ids[i],values=values)
         for i,label in self.factory_readback.items():
             value=show(i,self.s.full.get(i))+(" (cached)" if i in cached else "")

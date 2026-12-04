@@ -70,6 +70,9 @@ def main():
         assert str(p.mode_rows["FOC"]["Kp raw"][1].cget("state"))=="normal"
         assert str(p.system_apply.cget("state"))=="disabled"
         p.navigate("Diagnostics");root.update()
+        # Routine cached fields must not flicker between two text labels.
+        for i in (4,13,29,33,38):
+            assert "(cached)" not in str(p.tree.item(p.ids[i],"values"))
         a.last_connection_error="test connection error"
         p.copy_error_button.invoke()
         copied=root.clipboard_get()
