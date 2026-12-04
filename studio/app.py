@@ -1413,7 +1413,11 @@ class Studio:
         return None
 
     def cancel_dashboard_press(self,event=None):
-        if self.native is not None:self.native.hold_release(abort=True);return
+        if self.native is not None:
+            # Leaving a jog button (including a focus change) is a normal
+            # release, not an explicit motor Disable. The native stop path
+            # still inhibits output if a safe stationary state cannot be verified.
+            self.native.hold_release();return
         if self.jog_timer is not None:self.root.after_cancel(self.jog_timer);self.jog_timer=None
         if self.jog_press is None:return
         token,_=self.jog_press;token.set();self.jog_press=None

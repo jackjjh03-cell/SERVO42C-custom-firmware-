@@ -452,6 +452,14 @@ def main():
         assert a.native.hold_release()=="break"
         wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
         assert c.gates==3 and not c.inhibited and not c.motion
+        # Actual app handler used for button Leave / FocusOut must stop
+        # without disarming, including when the press is still in flight.
+        for direction in (-1,1):
+            assert a.native.hold_press(direction)=="break"
+            if direction<0:wait(lambda:a.native.velocity is not None and a.native.future is None)
+            a.cancel_dashboard_press()
+            wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
+            assert c.gates==3 and not c.inhibited and not c.motion and not c.lease
         assert c.events.count("disable")==stops
         a.native.motion_choice.set("Velocity (continuous rotation)");a.choose_mode()
         a.native.move_steps(1)

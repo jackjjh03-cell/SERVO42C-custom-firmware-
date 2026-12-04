@@ -222,7 +222,7 @@ def stop_hold(c):
     before motion admission, the existing idle F7 revokes authorization.
     Callers must use verified Disable on any error or rejected active stop.
     """
-    if c.exchange(0x8d,[0xfb],4)!=1 or c.identify()!=2:
+    if c.exchange(0x8d,[0xfb],4)!=1 or c.query(0)!=2:
         raise IOError('Normal release requires owned UART mode')
     state=c.query(25)
     if state==2:

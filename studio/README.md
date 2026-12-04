@@ -63,7 +63,7 @@ Select the desired operating mode and click **Apply mode**. Studio establishes P
 
 The green **Enable** button releases the PC inhibit. In OPEN, FOC and UART, EN L enables on a low input, EN H enables on a high input, and EN Hold ignores the pin. UART holds the current shaft angle when armed and enabled. The red **Disable** button disarms output regardless of the EN pin. A physical disable cancels active UART motion; interrupted continuous-motion leases retain a protective inhibit and require explicit Enable again.
 
-The same Enable/Disable and Stop motion controls are available in Motor setup. Unapplied active settings block enabling. Studio confirms the first enable in each connection; enabling protection separately still requires consent.
+The same Enable/Disable and Stop motion controls are available in Motor setup. Releasing a jog button, leaving the button with the pointer, or losing its focus requests a normal stop-and-hold rather than a motor Disable. If the stop or idle hold readback fails, Studio attempts verified output shutdown. A reported UART hold confirms the controller's state and gate readback only; physical restoring torque must be verified on the bench. Unapplied active settings block enabling. Studio confirms the first enable in each connection; enabling protection separately still requires consent.
 
 The button changes to **Disable** when Studio's inhibit is released. The displayed motor status reflects the controller's actual enable, movement and fault state.
 

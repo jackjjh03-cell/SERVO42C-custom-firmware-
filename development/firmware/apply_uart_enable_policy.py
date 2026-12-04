@@ -20,6 +20,15 @@ def apply(root):
        !RAM8(WORK_RAM(WS_ENCODER_LUT_READY)) ||
        RAM32(WORK_RAM(WS_CALIBRATION_KNOT_VALID))!=0x00010001u))))return 0;
     if (LIVE->control_mode==2 && !RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST)))return 0;''')
+    # A settings commit and the local menu callback can both refresh an
+    # already-energized UART motor. Do not reset the position/PID reference
+    # a second time while the motion and ADC interrupts are running.
+    # Retain the full native shutdown path when the effective EN is false.
+    rep(src+"control_flow.c",'''    if (read_enable_state()) {
+        reset_position_state();''','''    if (read_enable_state()) {
+        if(LIVE->control_mode==2 && RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)) &&
+           (RAM32(0x40000c30u)&RAM32(0x40000d30u)&0x1000u))return;
+        reset_position_state();''')
     rep(src+"control_flow.c","extern void studio_cancel_lease(void);","extern void studio_cancel_lease(void),factory_stop(void);")
     rep(src+"control_flow.c",'''        studio_cancel_lease();
     }
@@ -127,6 +136,11 @@ def apply(root):
    vm2.ram[0x735]=2;vm2.ram[0x734]=en;vm2.ram[latch]=0;vm2.ram[0x607]=1
    vm2.mmio[0x40020d44]=1<<7
    refresh_real();drive(int(en in (1,2)))
+   if en==2:
+    ref=read_rebase(0x690)
+    sampled[0]=(ref+512)&65535
+    refresh_real();drive(1)
+    assert read_rebase(0x690)==ref, 'Repeated enable must preserve the live UART hold reference'
    for level in (0,1,0,1):
     sampled[0]=13000+level*7000
     before=vm2.ram[0x5e2]

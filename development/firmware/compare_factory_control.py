@@ -207,6 +207,29 @@ def main():
                     sequence_ticks+=1
     assert sequence_ticks==384
     print("PASS: 384 consecutive paired motion/current interrupts across all native modes, two geometries, interpolation boundaries, signed wrap and supply threshold recovery; stock/reference/candidate state identical.")
+    # A stationary UART hold must generate signed restoring demand when
+    # the encoder is displaced without any incoming motion pulses. Check
+    # the compiled native PID in both directions, not just gate flags.
+    for direction in (-1,1):
+        ram=bytearray(8192)
+        encoder=1000
+        angle=(encoder*4+1234)&65535
+        for o,v,n in ((0xb,1,1),(0x13,0,1),(0x5e2,1,1),(0x607,1,1),
+                      (0x5e8,25,2),(0x5ea,1638,2),(0x5ec,1,2),(0x5ee,1638,2),
+                      (0x654,512,4),(0x658,327,4),(0x65c,-327,4),
+                      (0x680,(angle*25+256)//512,8),(0x690,angle,8),(0x698,angle,8),
+                      (0x6a0,angle,8),(0x72c,16,2),(0x732,3276,2),
+                      (0x735,2,1),(0x737,1,1),(0x738,0,1)):
+            put(ram,o,v,n)
+        mmio={}
+        ram,mmio=compare("motion_timer_irq",ram,mmio,encoder,("hold baseline",direction),carry=True)
+        pulses=bytes(ram[0x680:0x688])
+        ram,mmio=compare("motion_timer_irq",ram,mmio,encoder+64*direction,("hold displacement",direction),carry=True)
+        error=int.from_bytes(ram[0x66c:0x670],"little",signed=True)
+        demand=int.from_bytes(ram[0x6dc:0x6e0],"little",signed=True)
+        assert direction*error<0 and direction*demand<0,(direction,error,demand)
+        assert bytes(ram[0x680:0x688])==pulses and ram[0x13]==0
+    print("PASS: compiled idle UART loop generates restoring PID demand after encoder displacement in both directions without motion pulses.")
     # Run active torque separately from the disabled-feature parity vectors.
     syms,ins,flash,legacy=images[-1]
     if "studio_torque_command" in syms:

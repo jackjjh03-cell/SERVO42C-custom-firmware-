@@ -491,7 +491,7 @@ class NativeDashboard:
         selected=self.selected_motion()
         calibrated=bool(d.get(35)==d.get(36)==d.get(37)==1 and d.get(34)==0)
         extended=bool(self.live and self.live.get("extension"))
-        move=ready and calibrated and selected>=2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"] and (not extended or self.live["extension"]["gates"]==3)
+        move=ready and calibrated and selected>=2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"] and (not extended or uart_hold_state(self.live,True))
         switch_allowed=bool(online and self.live.get("verified") and not self.cal_busy)
         a.mode_picker.configure(values=MODE_LABELS,state="readonly" if switch_allowed else "disabled")
         # A failed/partial read is not proof that trajectory support is absent.
@@ -554,7 +554,8 @@ class NativeDashboard:
         elif disabled:hint="Motor output released. Use Enable to energize the selected mode."
         elif uart_waiting_for_en(self.live):hint="UART armed; waiting for active {} EN input. Disable disarms output.".format("LOW" if d[6]==0 else "HIGH")
         elif not d[24]:hint="PC inhibit released; waiting for native EN input or motor readiness."
-        elif d[0]==2 and not d[25]:hint="UART holding position — ready to move. Disable for free shaft movement."
+        elif uart_hold_state(self.live,True):hint="UART position loop enabled (readback). Physical torque is not verified. Disable releases output."
+        elif d[0]==2 and not d[25]:hint="UART enable readback incomplete; inspect controller status before motion."
         else:hint="Motor enabled. Apply a mode to switch with output inhibited; Disable before editing settings."
         if input_error:hint="Motion blocked: "+input_error+". "+hint
         a.dashboard_hint.set(hint+" "+hints[selected])
@@ -582,6 +583,7 @@ class NativeDashboard:
         self.run_action(kind,fn,full);return True
     def run_action(self,kind,fn,full):
         self.cancel.clear()
+        expected_uart=kind=="Enable" and bool(self.live and self.live["data"][0]==2)
         if kind not in ("manual-read","Diagnostic read","Read settings") and not kind.startswith("Capture "):self.initial_read_only=False
         if kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial","Performance test"):self.auto_stop_sent=False
         def work():
@@ -607,7 +609,17 @@ class NativeDashboard:
                     result=confirm_shutdown(self.client,read_snapshot(self.client,full=True))
                     result["mode_hold_note"]="Mode selected; output inhibited because final enable readback was not confirmed."
                 elif armed:
-                    result["mode_hold_note"]="UART selected; stationary position hold confirmed." if uart_hold_state(result,True) else "UART selected; armed and waiting for physical EN input."
+                    result["mode_hold_note"]="UART selected; hold confirmed by controller readback (physical torque unverified)." if uart_hold_state(result,True) else "UART selected; armed and waiting for physical EN input."
+            if expected_uart:
+                if uart_hold_state(result,True):
+                    result["enable_hold_note"]="UART hold confirmed by controller readback; physical torque unverified."
+                elif uart_waiting_for_en(result):
+                    result["enable_hold_note"]="UART armed; waiting for physical EN input."
+                else:
+                    self.client.stop_disable()
+                    result=confirm_shutdown(self.client,read_snapshot(self.client,full=True))
+                    result["enable_hold_note"]="UART hold readback failed; output inhibited. Inspect controller status."
+                    value=False
             result["action_value"]=value
             if read_error:result["calibration_read_error"]=read_error
             return result
@@ -935,7 +947,8 @@ class NativeDashboard:
         if faults:state="FAULT / CHECK OUTPUT"
         elif not result.get("verified"):state="Read only / control unknown"
         elif data[25] and data[24]:state="Continuous rotation active" if self.velocity and not self.hold_active else "Moving (UART)"
-        elif data[24]:state="Holding / ready (UART)" if data[0]==2 and result["owner"] and not result["inhibit"] else "Motor enabled"
+        elif uart_hold_state(result,True):state="UART hold (readback)"
+        elif data[24]:state="UART enable unverified" if data[0]==2 and result["owner"] else "Motor enabled"
         elif result["inhibit"]:state="Output inhibited"
         elif not result["owner"]:state="Monitoring standalone controller"
         elif uart_waiting_for_en(result):state="Armed / waiting for EN "+("L" if data[6]==0 else "H")
@@ -1026,6 +1039,7 @@ class NativeDashboard:
         a.telemetry_text.set("No valid current snapshot.")
         self.pages.encoder_info.set("Encoder feedback unavailable — link unknown.")
         a.workspace_status.set("LINK UNKNOWN")
+        a.status_text.set(a.setup_state.get()+"\n"+a.setup_detail.get()+"\n"+a.telemetry_text.get())
         a.message.set(connection_hint(str(exc))+" "+str(exc)+" — Copy connection error for details.")
         a.encoder_dial.delete("all");self.units();self.controls();self.graph()
     def request_motion_inhibit(self):
@@ -1154,12 +1168,13 @@ class NativeDashboard:
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
                 elif kind=="Hold release":
                     reason=result.get("hold_release_disabled")
-                    self.app.message.set("Normal release unavailable; output disabled: "+reason if reason else "Motion stopped; position hold confirmed.")
+                    self.app.message.set("Normal release unavailable; output disabled: "+reason if reason else "Motion stopped; position loop enabled (controller readback).")
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
                 elif kind in ("Read knots","Restore calibration") and result.get("calibration_read_error"):self.app.message.set(result["calibration_read_error"])
                 elif kind=="Restore calibration":self.app.message.set("Calibration restored and all 200 committed records verified; motor disabled.")
                 elif kind=="Calibration" and result.get("cal_busy"):self.app.message.set("Native calibration started; progress shown on Calibration page.")
                 elif kind=="Mode" and result.get("mode_hold_note"):self.app.message.set(result["mode_hold_note"])
+                elif kind=="Enable" and result.get("enable_hold_note"):self.app.message.set(result["enable_hold_note"])
                 elif kind=="Enable" and not result.get("action_value"):self.app.message.set("UART armed; waiting for physical EN input." if uart_waiting_for_en(result) else "PC inhibit released; motor not enabled. Check native EN input and drive status.")
                 elif kind not in ("open","poll","Move","manual-read","Review PID gains") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
             except (SnapshotCancelled,native.MotionCancelled) as exc:
@@ -1247,11 +1262,7 @@ class NativeDashboard:
                 try:
                     native.stop_hold(self.client)
                     result=read_snapshot(self.client)
-                    d=result["data"]
-                    if (not result.get("verified") or result.get("warnings") or result["inhibit"]!=0 or
-                            result["owner"]!=1 or d[0]!=2 or d[24]!=1 or d[25]!=0 or
-                            not result.get("extension") or result["extension"]["gates"]!=3 or
-                            d[26] or d[34] or d[39] or result["calibration"] or result["storage"]):
+                    if not uart_hold_state(result,True):
                         raise IOError("Healthy position hold not confirmed")
                     return result
                 except (IOError,ValueError) as exc:
