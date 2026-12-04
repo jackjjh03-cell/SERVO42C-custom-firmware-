@@ -671,7 +671,35 @@ def test_failed_connection_report():
     root.destroy()
     print("PASS: missing selection and failed connection reports retain COM port and native traceback.")
 
+def test_readonly_power_cycle_recovery():
+    # First handle is stale even though the selected COM port can open.
+    # Only a newly opened handle can reply; recovery must send no writes.
+    for mode in (0,1,2):
+        root=tk.Tk();stale=Fake();fresh=Fake()
+        stale.mode=fresh.mode=mode
+        stale.query=lambda i:(_ for _ in ()).throw(IOError("simulated stale serial handle"))
+        opened=[]
+        def opener(port):
+            opened.append(port)
+            return stale if len(opened)==1 else fresh
+        with tempfile.TemporaryDirectory() as folder:
+            a=Studio(root,preferences_path=pathlib.Path(folder)/"prefs.json",native_opener=opener)
+            a.port.set("COM12");a.connect_native()
+            deadline=time.monotonic()+8
+            while not (a.native and a.native.live and a.native.future is None):
+                if not root.tk.dooneevent(_tkinter.DONT_WAIT):time.sleep(.005)
+                assert time.monotonic()<deadline,a.message.get()
+            assert opened==["COM12","COM12"]
+            assert stale.events==["close"] and not stale.writes and not fresh.writes
+            assert a.native.live["data"][0]==mode
+            assert "simulated stale serial handle" in a.last_connection_error
+            a.native.client=None
+            a.worker.shutdown(wait=True)
+        root.destroy()
+    print("PASS: stale serial handle is reopened without writes in all three modes.")
+
 if __name__=='__main__':
     main()
     test_automatic_mode_switch()
     test_failed_connection_report()
+    test_readonly_power_cycle_recovery()

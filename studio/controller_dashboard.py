@@ -440,6 +440,7 @@ class NativeDashboard:
         a.connection_text.set("CONNECTING")
         a.connect_button.configure(text="Connecting…",state="disabled")
         self.initial_read_only=True;self.initial_connection_error=None;self.failures=0
+        self.readonly_reopen_used=False
         a.graph_picker.configure(values=native_graph.VIEWS)
         if a.graph_view.get() not in native_graph.VIEWS:a.graph_view.set("Drive demand" if a.graph_view.get()=="Load" else "Position")
         a.demand_label.configure(text="Drive demand")
@@ -451,10 +452,16 @@ class NativeDashboard:
         self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None;self.settings_poll_at=0;self.last_monitor_stamp=None;self.monitor_period=None;self.graph_draw_at=0 # Never transfer previous-session readings.
         a.last_native_attempt="Connecting to {} / {} baud / address {}.".format(self.device,a.native_baud.get(),a.native_address.get())
         a.message.set("Reading controller settings — no writes or motion.")
-        def work():
-            self.client=self.opener(self.device)
-            return self.read_initial()
-        self.schedule("open",work)
+        self.schedule("open",self.open_readonly)
+    def open_readonly(self):
+        # A USB/serial handle can become unusable when the device loses
+        # power. Establish a new handle before a bounded read-only probe.
+        # Never use this path to replay a motion or settings command.
+        old=self.client;self.client=None
+        if old is not None:close_controller(old)
+        if self.cancel.is_set():raise SnapshotCancelled("Connection cancelled")
+        self.client=self.opener(self.device)
+        return self.read_initial()
     def read_initial(self):
         error=None
         for attempt in range(3):
@@ -1070,7 +1077,7 @@ class NativeDashboard:
         if self.client is not None and self.future is None and not self.close_pending and not self.disable_pending and self.cached is None:
             self.cancel.clear();self.failures=0
             self.app.connection_text.set("CONNECTING");self.app.connect_button.configure(text="Connecting…",state="disabled")
-            self.schedule("open",self.read_initial);return
+            self.schedule("open",self.open_readonly);return
         # Reconnect uses the same confirmed shutdown path as disconnect;
         # it cannot skip a pending Disable or silently close an owned session.
         self.disconnect(reopening=True)
@@ -1215,6 +1222,18 @@ class NativeDashboard:
                 if kind=="close":
                     self.finish();return
                 if kind=="open":self.app.message.set(connection_hint(str(exc))+" "+str(exc)+" — Open Diagnostics → Copy active errors.")
+                # One fresh handle for an initial read-only probe that failed
+                # on an open port. Do not retry writes, change mode, or scan
+                # other ports/addresses. Never abandon pending shutdown.
+                if (kind=="open" and self.client is not None and self.cached is None
+                        and self.initial_read_only and not self.close_pending and not self.disable_pending
+                        and not self.readonly_reopen_used):
+                    self.readonly_reopen_used=True
+                    self.cancel.clear()
+                    self.app.connection_text.set("CONNECTING")
+                    self.app.connect_button.configure(text="Connecting…",state="disabled")
+                    self.app.message.set("Reopening selected serial port for read-only recovery.")
+                    self.schedule("open",self.open_readonly);return
                 # Opening a nonexistent/busy port never established a session.
                 # Release the UI immediately. For an open handle, allow the
                 # existing bounded read retries (startup/calibration may take

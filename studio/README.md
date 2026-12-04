@@ -258,7 +258,7 @@ The Diagnostics page provides detailed controller status, native settings, fault
 
 | Symptom | Checks |
 | --- | --- |
-| Cannot open the port | Confirm the serial port and close other programs using it. Failed connection attempts retain the selected port and traceback in both diagnostic copy options. |
+| Cannot open the port | Confirm the serial port and close other programs using it. Failed connection attempts retain the selected port and traceback in both diagnostic copy options. If an initial read-only handshake fails on an open serial handle, Studio makes one bounded fresh-handle attempt on the same port. No settings or motion writes are replayed. |
 | No controller reply | Check power, startup/calibration completion, TX/RX, ground, baud and address. |
 | Settings unavailable | Confirm the connection and disable output before applying changes. |
 | Motor will not enable | Check calibration, protection, fault status and EN configuration. |

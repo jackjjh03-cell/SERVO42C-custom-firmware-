@@ -37,7 +37,9 @@ def main():
         def opener(device):
             opened.append(device)
             if device=="COM99":raise IOError("could not open port COM99")
-            return silent if device=="COM98" else c
+            client=silent if device=="COM98" else c
+            client.port=Port()
+            return client
         with patch("serial.tools.list_ports.comports",return_value=[SimpleNamespace(device="COM12")]):
             a=Studio(root,preferences_path=location,native_opener=opener)
             root.report_callback_exception=lambda *args:errors.append(args)
@@ -64,7 +66,7 @@ def main():
         assert a.native is None and not opened and "Select a serial port" in a.message.get()
         a.port.set("COM99");b.invoke()
         wait(lambda:a.native is None)
-        assert a.port.get()=="" and "Cannot open serial port" in a.message.get()
+        assert a.port.get()=="COM99" and "Cannot open serial port" in a.message.get()
         a.copy_connection_error()
         assert "COM99" in root.clipboard_get() and "could not open port" in root.clipboard_get()
         assert str(a.port_picker.cget("state"))=="normal" and str(b.cget("state"))=="normal"
@@ -73,13 +75,13 @@ def main():
         # after bounded read-only retries, without sending a motor command.
         a.port.set("COM98");b.invoke()
         wait(lambda:a.native is None)
-        assert silent.port.closed and not silent.writes and a.port.get()==""
+        assert silent.port.closed and not silent.writes and a.port.get()=="COM98"
         assert str(a.port_picker.cget("state"))=="normal"
         a.port.set("COM12");b.invoke()
-        wait(lambda:a.native is not None and "LINK UNKNOWN" in a.connection_text.get())
-        assert a.native.client is c and not c.port.closed and not c.writes
-        assert "simulated initial read failure" in a.native.last_error
         wait(lambda:a.native is not None and a.native.live is not None)
+        assert a.native.client is c and not c.port.closed and not c.writes
+        assert "simulated initial read failure" in a.last_connection_error
+        assert opened.count("COM12")==2
         assert a.factory_window is None and a.connection_text.get()=="CONNECTED"
         assert a.connect_button.cget("text")=="Connected" and str(a.connect_button.cget("state"))=="disabled"
         assert a.dashboard_motion.winfo_ismapped()
