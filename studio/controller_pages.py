@@ -667,8 +667,7 @@ class NativePages:
         var=tk.StringVar(value="");self.fields[key]=var
         caption=ttk.Label(parent,text=label);caption.grid(row=row,column=0,sticky="w",padx=4,pady=3)
         choices={}
-        if key.startswith("Microsteps"):choices={str(n):n for n in range(1,257)}
-        elif key.startswith("EN "):choices={"Active low":0,"Active high":1,"Hold (ignore EN pin)":2}
+        if key.startswith("EN "):choices={"Active low":0,"Active high":1,"Hold (ignore EN pin)":2}
         elif key.startswith("Direction"):choices={"CW":0,"CCW":1}
         elif key.startswith("Protection"):choices={"Off":0,"On":1}
         elif key.startswith("Interpolation"):choices={"Off":0,"On":1}
@@ -678,7 +677,17 @@ class NativePages:
             def edit(*_):
                 if shown.get() in choices:var.set(str(choices[shown.get()]))
             shown.trace_add("write",edit)
-        else:w=ttk.Entry(parent,textvariable=var,width=18)
+        else:
+            w=ttk.Entry(parent,textvariable=var,width=18)
+            if key.startswith("Microsteps"):
+                # Allow a temporary empty draft so the value can be replaced.
+                # Reject out-of-range keystrokes and pastes instead of silently
+                # clamping them to a different motor setting. Apply also
+                # validates the final integer independently.
+                def valid_microsteps(proposed):
+                    return proposed=="" or (len(proposed)<=3 and proposed.isascii() and
+                        proposed.isdecimal() and 1<=int(proposed)<=256)
+                w.configure(validate="key",validatecommand=(w.register(valid_microsteps),"%P"))
         w.grid(row=row,column=1,sticky="w",padx=5);self.editors.append((w,bool(choices)))
         readout=ttk.Label(parent,text="—");readout.grid(row=row,column=2,sticky="w",padx=5)
         self.system_rows[key]=(caption,w,readout)

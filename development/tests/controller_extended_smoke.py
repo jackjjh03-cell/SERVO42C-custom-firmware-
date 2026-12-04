@@ -637,10 +637,19 @@ def test_system_settings_controls():
         en="EN (0=L, 1=H, 2=Hold)";protection="Protection (1=on)";micro="Microsteps (1–256)"
         assert str(p.system_rows[en][1].cget("state"))=="readonly"
         assert str(p.system_rows[protection][1].cget("state"))=="readonly"
-        assert str(p.system_rows[micro][1].cget("state"))=="readonly"
-        assert tuple(p.system_rows[micro][1].cget("values"))==tuple(str(n) for n in range(1,257))
+        entry=p.system_rows[micro][1]
+        assert str(entry.cget("state"))=="normal"
+        assert entry.winfo_class()=="TEntry"
         p.system_rows[en][1].current(2)
-        p.system_rows[micro][1].current(16)
+        entry.delete(0,"end")
+        assert p.fields[micro].get()=="" and str(p.system_apply.cget("state"))=="disabled"
+        for invalid in ("0","-1","257","999","17.5","abc","1e2"):
+            entry.insert(0,invalid)
+            assert p.fields[micro].get()=="",invalid
+        for valid in ("1","256","17"):
+            entry.delete(0,"end")
+            entry.insert(0,valid)
+            assert p.fields[micro].get()==valid
         assert p.fields[en].get()=="2" and p.fields[micro].get()=="17"
         assert not c.writes and str(p.system_apply.cget("state"))=="normal"
         p.system_apply.invoke()
