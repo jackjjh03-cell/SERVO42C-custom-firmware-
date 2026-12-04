@@ -27,6 +27,8 @@ EXCEPTIONS = {
     "src/menu.c": "Native menu interlock",
     "src/menu_navigation.c": "Local/remote operation interlock",
     "src/motion_controller.c": "Raw torque only; original body independently checked",
+    "src/mode_and_position.c": "Cancel old UART motion during mode selection; exact insertion checked",
+    "src/origin.c": "Require UART enable during legacy origin motion; exact insertions checked",
     "src/remaining_helpers.c": "Enable and fault guards",
     "src/reset.c": "Exception shutdown and sine initialization",
     "src/settings.c": "Native settings transaction checks",
@@ -111,6 +113,21 @@ def audit(original, generated):
     if native_motion(normalized(b[motion]))!=normalized(a[motion]):
         raise AssertionError("Factory motion implementation changed outside torque-only hooks")
     print("PASS: native motion body unchanged outside exact torque hooks")
+    # Only the specifically approved mode-entry and UART origin guards
+    # may differ; the factory coordinate math and origin loop stay intact.
+    mode="src/mode_and_position.c"
+    mode_native=remove_once(normalized(b[mode]),"""    extern void factory_stop(void);
+    if(RAM8(WORK_RAM(WS_UART_MOTION_STATE)))factory_stop();
+""")
+    if mode_native!=normalized(a[mode]):
+        raise AssertionError("Unexpected factory mode/position implementation change")
+    origin="src/origin.c"
+    origin_native=remove_once(normalized(b[origin]),"    extern uint32_t read_enable_state(void);\n")
+    origin_native=remove_once(origin_native,"        if(LIVE->control_mode==2 && !read_enable_state())return 0;\n")
+    if origin_native!=normalized(a[origin]):
+        raise AssertionError("Unexpected factory origin implementation change")
+    print("PASS: exact mode-entry motion cancellation and UART origin EN guards only")
+
     # Neither a silent reduction of the factory Ma interface nor an
     # unqualified extension beyond this image is acceptable.
     for source in (a,b):
