@@ -14,7 +14,8 @@ from pathlib import Path
 EXCEPTIONS = {
     "src/application_flow.c": "Studio foreground requests and ownership",
     "src/application_ui.c": "Native fault acknowledgement and UI",
-    "src/board_io.c": "UART transport disable latch only",
+    "src/board_io.c": "UART transport disable latch and explicit parser reset",
+    "src/encoder.c": "Validate stored knots and clear stale calibration validity before loading",
     "src/peripherals.c": "UART RX re-enable guard only",
     "src/auxiliary_timer.c": "UART-only profiles, leases and completion",
     "src/calibration_work.c": "Native sweep admission, progress, cancellation and flash guard",
@@ -102,6 +103,8 @@ def audit(original, generated):
     board="src/board_io.c"
     board_native=remove_once(normalized(b[board]),"volatile uint8_t studio_uart_disabled;\n")
     board_native=remove_once(board_native,"studio_uart_disabled || ")
+    if board_native.count("    uart_disable();\n    uint32_t cfg[4];") != 1:raise AssertionError("Expected UART reinitialization")
+    board_native=board_native.replace("    uart_disable();\n    uint32_t cfg[4];","    uint32_t cfg[4];",1)
     if board_native!=normalized(a[board]):
         raise AssertionError("Unexpected change outside UART disable latch")
     peripheral="src/peripherals.c"
@@ -109,6 +112,13 @@ def audit(original, generated):
     peripheral_native=remove_once(peripheral_native,"    if(studio_uart_disabled)return;\n")
     if peripheral_native!=normalized(a[peripheral]):
         raise AssertionError("Unexpected change outside UART receive re-enable guard")
+    encoder="src/encoder.c"
+    encoder_native=remove_once(normalized(b[encoder]),"""    extern uint32_t studio_calibration_valid(void);
+    RAM8(WORK_RAM(WS_ENCODER_LUT_READY))=0;
+    RAM32(WORK_RAM(WS_CALIBRATION_KNOT_VALID))=0;
+""")
+    encoder_native=remove_once(encoder_native,"    if(!studio_calibration_valid())return 0;\n")
+    if encoder_native!=normalized(a[encoder]):raise AssertionError("Unexpected encoder implementation change")
     motion="src/motion_controller.c"
     if native_motion(normalized(b[motion]))!=normalized(a[motion]):
         raise AssertionError("Factory motion implementation changed outside torque-only hooks")
