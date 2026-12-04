@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 from studio.core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
 from .absolute_motion import execute_absolute_move, uart_hold_state, uart_waiting_for_en
-from . import units, native_graph
+from . import units, native_graph, current_vector
 from .controller_pages import NativePages
 from decimal import Decimal
 from threading import Event
@@ -187,7 +187,18 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
     # During the original blocking foreground calibration, never present the
     # temporary gains/mode or ordinary enable state as a synchronized report.
     if ext and ext['cal_state'] in native.CAL_BUSY_STATES:
+        if hasattr(client,'vector_offsets'):del client.vector_offsets
         return metrics({"cal_busy":True,"extension":ext,"received":time.monotonic()})
+    # Startup ADC offsets are constant between controller initializations.
+    # Refresh on full acquisition/reconnect, never during ordinary polling.
+    if full or not hasattr(client,'vector_offsets'):
+        client.vector_offsets=None
+        if ext is not None:
+            try:
+                if exchange(0x8d,[0xe8],4)==0x43555231:
+                    offsets=(exchange(0x8d,[0xe9],4),exchange(0x8d,[0xea],4))
+                    if current_vector.valid_offsets(offsets):client.vector_offsets=offsets
+            except (IOError,ValueError):pass # Optional visualization only.
     if full or not hasattr(client,"tuning_capable"):
         try:client.tuning_capable=exchange(0x8d,[0xfa],4)==0x54554e45
         except (IOError,ValueError):client.tuning_capable=False
@@ -325,7 +336,7 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
             if exchange(0x8d,[0xf6],4)!=ext['gates']:raise IOError("Native physical gate state changed during snapshot; read again")
             if query(39)!=data[39]:raise IOError("Native startup state changed during snapshot; read again")
     check()
-    return metrics({"direction_capable":getattr(client,"direction_capable",False),"raw_encoder":raw_encoder,"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable})
+    return metrics({"vector_offsets":getattr(client,"vector_offsets",None),"direction_capable":getattr(client,"direction_capable",False),"raw_encoder":raw_encoder,"display_origin":display_origin,"display_origin_capable":getattr(client,"display_origin_capable",False),"data":data,"inhibit":inhibit,"owner":owner,"storage":storage,"calibration":calibration,"sample":sample,"received":time.monotonic(),"pulse_stamp":pulse_stamp,"extension":ext,"warnings":warnings,"verified":verified,"trial_supported":client.tuning_capable})
 
 
 def confirm_shutdown(client,result):
@@ -376,6 +387,7 @@ class NativeDashboard:
         self.next_poll=0;self.failures=0;self.initial_read_only=True;self.initial_connection_error=None;self.settings_poll_at=0;self.last_monitor_stamp=None;self.monitor_period=None;self.graph_draw_at=0
         self.previous=None;self.position=None;self.speed=None
         self.history=deque(maxlen=6000);self.frozen=[];self.frozen_origin=None
+        self.vector_history=deque(maxlen=6000);self.vector_frozen=[]
         self.start_time=time.monotonic()
         self.timing=TimingObservation()
         self.cancel=Event();self.poll_cancel=Event();self.pending_action=None
@@ -431,7 +443,7 @@ class NativeDashboard:
         a.graph_picker.configure(values=native_graph.VIEWS)
         if a.graph_view.get() not in native_graph.VIEWS:a.graph_view.set("Drive demand" if a.graph_view.get()=="Load" else "Position")
         a.demand_label.configure(text="Drive demand")
-        self.history.clear();self.frozen=[];self.frozen_origin=None
+        self.history.clear();self.frozen=[];self.vector_history.clear();self.vector_frozen=[];self.frozen_origin=None
         self.start_time=time.monotonic()
         self.recovery_attempted=False;self.enable_confirmed=False;self.first=True;self.origin=None;self.target=None;self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False;self.cancel.clear()
         self.timing.clear()
@@ -824,6 +836,7 @@ class NativeDashboard:
         if result.get('cal_busy'):
             self.pages.invalidate_trial('Calibration changed the reference')
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
+            self.vector_history.clear();self.vector_frozen=[]
             self.cal_busy=True;self.pages.knots=[];self.pages.draw_knots();self.live=None;self.previous=None;self.position=self.speed=None;self.origin=self.target=None
             self.failures=0;self.next_poll=time.monotonic()+.4
             ext=result['extension'];a.connection_text.set('CALIBRATING');a.setup_state.set('Native calibration in progress')
@@ -862,7 +875,7 @@ class NativeDashboard:
         self.full.update(data);self.live=result;self.cached=result
         if direction_changed:
             self.target=None;self.previous=None
-            self.history.clear();self.frozen=[];a.graph_paused.set(False)
+            self.history.clear();self.frozen=[];self.vector_history.clear();self.vector_frozen=[];a.graph_paused.set(False)
         if result.get("verified") and not result.get("warnings") and not data[26]:self.recovery_attempted=False
         if self.kind in ("Enable","Mode") and result.get("verified") and result["owner"]==1 and not result["inhibit"]:self.enable_confirmed=True
         if old_geometry!=(self.full.get(11),self.full.get(3)) or not result.get("verified") or result.get("warnings") or result["storage"] or result["calibration"] or data[26] or data[34]:
@@ -870,7 +883,7 @@ class NativeDashboard:
         if was_cal or changed or self.kind=="Mode":
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
             self.origin=self.target=None;self.previous=None
-            self.history.clear();self.frozen=[];a.graph_paused.set(False)
+            self.history.clear();self.frozen=[];self.vector_history.clear();self.vector_frozen=[];a.graph_paused.set(False)
         # An onboard mode change can reset the native reference and settings.
         # Never leave a previously captured baseline available for edits.
         if changed and len(data)!=len(FIELDS):
@@ -949,10 +962,10 @@ class NativeDashboard:
                     shared_origin=self.position-signed32((raw-offset)&0xffffffff)
                     if self.origin!=shared_origin or self.kind=="Set zero":
                         self.origin=shared_origin;self.target=None
-                        self.history.clear();self.frozen=[];a.graph_paused.set(False)
+                        self.history.clear();self.frozen=[];self.vector_history.clear();self.vector_frozen=[];a.graph_paused.set(False)
                 else:
                     if self.origin is not None:
-                        self.history.clear();self.frozen=[];a.graph_paused.set(False)
+                        self.history.clear();self.frozen=[];self.vector_history.clear();self.vector_frozen=[];a.graph_paused.set(False)
                     self.origin=self.target=None
             if self.previous is not None and self.previous[2]==data[0]:
                 dt=stamp-self.previous[0]
@@ -968,6 +981,7 @@ class NativeDashboard:
         chart_position=self.position
         self.history.append((stamp-self.start_time,chart_position,raw(27) if self.position is not None else None,
                              self.speed,raw(32),raw(42),raw(43),data.get(44),target))
+        self.vector_history.append((stamp-self.start_time,)+current_vector.sample(result))
         a.encoder_dial.delete("all")
         a.encoder_dial.create_oval(7,7,71,71,outline="#718198",width=2)
         if sample is not None:
@@ -993,6 +1007,8 @@ class NativeDashboard:
         stamp=time.monotonic()-self.start_time
         if self.history and any(v is not None for v in self.history[-1][1:]):
             self.history.append((max(stamp,self.history[-1][0]),)+(None,)*8)
+        if self.vector_history:
+            self.vector_history.append((max(stamp,self.vector_history[-1][0]),None,None))
         self.last_monitor_stamp=None;self.monitor_period=None
         a=self.app;self.last_error="{}: {}".format(type(exc).__name__,exc);detail="".join(traceback.format_exception(type(exc),exc,exc.__traceback__));a.last_connection_error="Port: {}\nBaud: {}\nAddress: {}\nOperation: {}\n{}".format(self.device,a.native_baud.get(),a.native_address.get(),self.kind,detail);self.live=None;self.previous=None;self.position=self.speed=None;self.velocity=None;self.origin=self.target=None;self.cancel.set()
         # A failed action may have changed persistent settings before the
@@ -1304,6 +1320,7 @@ class NativeDashboard:
         if not force and (a.graph_paused.get() or now<self.graph_draw_at):return
         self.graph_draw_at=now+.1
         history=self.frozen if a.graph_paused.get() else list(self.history)
+        vectors=self.vector_frozen if a.graph_paused.get() else list(self.vector_history)
         origin=self.frozen_origin if a.graph_paused.get() else self.origin
         view=a.graph_view.get()
         context=(view,a.display_unit.get() if view in ("Position","Error") else None,
@@ -1312,26 +1329,40 @@ class NativeDashboard:
             a.graph_scale.set("Auto")
         a.graph_scale_context=context
         self.pages.update_graph_controls()
-        try:
-            rows,series,label=native_graph.window(history,int(a.graph_range.get().split()[0]),view,
-                a.display_unit.get(),a.travel_per_rev.get(),origin,self.direction_factor())
-        except ValueError as exc:
-            rows=[];series=[];label=str(exc)
         suffix=(" · frozen" if a.graph_paused.get() else "")+(" · stale" if self.live is None else "")
-        caption=native_graph.caption(rows,series,label)+suffix
-        a.graph_caption.set(caption)
+        def draw_error(cv,exc):
+            a.log_ui_exception(type(exc),exc,exc.__traceback__)
+            cv.trace_view=None;cv.vector_view=None;cv.delete("all")
+            cv.create_text(12,12,text="Graph unavailable: "+str(exc),anchor="nw",fill="#b4c0ce")
         def draw(cv,rows,series,label,seconds,scale,span,lower,upper):
             if not cv.winfo_ismapped():return
             try:
                 native_graph.draw(cv,rows,series,label,seconds,scale,span=span,lower=lower,upper=upper)
-            except Exception as exc:
-                a.log_ui_exception(type(exc),exc,exc.__traceback__)
-                cv.trace_view=None;cv.delete("all")
-                cv.create_text(12,12,text="Graph unavailable: "+str(exc),anchor="nw",fill="#b4c0ce")
-        draw(a.graph,rows,series,label,int(a.graph_range.get().split()[0]),a.graph_scale.get(),a.graph_span.get(),a.graph_lower.get(),a.graph_upper.get())
+            except Exception as exc:draw_error(cv,exc)
+        def draw_vector(cv,caption,stats,seconds):
+            opt=self.pages.graph_options[current_vector.VIEW]
+            rows=current_vector.window(vectors,seconds)
+            label,details=current_vector.readout(rows)
+            caption.set(label+suffix)
+            if stats is not None:stats.set(details)
+            if cv.winfo_ismapped():
+                try:current_vector.draw(cv,rows,opt["vector_scale"].get(),opt["radius"].get(),opt["trail"].get(),opt["rings"].get(),live=self.live is not None or a.graph_paused.get())
+                except Exception as exc:draw_error(cv,exc)
+        seconds=int(a.graph_range.get().split()[0])
+        if view==current_vector.VIEW:
+            draw_vector(a.graph,a.graph_caption,None,seconds)
+        else:
+            try:
+                rows,series,label=native_graph.window(history,seconds,view,a.display_unit.get(),a.travel_per_rev.get(),origin,self.direction_factor())
+            except ValueError as exc:rows,series,label=[],[],str(exc)
+            a.graph_caption.set(native_graph.caption(rows,series,label)+suffix)
+            draw(a.graph,rows,series,label,seconds,a.graph_scale.get(),a.graph_span.get(),a.graph_lower.get(),a.graph_upper.get())
         for name,cv,caption,stats in self.pages.graph_targets():
             opt=self.pages.graph_options[name]
             seconds=int(opt["range"].get().split()[0])
+            if name==current_vector.VIEW:
+                draw_vector(cv,caption,stats,seconds)
+                continue
             try:r,v,l=native_graph.window(history,seconds,name,opt["unit"].get(),a.travel_per_rev.get(),origin,self.direction_factor())
             except ValueError as exc:r,v,l=[],[],str(exc)
             caption.set(native_graph.caption(r,v,l)+suffix)
@@ -1339,11 +1370,11 @@ class NativeDashboard:
             draw(cv,r,v,l,seconds,opt["scale"].get(),opt["span"].get(),opt["lower"].get(),opt["upper"].get())
     def freeze(self):
         if self.app.graph_paused.get():
-            self.frozen=list(self.history);self.frozen_origin=self.origin
-        else:self.frozen=[];self.frozen_origin=None
+            self.frozen=list(self.history);self.frozen_origin=self.origin;self.vector_frozen=list(self.vector_history)
+        else:self.frozen=[];self.frozen_origin=None;self.vector_frozen=[]
         self.graph()
     def clear(self):
-        self.history.clear();self.frozen=[];self.frozen_origin=None;self.previous=None
+        self.history.clear();self.frozen=[];self.vector_history.clear();self.vector_frozen=[];self.frozen_origin=None;self.previous=None
         self.app.graph_paused.set(False);self.graph()
     def report(self,save=False):
         a=self.app

@@ -1,6 +1,7 @@
 """Persist non-machine UI preferences, never command values or drive settings."""
 import json
 import os
+import math
 from pathlib import Path
 from . import units
 
@@ -8,8 +9,9 @@ RANGES = ('10 s', '30 s', '60 s', '120 s', '300 s')
 VIEWS = ('Position', 'Error', 'Speed', 'Load')
 DEFAULTS = {'port':'', 'baud':'115200', 'address':'E0', 'graph_range':'60 s', 'graph_view':'Position','graph_scale':'Auto',
             'display_unit':'Revolutions','travel_per_rev':'','window_width':1160,'window_height':800,
-            'curve':'Trapezoid','ramp':'6','increment':'10'}
-NATIVE_GRAPH_VIEWS = ('Position','Error','Speed','Drive demand','Current feedback','Electrical phase')
+            'curve':'Trapezoid','ramp':'6','increment':'10',
+            'vector_range':'10 s','vector_scale':'Auto','vector_radius':'512','vector_trail':'Line + points','vector_rings':True}
+NATIVE_GRAPH_VIEWS = ('Position','Error','Speed','Drive demand','Current feedback','Electrical phase','Current vector')
 
 
 def path():
@@ -27,6 +29,15 @@ def validate(value):
         if value.get('graph_view') in set(VIEWS)|set(NATIVE_GRAPH_VIEWS):
             result['graph_view'] = value['graph_view']
         if value.get('graph_scale') in ('Auto','Include zero'):result['graph_scale']=value['graph_scale']
+        if value.get('vector_range') in RANGES:result['vector_range']=value['vector_range']
+        if value.get('vector_scale') in ('Auto','Fixed radius'):result['vector_scale']=value['vector_scale']
+        if value.get('vector_trail') in ('Line + points','Line','Points','Off'):result['vector_trail']=value['vector_trail']
+        if type(value.get('vector_rings')) is bool:result['vector_rings']=value['vector_rings']
+        radius=value.get('vector_radius')
+        if isinstance(radius,str) and len(radius)<=24:
+            try:
+                if math.isfinite(float(radius)) and .001<=float(radius)<=1000000:result['vector_radius']=radius
+            except ValueError:pass
         if value.get('display_unit') in units.UNITS:result['display_unit']=value['display_unit']
         lead=value.get('travel_per_rev')
         if isinstance(lead,str) and len(lead)<=32:

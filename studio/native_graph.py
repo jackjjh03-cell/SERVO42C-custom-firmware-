@@ -6,6 +6,7 @@ from statistics import median, mean
 from math import isfinite, floor, log10
 from bisect import bisect_left
 from .units import scale
+from . import current_vector
 from .preferences import NATIVE_GRAPH_VIEWS as VIEWS
 
 CSV_FIELDS=("elapsed_s","encoder_counts","native_position_error_counts",
@@ -14,7 +15,7 @@ CSV_FIELDS=("elapsed_s","encoder_counts","native_position_error_counts",
 BLUE="#66bdf7";AMBER="#f4b35f"
 
 def window(history,seconds,view,unit="Counts",lead="",origin=None,direction=1):
-    if view not in VIEWS or seconds<=0:raise ValueError("Invalid graph selection")
+    if view not in VIEWS or view==current_vector.VIEW or seconds<=0:raise ValueError("Invalid time-series graph selection")
     if not history:return [],[],view
     rows=[r for r in history if r[0]>=history[-1][0]-seconds]
     if view in ("Position","Error"):
@@ -79,6 +80,7 @@ def nearest_sample(rows,stamp):
     return i-1 if stamp-stamps[i-1]<=stamps[i]-stamp else i
 
 def cursor(canvas,event):
+    if getattr(canvas,"vector_view",None) is not None:return current_vector.cursor(canvas,event)
     view=getattr(canvas,"trace_view",None)
     canvas.delete("cursor")
     if view is None:return
@@ -181,7 +183,7 @@ def pixel_envelope(segment,start,seconds,width):
     return out
 
 def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False,span="",lower="",upper=""):
-    canvas.trace_view=None
+    canvas.trace_view=None;canvas.vector_view=None
     canvas.delete("all")
     if not rows or not series:
         canvas.create_text(12,12,text="No valid samples for "+label,fill="#b4c0ce",anchor="nw");return

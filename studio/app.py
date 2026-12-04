@@ -2453,6 +2453,8 @@ class Studio:
             window_width=self.root.winfo_width(),window_height=self.root.winfo_height(),increment=self.step_increment.get())
         if self.native is not None:
             prefs.update(curve=self.native.pages.curve.get(),ramp=self.native.pages.ramp.get())
+            opt=self.native.pages.graph_options["Current vector"]
+            prefs.update(vector_range=opt["range"].get(),vector_scale=opt["vector_scale"].get(),vector_radius=opt["radius"].get(),vector_trail=opt["trail"].get(),vector_rings=opt["rings"].get())
         self.ui_preferences=preferences.validate(prefs)
         preferences.save(self.preferences_path,self.ui_preferences)
     def close(self):

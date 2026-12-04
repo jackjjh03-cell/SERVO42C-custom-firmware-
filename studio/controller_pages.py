@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from studio.core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
 from studio.core.factory_tuning import PROFILES,DEPTHS,run_session_trials,tuning_context
-from . import mode_profiles as modes, native_graph
+from . import mode_profiles as modes, native_graph, current_vector
 from . import preferences, units, controller_native, current_calibration, pid_comparison, calibration_archive
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .tooltips import attach as tooltip
@@ -323,6 +323,13 @@ class NativePages:
             opt={"range":tk.StringVar(value=a.graph_range.get()),"scale":tk.StringVar(value="Auto"),
                  "span":tk.StringVar(value=""),"lower":tk.StringVar(value=""),"upper":tk.StringVar(value=""),
                  "unit":tk.StringVar(value=a.display_unit.get())}
+            if view==current_vector.VIEW:
+                prefs=a.ui_preferences
+                opt.update(range=tk.StringVar(value=prefs["vector_range"]),
+                           vector_scale=tk.StringVar(value=prefs["vector_scale"]),
+                           radius=tk.StringVar(value=prefs["vector_radius"]),
+                           trail=tk.StringVar(value=prefs["vector_trail"]),
+                           rings=tk.BooleanVar(value=prefs["vector_rings"]))
             self.graph_options[view]=opt
             self.build_graph_controls(page,view)
             # Scroll the chart and its supplemental readouts on short displays.
@@ -343,6 +350,8 @@ class NativePages:
             self.bind_graph_canvas(cv)
             ttk.Label(card,textvariable=stats,wraplength=620,justify="left").pack(fill="x",anchor="w")
             self.graph_cards[view]=(card,cv,caption,stats)
+        self.vector_dashboard=ttk.Frame(a.graph.master)
+        self.build_vector_controls(self.vector_dashboard,include_range=False)
         # Phase and ADC details live with their respective trace, not a
         # separate workspace. Keep the existing electrical worksheet.
         self.graph_tabs.bind("<<NotebookTabChanged>>",lambda _:self.graph_tab_changed())
@@ -1371,6 +1380,7 @@ class NativePages:
             existing[0].lift();return
         win=tk.Toplevel(self.a.root);win.title(view+" — Live graph");win.geometry("850x520")
         caption=tk.StringVar(value="Waiting for samples");stats=tk.StringVar(value="")
+        if view==current_vector.VIEW:self.build_vector_controls(win,include_range=True)
         ttk.Label(win,textvariable=caption,padding=8).pack(fill="x")
         cv=tk.Canvas(win,background="#151a21",highlightthickness=0);cv.pack(fill="both",expand=True,padx=8)
         ttk.Label(win,textvariable=stats,padding=8,justify="left").pack(fill="x")
@@ -1380,7 +1390,33 @@ class NativePages:
             self.graph_popouts.pop(view,None);win.destroy()
         win.protocol("WM_DELETE_WINDOW",close)
         self.s.graph()
+    def build_vector_controls(self,parent,include_range=True,popout=False):
+        opt=self.graph_options[current_vector.VIEW]
+        bar=ttk.Frame(parent);bar.pack(fill="x",pady=3)
+        if include_range:
+            ttk.Label(bar,text="Trail window").pack(side="left")
+            pick=ttk.Combobox(bar,textvariable=opt["range"],values=preferences.RANGES,state="readonly",width=7)
+            pick.pack(side="left",padx=3);pick.bind("<<ComboboxSelected>>",lambda _:self.s.graph())
+        ttk.Label(bar,text="Radius").pack(side="left")
+        scale=ttk.Combobox(bar,textvariable=opt["vector_scale"],values=current_vector.SCALES,state="readonly",width=11)
+        scale.pack(side="left",padx=3);scale.bind("<<ComboboxSelected>>",lambda _:self.s.graph())
+        entry=ttk.Entry(bar,textvariable=opt["radius"],width=7)
+        entry.pack(side="left",padx=3);entry.bind("<Return>",lambda _:self.s.graph())
+        tooltip(entry,"Fixed radius in raw counts; Auto ignores this value. Same scale on both axes.")
+        ttk.Button(bar,text="Apply",command=self.s.graph).pack(side="left")
+        bar2=ttk.Frame(parent);bar2.pack(fill="x",pady=2)
+        ttk.Label(bar2,text="Trail").pack(side="left")
+        trail=ttk.Combobox(bar2,textvariable=opt["trail"],values=current_vector.TRAILS,state="readonly",width=14)
+        trail.pack(side="left",padx=3);trail.bind("<<ComboboxSelected>>",lambda _:self.s.graph())
+        ttk.Checkbutton(bar2,text="Rings",variable=opt["rings"],command=self.s.graph).pack(side="left",padx=4)
+        if popout:ttk.Button(bar2,text="Pop out",command=lambda:self.popout_graph(current_vector.VIEW)).pack(side="right")
+        if include_range:
+            ttk.Label(parent,text="ADC vector uses startup offsets and raw counts. Host samples are not simultaneous.",wraplength=620).pack(anchor="w",pady=3)
+        return {"vector_scale":scale,"radius":entry,"trail":trail}
     def build_graph_controls(self,parent,view):
+        if view==current_vector.VIEW:
+            self.graph_axis_widgets[view]=self.build_vector_controls(parent,popout=True)
+            return
         opt=self.graph_options[view]
         bar=ttk.Frame(parent);bar.pack(fill="x",pady=3)
         ttk.Label(bar,text="Time window").pack(side="left")
@@ -1437,12 +1473,15 @@ class NativePages:
             else:self.graph_popouts.pop(name,None)
         return targets
     def update_graph_controls(self):
-        # Dashboard graph retains its own existing selector and preferences.
-        pass
+        # The vector controls appear only with the vector selected.
+        if self.a.graph_view.get()==current_vector.VIEW:
+            if not self.vector_dashboard.winfo_manager():self.vector_dashboard.pack(fill="x",before=self.a.graph)
+        else:self.vector_dashboard.pack_forget()
     def close(self):
         for win,_,_,_ in self.graph_popouts.values():
             if win.winfo_exists():win.destroy()
         self.graph_popouts.clear()
+        self.vector_dashboard.destroy()
         if self.current_cal_window is not None and self.current_cal_window.winfo_exists():self.current_cal_window.destroy()
         if self.console_window is not None and self.console_window.winfo_exists():self.console_window.destroy()
         for var,token in self.motion_traces:var.trace_remove("write",token)

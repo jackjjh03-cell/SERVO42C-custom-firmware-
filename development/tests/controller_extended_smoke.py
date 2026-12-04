@@ -28,7 +28,12 @@ class Fake(Client):
     profile_config=FactoryClient.profile_config
     profiles_supported=FactoryClient.profiles_supported
     finite_supported=FactoryClient.finite_supported
+    def query(self,i):
+        if i in (42,43):return {42:2000,43:2100}[i]
+        return super().query(i)
     def exchange(self,op,args,n):
+        if op==0x8d and args[0] in (0xe8,0xe9,0xea):
+            return {0xe8:0x43555231,0xe9:2048,0xea:2040}[args[0]]
         if op==0x3a:return 1 if self.gates else 2
         if op==0x8d and args==[0xec]:return 0x41535931 if self.asymmetric else 0xffffffff
         if op==0x8d and args==[0xf9]:return self.profile
@@ -53,6 +58,31 @@ def main():
                 if errors:raise AssertionError(errors)
                 if time.monotonic()>deadline:raise AssertionError(a.message.get())
         wait(lambda:a.native and a.native.live and a.native.future is None)
+        assert not c.writes
+        # Real vector rendering in both graph locations, including popout.
+        assert a.native.vector_history[-1][1:]==(48,-60)
+        pages=a.native.pages
+        a.graph_view.set("Current vector");a.native.graph();root.update()
+        assert pages.vector_dashboard.winfo_ismapped()
+        assert a.graph.vector_view is not None and a.graph.find_withtag("vector_arrow")
+        pages.navigate("Response trace")
+        pages.graph_tabs.select(list(pages.graph_options).index("Current vector"));root.update()
+        opt=pages.graph_options["Current vector"]
+        opt["vector_scale"].set("Fixed radius");opt["radius"].set("100")
+        opt["trail"].set("Points");a.native.graph();root.update()
+        assert pages.trace_canvas.vector_view[-1]==100
+        assert "Magnitude" in pages.trace_stats.get()
+        assert pages.graph_options["Position"]["scale"].get()=="Auto"
+        pages.popout_graph("Current vector");root.update();a.native.graph()
+        win,cv,_,_=pages.graph_popouts["Current vector"]
+        assert cv.vector_view[-1]==100 and cv.find_withtag("vector_arrow")
+        win.tk.call(win.protocol("WM_DELETE_WINDOW"))
+        a.graph_paused.set(True);a.native.freeze()
+        assert a.native.vector_frozen==list(a.native.vector_history)
+        a.graph_paused.set(False);a.native.freeze()
+        pages.navigate("Dashboard");a.graph_view.set("Position");a.native.graph();root.update()
+        assert not pages.vector_dashboard.winfo_manager()
+        assert a.graph.vector_view is None
         assert not c.writes
         # Background polling must not swallow a button click. Block an
         # ordinary read at the serial boundary until the UI queues an action.

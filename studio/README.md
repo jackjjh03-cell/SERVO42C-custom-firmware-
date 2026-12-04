@@ -182,8 +182,11 @@ The Dashboard and Live graphs page share the same recorded samples. Select a vie
 - Following error.
 - Estimated shaft speed in RPM.
 - Raw drive demand.
+- Current vector: a circular ADC-plane plot with a live arrow and sample trail.
 - Both ADC feedback channels.
 - Electrical phase index.
+
+**Current vector** is available in the Dashboard graph picker and its own Live graphs tab. Set the time window, automatic or fixed radius, line/point trail, and concentric rings independently of the time-series graphs. Pop out the vector into a resizable window with the same controls. The two axes show startup offset minus ADC feedback in raw counts; magnitude and angle describe that ADC plane, not calibrated winding current or rotor angle. Invalid references, disabled gates, faults and link gaps suppress the live arrow. Existing raw ADC telemetry is reused; startup offsets are read at connection/full refresh, so ordinary polling requires no additional requests.
 
 Live graphs has individual tabs for each trace. Each tab has its own time window and Y-axis scaling. Position and following error also have independent display units; the other graphs use their appropriate fixed units. Use **Pop out** to open the same view in a resizable window. All views share recorded samples. Hover for cursor readouts; statistics appear below each graph.
 
