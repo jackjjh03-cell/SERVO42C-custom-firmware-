@@ -110,7 +110,7 @@ The settings page is divided into four tabs.
 | FOC | FOC motor and control-loop settings |
 | UART | UART motor and control-loop settings |
 
-Disable output before writing controller settings. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over, focus or press F1 on a setting for its description and accepted range. The System tab groups motor, enable/protection and communications settings; additional read-only details can be expanded. When the motor is enabled, the System and active mode editors are locked. Click **Disable** at the top of Motor setup and wait for verified shutdown before editing. Inactive PC profiles can still be edited. Studio does not expose the factory OLED sleep setting.
+Disable output before writing controller settings. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over, focus or press F1 on a setting for its description and accepted range. The System tab groups motor, enable/protection, display and communications settings; additional read-only details can be expanded. When the motor is enabled, the System and active mode editors are locked. Click **Disable** at the top of Motor setup and wait for verified shutdown before editing. Inactive PC profiles can still be edited.
 
 **Apply** writes the selected settings and verifies controller readback. The controller's factory settings are stored in flash. Saving a PC profile is a separate operation.
 

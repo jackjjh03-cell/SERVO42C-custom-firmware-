@@ -32,6 +32,7 @@ SETTINGS={
     "Microsteps (1–256)":(0x84,1,256,3,lambda x:x),
     "EN (0=L, 1=H, 2=Hold)":(0x85,0,2,6,lambda x:x),
     "Direction (0=CW, 1=CCW)":(0x86,0,1,5,lambda x:x),
+    "Display sleep (0=off, 1=on)":(0x87,0,1,9,lambda x:x),
     "Protection (1=on)":(0x88,1,1,7,lambda x:x),
     "Interpolation (0=off, 1=on)":(0x89,0,1,8,lambda x:x),
 }
@@ -84,12 +85,7 @@ def parse_profile(text):
     doc=json.loads(text)
     if not isinstance(doc,dict) or doc.get("schema")!="OpenSERVO42C-factory-config-1" or set(doc)!={"schema","settings"}:
         raise ValueError("Not a factory-core configuration profile")
-    values=doc["settings"]
-    # Older saved PC profiles may contain the removed display setting.
-    # Ignore it on import; never transmit it as part of a settings write.
-    if isinstance(values,dict) and "Display sleep (0=off, 1=on)" in values:
-        values=dict(values);values.pop("Display sleep (0=off, 1=on)")
-    return validate_configuration(values)
+    return validate_configuration(doc["settings"])
 
 def signed_delta48(current,previous):
     return ((current-previous+(1<<47))%(1<<48))-(1<<47)

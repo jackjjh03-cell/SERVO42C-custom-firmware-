@@ -62,7 +62,7 @@ def main():
         # Locked active settings must be explained before the operator
         # attempts editing. Inactive PC profiles remain editable.
         p=a.native.pages
-        assert "Display sleep (0=off, 1=on)" not in p.fields
+        assert "Display sleep (0=off, 1=on)" in p.fields
         assert "Settings locked" in p.setup_enable_note.get()
         for key in ("Microsteps (1–256)","EN (0=L, 1=H, 2=Hold)","Protection (1=on)"):
             assert str(p.system_rows[key][1].cget("state"))=="disabled"
