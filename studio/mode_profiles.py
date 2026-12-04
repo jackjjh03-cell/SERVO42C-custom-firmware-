@@ -158,19 +158,24 @@ def apply_mode(client,target,values,baseline,cancel,progress=None):
         raise IOError("Mode profile readback differs; output remains disabled")
     return values
 
+def preflight(target,profiles,location,cancel):
+    """Reject invalid or stale local profiles before any motor shutdown."""
+    if target not in range(3):raise ValueError("Invalid controller mode")
+    if cancel.is_set():raise ValueError("Mode change cancelled")
+    local={key:validate_mode(value) for key,value in profiles.items()}
+    if load(location)!=local and location.exists():
+        raise ValueError("Local restore profiles changed on disk; reconnect to reload")
+    return local
+
 def switch(client,target,profiles,cancel,location,progress=None):
     """Explicit switch only. Save outgoing values before any controller change.
     Never enable output; abort on changed readback or canceled write batch.
     """
-    if target not in range(3):raise ValueError("Invalid controller mode")
-    if cancel.is_set():raise ValueError("Mode change cancelled")
+    local=preflight(target,profiles,location,cancel)
     client.disabled()
     source,captured=read_active_mode(client,cancel)
-    local={key:validate_mode(value) for key,value in profiles.items()}
-    # Check the disk snapshot even when nothing needs to be saved, before
-    # changing controller mode or applying potentially stale restore values.
-    if load(location)!=local and location.exists():
-        raise ValueError("Local restore profiles changed on disk; reconnect to reload")
+    # Recheck after reading the controller, before changing persistent state.
+    local=preflight(target,profiles,location,cancel)
     if MODES[source] not in local:
         original=dict(local)
         local[MODES[source]]=captured

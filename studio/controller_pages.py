@@ -861,12 +861,11 @@ class NativePages:
                     self.a.message.set("Controller applied; PC restore profile not saved: "+str(exc))
                 self.set_editor(name,values,checkpoint=True)
         for name in modes.MODES:self.update_mode_status(name)
-        cached=set(result.get("cached_fields",()))
         for i,v in data.items():
             values=(FIELDS[i],show(i,v))
             if tuple(self.tree.item(self.ids[i],"values"))!=values:self.tree.item(self.ids[i],values=values)
         for i,label in self.factory_readback.items():
-            value=show(i,self.s.full.get(i))+(" (cached)" if i in cached else "")
+            value=show(i,self.s.full.get(i))
             if label.cget("text")!=value:label.configure(text=value)
         sensor=result.get("raw_encoder");sample=result.get("sample")
         calibrated=sample[1]&65535 if sample is not None and self.s.position is not None else None

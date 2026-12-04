@@ -644,6 +644,34 @@ def test_automatic_mode_switch():
         a.worker.shutdown(wait=True)
     root.destroy()
     print("PASS: mode Apply takes ownership automatically, verifies disabled output, and switches without extra confirmation.")
+def test_failed_connection_report():
+    root=tk.Tk()
+    def fail(port):
+        raise IOError("test serial open failure on "+port)
+    with tempfile.TemporaryDirectory() as folder:
+        a=Studio(root,preferences_path=pathlib.Path(folder)/"prefs.json",native_opener=fail)
+        a.connect_native()
+        a.copy_connection_error()
+        assert "no serial port selected" in root.clipboard_get()
+        a.port.set("COM12");a.connect_native()
+        deadline=time.monotonic()+8
+        while a.native is not None:
+            if not root.tk.dooneevent(_tkinter.DONT_WAIT):time.sleep(.005)
+            assert time.monotonic()<deadline,a.message.get()
+        assert a.port.get()=="COM12"
+        a.copy_connection_error()
+        copied=root.clipboard_get()
+        assert "test serial open failure on COM12" in copied
+        assert "Traceback" in copied
+        a.copy_diagnostics()
+        copied=root.clipboard_get()
+        assert "Serial port: COM12" in copied
+        assert "test serial open failure on COM12" in copied
+        a.worker.shutdown(wait=True)
+    root.destroy()
+    print("PASS: missing selection and failed connection reports retain COM port and native traceback.")
+
 if __name__=='__main__':
     main()
     test_automatic_mode_switch()
+    test_failed_connection_report()

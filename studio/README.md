@@ -57,7 +57,7 @@ Use the mouse wheel or scrollbar to move through longer pages.
 
 UART communication remains available for monitoring and configuration in OPEN and FOC. Direct movement controls are shown when UART mode is selected and confirmed by the controller.
 
-Select the desired operating mode and click **Apply mode**. Studio establishes PC ownership, inhibits output, verifies shutdown, changes mode and restores its last applied or captured PC settings if available. OPEN and FOC remain inhibited after a change. Selecting UART arms the native enable request after the profile is restored and protection and calibration are confirmed. The controller holds the current shaft position when the configured EN policy permits output; otherwise Studio shows that it is armed and waiting for physical EN. If the safety checks fail, output remains inhibited. No movement command is sent when switching modes.
+Select the desired operating mode and click **Apply mode**. Studio establishes PC ownership, inhibits output, verifies shutdown, changes mode and restores its last applied or captured PC settings if available. OPEN and FOC remain inhibited after a change. Selecting UART arms the native enable request after the profile is restored and protection and calibration are confirmed. The controller holds the current shaft position when the configured EN policy permits output; otherwise Studio shows that it is armed and waiting for physical EN. If the safety checks fail, output remains inhibited. No movement command is sent when switching modes. Profiles and their disk baseline are checked before output is released. The native persistent settings path still interrupts holding torque; secure the load before changing modes.
 
 ### Enabling and stopping the motor
 
@@ -258,7 +258,7 @@ The Diagnostics page provides detailed controller status, native settings, fault
 
 | Symptom | Checks |
 | --- | --- |
-| Cannot open the port | Confirm the serial port and close other programs using it. |
+| Cannot open the port | Confirm the serial port and close other programs using it. Failed connection attempts retain the selected port and traceback in both diagnostic copy options. |
 | No controller reply | Check power, startup/calibration completion, TX/RX, ground, baud and address. |
 | Settings unavailable | Confirm the connection and disable output before applying changes. |
 | Motor will not enable | Check calibration, protection, fault status and EN configuration. |

@@ -69,6 +69,8 @@ class Studio:
         self.closing = False
         self.ui_error_path=self.preferences_path.with_name('studio-error.log')
         self.last_connection_error=''
+        self.last_native_attempt='No connection attempted in this session.'
+        self.last_native_snapshot=None
         root.report_callback_exception=self.log_ui_exception
         self.snapshot = None
         self.history = deque(maxlen=1200)
@@ -859,7 +861,9 @@ class Studio:
         if self.connected or self.future is not None or self.client is not None or self.factory_window is not None or self.closing:
             self.message.set("Disconnect the other session first.");return
         device=self.port.get().strip()
-        if not device:self.message.set("Select a serial port first.");return
+        if not device:
+            self.last_native_attempt="Connect not attempted: no serial port selected."
+            self.message.set("Select a serial port first.");return
         opener=self.native_opener
         if opener is open_controller:
             baud=int(self.native_baud.get());address=int(self.native_address.get(),16)
@@ -1528,7 +1532,8 @@ class Studio:
         lines=["OpenSERVO42C Studio — active errors",
                "Report time: "+time.strftime("%Y-%m-%d %H:%M:%S %z"),
                "Connection: "+self.connection_text.get(),
-               "Port: "+self.port.get()+" / "+self.native_baud.get()+" baud / address "+self.native_address.get()]
+               "Selected port: "+(self.port.get() or "(none)")+" / "+self.native_baud.get()+" baud / address "+self.native_address.get(),
+               "Last native connection attempt: "+self.last_native_attempt]
         session=self.native
         lines.extend(("", "Current controller errors and warnings:"))
         if session is not None:
@@ -1551,6 +1556,9 @@ class Studio:
             lines.extend(("Faults: "+faults,"Pending faults: "+pending,"Warnings: "+warnings))
         else:
             lines.append("No current controller fault readback available.")
+            if self.last_native_snapshot is not None:
+                lines.append("Last native controller errors and warnings (cached, not confirmed active):")
+                lines.extend(diagnostic_report.native_error_lines(self.last_native_snapshot))
         if self.last_connection_error:
             lines.extend(("", "Last connection or Studio interface exception (may have cleared):",self.last_connection_error))
         if self.last_diagnostic_error not in ("","None recorded"):
@@ -1837,7 +1845,9 @@ class Studio:
             "Connection: "+self.connection_text.get(),
             "Last message: "+self.message.get(),
             "Last transaction error: "+self.last_diagnostic_error,
-            "Serial port: "+self.port.get(),
+            "Serial port: "+(self.port.get() or "(none selected)"),
+            "Last native connection attempt: "+self.last_native_attempt,
+            "Last native connection or interface error (historical):\n"+(self.last_connection_error or "None recorded"),
             "Host transactions: {} | Read retries: {} | Last request: {} | Last reply: {}".format(getattr(self.client,"transactions","unknown"),getattr(self.client,"read_retries","unknown"),getattr(self.client,"last_request",None),getattr(self.client,"last_reply",None)),
             "Last good status (cached, not live):\n"+getattr(self,"last_good_monitor","No valid snapshot yet."),
             "Calibration current entered: "+self.cal_current.get(),
@@ -1865,7 +1875,10 @@ class Studio:
                 self.message.set("Diagnostics copied. Review for private information before attaching to a GitHub issue.")
         if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
             cached=self.last_live_report
-            copy(context+"\n\nLive read unavailable; no commands sent.\n"+("CACHED earlier readings, not current:\n"+cached if cached else "No earlier live readings available."))
+            native_context=""
+            if self.last_native_snapshot is not None:
+                native_context="\n\nLast native controller errors and warnings (cached, not confirmed active):\n"+"\n".join(diagnostic_report.native_error_lines(self.last_native_snapshot))
+            copy(context+"\n\nLive read unavailable; no commands sent.\n"+("CACHED earlier readings, not current:\n"+cached if cached else "No earlier legacy live readings available.")+native_context)
             return
         try:current=int(self.cal_current.get())
         except ValueError:current=0

@@ -449,6 +449,7 @@ class NativeDashboard:
         self.timing.clear()
         self.pages.planner.clear_confirmed_timing()
         self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None;self.settings_poll_at=0;self.last_monitor_stamp=None;self.monitor_period=None;self.graph_draw_at=0 # Never transfer previous-session readings.
+        a.last_native_attempt="Connecting to {} / {} baud / address {}.".format(self.device,a.native_baud.get(),a.native_address.get())
         a.message.set("Reading controller settings — no writes or motion.")
         def work():
             self.client=self.opener(self.device)
@@ -650,6 +651,10 @@ class NativeDashboard:
         if mode==2 and self.live["data"].get(7)==0:
             allow_protection=messagebox.askyesno("UART position hold","Protection is off. Enable stall protection and engage stationary hold after switching to UART? No leaves the motor inhibited.",parent=self.app.root)
         def work(c):
+            # Validate all destination values and the saved-file baseline
+            # before releasing torque or writing anything to the controller.
+            from . import mode_profiles as mode_profiles
+            mode_profiles.preflight(mode,profiles,location,self.cancel)
             c.stop_disable()
             shutdown=confirm_shutdown(c,read_snapshot(c,cancel=self.cancel))
             if not shutdown.get("verified") or shutdown.get("owner")!=1:
@@ -885,6 +890,7 @@ class NativeDashboard:
         old_geometry=(self.full.get(11),self.full.get(3))
         direction_changed=bool(self.cached and result.get("direction_capable") and self.cached["data"].get(5)!=data.get(5))
         self.full.update(data);self.live=result;self.cached=result
+        a.last_native_snapshot=result
         if direction_changed:
             self.target=None;self.previous=None
             self.history.clear();self.frozen=[];self.vector_history.clear();self.vector_frozen=[];a.graph_paused.set(False)
@@ -1032,6 +1038,7 @@ class NativeDashboard:
         self.pending_action=None
         self.timing.clear();self.pages.planner.clear_confirmed_timing()
         self.failures+=1;self.next_poll=time.monotonic()+min(2,.5*self.failures)
+        a.last_native_attempt="{} / {} baud / address {} — {} failed: {}".format(self.device,a.native_baud.get(),a.native_address.get(),self.kind,exc)
         a.connection_text.set("SERIAL LINK UNKNOWN");a.setup_state.set("Controller state unknown")
         a.connect_button.configure(text="Reconnect",state="disabled" if self.close_pending else "normal")
         self.hold_active=False
@@ -1164,7 +1171,9 @@ class NativeDashboard:
                 else:
                     if kind=="UART transport":self.sync_transport()
                     self.render(result)
-                if kind=="open" and not result.get("warnings"):self.app.message.set("Connected to controller. No writes sent.")
+                if kind=="open":
+                    self.app.last_native_attempt="{} / {} baud / address {} — {}".format(self.device,self.app.native_baud.get(),self.app.native_address.get(),"connected" if result.get("verified") else "connected; read-only status")
+                    if not result.get("warnings"):self.app.message.set("Connected to controller. No writes sent.")
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
                 elif kind=="Hold release":
                     reason=result.get("hold_release_disabled")
@@ -1323,7 +1332,8 @@ class NativeDashboard:
         a.native_report_button.pack_forget();a.native_save_button.pack_forget()
         a.on_disconnected(None);a.native_disconnected_ui()
         if self.initial_connection_error:
-            a.port.set("");a.message.set(self.initial_connection_error)
+            # Preserve the operator's explicit port selection on failure.
+            a.message.set(self.initial_connection_error)
         else:a.message.set("Disconnected; motor state not inferred.")
     def graph(self,force=True):
         a=self.app
