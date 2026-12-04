@@ -114,6 +114,12 @@ class FactoryClient:
         with self._traffic_lock:
             self._traffic.append(item)
             if important:self._important.append(item)
+        # Studio owns a separate bounded history which survives reconnects.
+        # Keep native frames distinct from the legacy framed protocol.
+        log=getattr(self,"traffic",None)
+        if log is not None:
+            log.record("native" if important else "poll","NATIVE "+kind,
+                       data=frame,note=detail,error=kind=="ERROR")
     def traffic_text(self,all_frames=False):
         with self._traffic_lock:
             rows=list(self._traffic if all_frames else self._important)

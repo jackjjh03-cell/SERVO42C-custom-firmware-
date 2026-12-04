@@ -15,7 +15,7 @@ EXCEPTIONS = {
     "src/application_flow.c": "Studio foreground requests and ownership",
     "src/application_ui.c": "Native fault acknowledgement and UI",
     "src/board_io.c": "UART transport disable latch and explicit parser reset",
-    "src/encoder.c": "Validate stored knots and clear stale calibration validity before loading",
+    "src/encoder.c": "Validate stored knots, clear stale calibration validity and reject invalid LUT indices",
     "src/peripherals.c": "UART RX re-enable guard only",
     "src/auxiliary_timer.c": "UART-only profiles, leases and completion",
     "src/calibration_work.c": "Native sweep admission, progress, cancellation and flash guard",
@@ -119,6 +119,11 @@ def audit(original, generated):
     RAM32(WORK_RAM(WS_CALIBRATION_KNOT_VALID))=0;
 """)
     encoder_native=remove_once(encoder_native,"    if(!studio_calibration_valid())return 0;\n")
+    encoder_native=remove_once(encoder_native,"    if(raw>=CALIBRATION_LUT_ENTRIES){studio_encoder_fault();return 0;}\n")
+    old_comment="/* Caller supplies a 14-bit raw encoder reading; no mask in factory code. */"
+    new_comment="/* Reject invalid encoder indices instead of accessing outside flash. */\nextern void studio_encoder_fault(void);"
+    if encoder_native.count(new_comment)!=1:raise AssertionError("Missing guarded encoder declaration")
+    encoder_native=encoder_native.replace(new_comment,old_comment,1)
     if encoder_native!=normalized(a[encoder]):raise AssertionError("Unexpected encoder implementation change")
     startup="src/startup_prepare.c"
     startup_native=remove_once(normalized(a[startup]),'''    if (LIVE->control_mode==2&&LIVE->motion_saved_raw!=65535) {

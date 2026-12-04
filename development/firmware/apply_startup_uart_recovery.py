@@ -140,4 +140,61 @@ failed:
   assert good.primask==(angle&1),'SPI must restore previous interrupt mask'
   assert good.r[0]==angle''')
 
+    # Reject out-of-range indices and SPI data before indexing flash.
+    # Preserve the exact valid 14-bit conversion and reuse the existing
+    # SPI-timeout shutdown path, including OPEN's encoder independence.
+    p=root/(src+"encoder_io.c")
+    s=p.read_text()
+    a=s.index("__attribute__((used,noinline)) uint32_t factory_read_encoder(void) {")
+    b=s.index("/* Retry a zero encoder status",a)
+    s=s[:a]+'''__attribute__((used,noinline)) void studio_encoder_fault(void) {
+    studio_raw_encoder_sample=0;
+    if(LIVE->control_mode){
+        RAM8(WORK_RAM(WS_ENCODER_STATUS))=4;
+        factory_pause_control();
+        fault_indicator_write(1);
+    }
+}
+__attribute__((used,noinline)) uint32_t factory_read_encoder(void) {
+    uint32_t hi, lo;
+    if (read_pair(&hi, &lo)){
+        uint32_t raw=((hi&1023u)<<6)+((lo&65535u)>>2);
+        if(raw<CALIBRATION_LUT_ENTRIES){
+            studio_raw_encoder_sample=(uint16_t)(raw+1u);
+            return raw;
+        }
+    }
+    studio_encoder_fault();
+    return 0;
+}
+'''+s[b:]
+    p.write_text(s)
+    rep(src+"encoder.c","/* Caller supplies a 14-bit raw encoder reading; no mask in factory code. */",
+        "/* Reject invalid encoder indices instead of accessing outside flash. */\nextern void studio_encoder_fault(void);")
+    rep(src+"encoder.c","    return *PTR(uint16_t, CALIBRATION_LUT_BASE+raw*2u);",
+        "    if(raw>=CALIBRATION_LUT_ENTRIES){studio_encoder_fault();return 0;}\n    return *PTR(uint16_t, CALIBRATION_LUT_BASE+raw*2u);")
+    anchor=" print('PASS: compiled encoder SPI success path preserves transaction order and 14-bit angle, including zero.')"
+    rep(t,anchor,anchor+'''
+ # Invalid SPI register data must not escape the 14-bit encoder range,
+ # including arithmetic overflow formerly hidden by a uint16_t cast.
+ for mode in (0,1,2):
+  for hi,lo in ((256,0),(1,65535),(1023,65535)):
+   bad=EncoderVM(flash,ins,bytearray(8192),{g:0x1000 for g in gates})
+   bad.ram[0x735]=mode;bad.ram[0x5e2]=1
+   bad.rx=[0,hi,0,lo];bad.primask=0
+   bad.execute(addr('factory_read_encoder'))
+   assert bad.r[0]==0 and bad.mmio[0x40000804]==1 and not bad.primask
+   assert bad.ram[0x620]==(4 if mode else 0)
+   assert bad.ram[0x5e2]==int(not mode)
+   assert all(bool(bad.mmio[g]&0x1000)==(not mode) for g in gates)
+ # A separate caller can supply a bad index, even when the SPI transfer
+ # was valid. Exercise the actual linked lookup at its boundaries.
+ for raw in (16384,65535,0xffffffff):
+  bad=VM(flash,ins,bytearray(8192),{g:0x1000 for g in gates})
+  bad.ram[0x735]=1;bad.ram[0x5e2]=bad.ram[0xb]=1;bad.r[0]=raw
+  bad.execute(addr('encoder_lut_read'))
+  assert bad.r[0]==0 and bad.ram[0x620]==4 and not bad.ram[0x5e2]
+  assert all(not(bad.mmio[g]&0x1000) for g in gates)
+ print('PASS: invalid encoder samples and out-of-range LUT indices shut down closed loop without reading outside flash; OPEN unchanged.')''')
+
 if __name__=="__main__":apply(Path(sys.argv[1]))

@@ -461,7 +461,9 @@ class NativeDashboard:
         old=self.client;self.client=None
         if old is not None:close_controller(old)
         if self.cancel.is_set():raise SnapshotCancelled("Connection cancelled")
+        self.app.traffic.event("Opening native "+self.device)
         self.client=self.opener(self.device)
+        if isinstance(self.client,FactoryClient):self.client.traffic=self.app.traffic
         return self.read_initial()
     def read_initial(self):
         error=None
