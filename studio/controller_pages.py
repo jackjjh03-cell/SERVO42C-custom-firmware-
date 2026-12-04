@@ -667,7 +667,8 @@ class NativePages:
         var=tk.StringVar(value="");self.fields[key]=var
         caption=ttk.Label(parent,text=label);caption.grid(row=row,column=0,sticky="w",padx=4,pady=3)
         choices={}
-        if key.startswith("EN "):choices={"Active low":0,"Active high":1,"Hold (ignore EN pin)":2}
+        if key.startswith("Microsteps"):choices={str(n):n for n in range(1,257)}
+        elif key.startswith("EN "):choices={"Active low":0,"Active high":1,"Hold (ignore EN pin)":2}
         elif key.startswith("Direction"):choices={"CW":0,"CCW":1}
         elif key.startswith("Protection"):choices={"Off":0,"On":1}
         elif key.startswith("Interpolation"):choices={"Off":0,"On":1}

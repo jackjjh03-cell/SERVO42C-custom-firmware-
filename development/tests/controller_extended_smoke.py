@@ -637,14 +637,15 @@ def test_system_settings_controls():
         en="EN (0=L, 1=H, 2=Hold)";protection="Protection (1=on)";micro="Microsteps (1–256)"
         assert str(p.system_rows[en][1].cget("state"))=="readonly"
         assert str(p.system_rows[protection][1].cget("state"))=="readonly"
-        assert str(p.system_rows[micro][1].cget("state"))=="normal"
+        assert str(p.system_rows[micro][1].cget("state"))=="readonly"
+        assert tuple(p.system_rows[micro][1].cget("values"))==tuple(str(n) for n in range(1,257))
         p.system_rows[en][1].current(2)
-        p.system_rows[micro][1].delete(0,"end");p.system_rows[micro][1].insert(0,"32")
-        assert p.fields[en].get()=="2" and p.fields[micro].get()=="32"
+        p.system_rows[micro][1].current(16)
+        assert p.fields[en].get()=="2" and p.fields[micro].get()=="17"
         assert not c.writes and str(p.system_apply.cget("state"))=="normal"
         p.system_apply.invoke()
         wait(lambda:a.native.kind=="Save system settings" and a.native.future is None)
-        assert c.inhibited and not c.gates and c.settings[6]==2 and c.settings[3]==32
+        assert c.inhibited and not c.gates and c.settings[6]==2 and c.settings[3]==17
         assert c.settings[9]==1 and not any(op==0x87 for op,args in c.writes)
         p.system_rows[protection][1].current(0)
         p.system_apply.invoke()

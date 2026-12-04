@@ -110,7 +110,7 @@ The settings page is divided into four tabs.
 | FOC | FOC motor and control-loop settings |
 | UART | UART motor and control-loop settings |
 
-System settings can be drafted while the motor is stationary. Apply confirms release of holding torque if necessary, verifies inhibited output before writing, and leaves output disabled. Active mode profile editing still requires Disable. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over, focus or press F1 on a setting for its description and accepted range. The System tab groups motor, enable/protection and communications settings; additional read-only details can be expanded.
+System settings can be drafted while the motor is stationary. Apply confirms release of holding torque if necessary, verifies inhibited output before writing, and leaves output disabled. Active mode profile editing still requires Disable. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over, focus or press F1 on a setting for its description and accepted range. The System tab groups motor, enable/protection and communications settings; additional read-only details can be expanded. The read-only microstep selector allows each native integer value from 1 to 256, including non-power-of-two values such as 17.
 
 **Apply** writes the selected settings and verifies controller readback. The controller's factory settings are stored in flash. Saving a PC profile is a separate operation.
 

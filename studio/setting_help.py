@@ -12,7 +12,7 @@ LABELS={
     "PWM limit raw":"PWM limit (raw)",
 }
 HELP={
-    "Microsteps (1–256)":"1–256. Native external step subdivision; changing it changes the pulse-to-position scale.",
+    "Microsteps (1–256)":"Any integer 1–256, including custom counts such as 17. Common values are 1, 2, 4, 8, 16, 32, 64, 128 and 256. Changing this value changes the pulse-to-position scale.",
     "EN (0=L, 1=H, 2=Hold)":"Active low / active high / Hold. Hold ignores external EN, not the PC output inhibit.",
     "Direction (0=CW, 1=CCW)":"Factory Direction CW (normal) or CCW (reversed). Matching firmware applies this sign to Studio and OLED coordinates as well as external STEP/DIR. Verify shaft-end rotation before assigning physical labels.",
     "Display sleep (0=off, 1=on)":"Original factory OLED automatic display sleep (SDD). Does not change the motor control mode or output enable.",

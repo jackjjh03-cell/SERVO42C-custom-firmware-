@@ -362,6 +362,11 @@ def apply(root):
     assert board.flash[:0x7c00]==before[:0x7c00] and board.flash[0x7e00:]==before[0x7e00:]
    assert board.mmio[0x40000018]==48000000//(19200*8)
    if owned:
+    assert setting_packet(board,0x84,[17])==1
+    assert board.read(BASE+0x72c,2)==17 and board.read(BASE+0x654,4)==(8192+17//2)//17
+    reload=FlashVM(board.flash,ins,bytearray(8192),{})
+    reload.execute(addr('load_or_initialize_settings'))
+    assert reload.read(BASE+0x72c,2)==17
     assert setting_packet(board,0x84,[37])==1
     # Onboard selection retains the alternate custom value.
     board.r[0]=4;board.execute(addr('menu_microsteps'),limit=500000)
