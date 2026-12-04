@@ -32,7 +32,6 @@ SETTINGS={
     "Microsteps (1–256)":(0x84,1,256,3,lambda x:x),
     "EN (0=L, 1=H, 2=Hold)":(0x85,0,2,6,lambda x:x),
     "Direction (0=CW, 1=CCW)":(0x86,0,1,5,lambda x:x),
-    "Display sleep (0=off, 1=on)":(0x87,0,1,9,lambda x:x),
     "Protection (1=on)":(0x88,1,1,7,lambda x:x),
     "Interpolation (0=off, 1=on)":(0x89,0,1,8,lambda x:x),
 }
@@ -58,14 +57,14 @@ def system_values(data):
         else:result[key]=next((v for v in range(lo,hi+1) if expected(v)==raw),None)
     return result
 
-def validate_system(values,baseline,allow_protection_off=False):
+def validate_system(values,baseline):
     if not isinstance(values,dict) or set(values)!=set(SYSTEM_SETTINGS) or baseline is None:
         raise ValueError("Read current system settings before applying")
     for key,value in values.items():
         lo,hi=SETTINGS[key][1:3]
-        # Off is an explicit service operation only. Existing disabled
-        # factory protection can also be preserved without a write.
-        if type(value) is int and key.startswith("Protection") and value==0 and (allow_protection_off or baseline.get(key)==0):continue
+        # Keep an already-disabled factory setting unchanged; do not permit
+        # Studio to turn protection off or silently enable it during edits.
+        if type(value) is int and key.startswith("Protection") and value==0 and baseline.get(key)==0:continue
         if type(value) is not int or not lo<=value<=hi:raise ValueError("Invalid value for "+key)
     return dict(values)
 
@@ -85,7 +84,12 @@ def parse_profile(text):
     doc=json.loads(text)
     if not isinstance(doc,dict) or doc.get("schema")!="OpenSERVO42C-factory-config-1" or set(doc)!={"schema","settings"}:
         raise ValueError("Not a factory-core configuration profile")
-    return validate_configuration(doc["settings"])
+    values=doc["settings"]
+    # Older saved PC profiles may contain the removed display setting.
+    # Ignore it on import; never transmit it as part of a settings write.
+    if isinstance(values,dict) and "Display sleep (0=off, 1=on)" in values:
+        values=dict(values);values.pop("Display sleep (0=off, 1=on)")
+    return validate_configuration(values)
 
 def signed_delta48(current,previous):
     return ((current-previous+(1<<47))%(1<<48))-(1<<47)
@@ -505,8 +509,8 @@ class FactoryClient:
             try:self.disabled();return
             except ValueError:time.sleep(.05)
         raise IOError("Drive disable not confirmed; use independent hardware stop.")
-    def apply_system_settings(self,draft,baseline,cancel=None,progress=None,allow_protection_off=False):
-        draft=validate_system(draft,baseline,allow_protection_off=allow_protection_off)
+    def apply_system_settings(self,draft,baseline,cancel=None,progress=None):
+        draft=validate_system(draft,baseline)
         def check():
             if cancel is not None and cancel.is_set():raise ValueError("Settings apply cancelled; reload")
         def read():
@@ -528,9 +532,7 @@ class FactoryClient:
                     raise ValueError("Controller settings changed during apply")
                 check()
                 if progress:progress("Writing "+key,i,len(changed))
-                if key.startswith("Protection") and value==0:
-                    self.write_setting(key,value,allow_protection_off=allow_protection_off)
-                else:self.write_setting(key,value)
+                self.write_setting(key,value)
                 verified.append(key);expected[key]=value
                 if progress:progress("Verified "+key,i+1,len(changed))
             check()
@@ -623,9 +625,8 @@ class FactoryClient:
                     raise IOError("Controller retained original UART settings; no retry")
         endpoint(new)
         raise IOError("UART change outcome unknown; check OLED baud/address and reconnect. No setter retried.")
-    def write_setting(self,name,value,allow_protection_off=False):
+    def write_setting(self,name,value):
         op,lo,hi,field,expected=SETTINGS[name]
-        if allow_protection_off and name=="Protection (1=on)":lo=0
         if type(value) is not int or not lo<=value<=hi:raise ValueError("Value outside menu range")
         self.disabled()
         if self.query(field)==expected(value):return expected(value)

@@ -436,7 +436,7 @@ class Studio:
             self.config_sections[name].pack(fill="x",pady=(0,6))
         ttk.Button(content,text="Edit position-loop gains in PID tuning",command=lambda:self.navigate_workspace("PID tuning")).pack(anchor="w",pady=(0,6))
         ttk.Label(content,text="Settings affect real hardware. Readbacks show applied RAM; flash save is separate. Setup inhibits output; explicit Arm releases inhibit. PID and motion previews are available in the existing Tuning and Motion views.",wraplength=700).pack(anchor="w",pady=4)
-        ttk.Label(content,text="Factory settings not yet implemented: UART baud/address, STEP/DIR interpolation, automatic origin return, display sleep, separate hold current. Actual current in amperes not calibrated.",wraplength=700).pack(anchor="w",pady=4)
+        ttk.Label(content,text="Factory settings not yet implemented: UART baud/address, STEP/DIR interpolation, automatic origin return, separate hold current. Actual current in amperes not calibrated.",wraplength=700).pack(anchor="w",pady=4)
 
         profile_bar=ttk.Frame(content);profile_bar.pack(fill="x",pady=4)
         ttk.Button(profile_bar,text="Export controller profile",command=self.export_profile).pack(side="left",padx=4)

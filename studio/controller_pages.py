@@ -16,10 +16,6 @@ from .motion_planner import MotionPlanner
 from .motion_plan import CURVES
 from studio.core.factory_motion import plan_increment,pulses_per_revolution
 
-# Keep the legacy display sleep value in protocol snapshots for compatibility,
-# but do not expose it as a Studio motor setting or change it when applying.
-SYSTEM_EDITOR_KEYS=tuple(k for k in modes.SYSTEM_KEYS if not k.startswith("Display sleep"))
-
 class NativePages:
     def __init__(self,session):
         self.s=session;self.a=session.app
@@ -175,7 +171,7 @@ class NativePages:
         canvas.bind("<Map>",lambda _,c=canvas:c.after_idle(resize_system))
         canvas.after_idle(resize_system)
         ttk.Label(inner,textvariable=self.system_status,wraplength=620).pack(anchor="w",pady=4)
-        ttk.Label(inner,text="Edit System settings while stationary. Apply verifies output shutdown before writing and leaves the motor disabled. Controller values are shown beside each field.",wraplength=620).pack(anchor="w",pady=(0,4))
+        ttk.Label(inner,text="Click Disable above before editing System settings. Wait for verified output shutdown. Apply writes changes; controller values are shown beside each field.",wraplength=620).pack(anchor="w",pady=(0,4))
         modebar=ttk.Frame(inner);modebar.pack(fill="x",pady=4)
         ttk.Label(modebar,text="Operating mode").pack(side="left")
         self.system_mode=ttk.Combobox(modebar,textvariable=a.mode_choice,values=modes.MODES,width=12,state="readonly")
@@ -189,9 +185,9 @@ class NativePages:
             group=ttk.LabelFrame(inner,text=title,padding=8);group.pack(fill="x",pady=4)
             for col,label in enumerate(("Parameter","Edit value","Controller")):
                 ttk.Label(group,text=label).grid(row=0,column=col,sticky="w",padx=4)
-            keys=[key for key in SYSTEM_EDITOR_KEYS if key.startswith(prefixes)]
+            keys=[key for key in modes.SYSTEM_KEYS if key.startswith(prefixes)]
             for row,key in enumerate(keys,1):self.field(group,row,key,LABELS[key])
-        if set(self.fields)!=set(SYSTEM_EDITOR_KEYS):raise ValueError("System settings group coverage incomplete")
+        if set(self.fields)!=set(modes.SYSTEM_KEYS):raise ValueError("System settings group coverage incomplete")
         direction=ttk.LabelFrame(inner,text="Shaft direction labels (Studio session)",padding=8);direction.pack(fill="x",pady=4)
         self.native_positive=tk.StringVar(value="Unverified")
         selector=ttk.Combobox(direction,textvariable=self.native_positive,values=("Unverified","CW","CCW"),state="readonly",width=15)
@@ -247,7 +243,7 @@ class NativePages:
             self.editor_tabs[str(frame)]=name
             state=tk.StringVar(value="No saved profile");self.mode_status[name]=state
             ttk.Label(frame,textvariable=state,wraplength=620).pack(anchor="w",pady=4)
-            ttk.Label(frame,text="Read active values or load factory defaults. Edit and apply to the controller, or save for the next mode switch. Undo and Redo above affect only this tab's editor.",wraplength=620).pack(anchor="w",pady=4)
+            ttk.Label(frame,text="Disable the motor before editing active mode settings. Inactive profiles can be edited locally. Read active values or load factory defaults; Apply writes to the controller. Undo and Redo affect only this editor.",wraplength=620).pack(anchor="w",pady=4)
             ttk.Label(frame,text=("Hardware rating: 3 A. Factory OPEN Ma is 0–2400 in 200-unit steps; native command adds 600 raw units when nonzero." if name=="OPEN" else "Factory closed-loop current regulation is automatic. OPEN Ma is retained in profiles for compatibility; it is not a FOC/UART current limit. Raw demand and ADC feedback are not amperes."),wraplength=620).pack(anchor="w",pady=(0,4))
             chooser=ttk.Frame(frame);chooser.pack(fill="x",pady=(2,4))
             ttk.Label(chooser,text="Profile").pack(side="left")
@@ -669,7 +665,7 @@ class NativePages:
         choices={}
         if key.startswith("EN "):choices={"Active low":0,"Active high":1,"Hold (ignore EN pin)":2}
         elif key.startswith("Direction"):choices={"CW":0,"CCW":1}
-        elif key.startswith("Protection"):choices={"Off":0,"On":1}
+        elif key.startswith("Protection"):choices={"Disabled (factory)":0,"Enabled":1}
         elif key.startswith("Interpolation"):choices={"Off":0,"On":1}
         if choices:
             shown=tk.StringVar(value="");self.system_displays[key]=(shown,choices)
@@ -677,17 +673,7 @@ class NativePages:
             def edit(*_):
                 if shown.get() in choices:var.set(str(choices[shown.get()]))
             shown.trace_add("write",edit)
-        else:
-            w=ttk.Entry(parent,textvariable=var,width=18)
-            if key.startswith("Microsteps"):
-                # Allow a temporary empty draft so the value can be replaced.
-                # Reject out-of-range keystrokes and pastes instead of silently
-                # clamping them to a different motor setting. Apply also
-                # validates the final integer independently.
-                def valid_microsteps(proposed):
-                    return proposed=="" or (len(proposed)<=3 and proposed.isascii() and
-                        proposed.isdecimal() and 1<=int(proposed)<=256)
-                w.configure(validate="key",validatecommand=(w.register(valid_microsteps),"%P"))
+        else:w=ttk.Entry(parent,textvariable=var,width=18)
         w.grid(row=row,column=1,sticky="w",padx=5);self.editors.append((w,bool(choices)))
         readout=ttk.Label(parent,text="—");readout.grid(row=row,column=2,sticky="w",padx=5)
         self.system_rows[key]=(caption,w,readout)
@@ -743,28 +729,23 @@ class NativePages:
             if self.mode_draft(name)!=modes.capture(self.baseline):return "Apply or read active "+name+" settings before enabling."
         except (ValueError,TypeError,KeyError):return "Review the active "+name+" settings before enabling."
         return ""
-    def system_can_apply(self):
-        live=self.s.live
-        if not (live and live.get("verified") and not self.s.cal_busy and self.s.available()
-                and self.s.velocity is None and not self.s.hold_active and not live.get("storage")
-                and not live["data"].get(25) and self.system_baseline is not None
-                and not self.system_conflict):
-            return False
-        try:self.draft()
-        except (ValueError,TypeError,KeyError):return False
-        return self.system_dirty()
     def controls(self,online,disabled,ready):
         self.setup_enable.configure(text=self.a.dashboard_enable.cget("text"),state=self.a.dashboard_enable.cget("state"),style=self.a.dashboard_enable.cget("style"))
         self.setup_stop.configure(state=self.a.dashboard_stop.cget("state"))
-        self.setup_enable_note.set(self.pending_controller_edits() if disabled else "")
+        live=self.s.live
+        if disabled:note=self.pending_controller_edits()
+        elif self.s.cal_busy:note="Settings locked: calibration is running."
+        elif live and live.get("verified") and (not live.get("inhibit") or live["data"].get(24) or live["data"].get(25)):
+            note="Settings locked: motor enabled or armed. Click Disable above and wait for output shutdown before editing System or active mode settings."
+        elif live and live.get("verified"):
+            note="Settings locked until output shutdown and controller settings are verified."
+        else:note="Settings locked: waiting for verified controller readback."
+        self.setup_enable_note.set(note)
         for name,b in self.a.workspace_buttons.items():b.configure(state="disabled" if name in ("Travel limits","Phase feedback") else "normal")
         for b in self.writes:b.configure(state="normal" if disabled and self.system_baseline is not None else "disabled")
-        # Drafting is local; the apply transaction, not the widgets, owns
-        # the hardware shutdown boundary. Never write while moving.
-        editable=bool(online and self.s.live.get("verified") and not self.s.cal_busy and self.system_baseline is not None and not self.s.live["data"].get(25) and self.s.velocity is None and not self.s.hold_active)
-        for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if editable else "disabled")
+        for w,combo in self.editors:w.configure(state=("readonly" if combo else "normal") if disabled and self.system_baseline is not None else "disabled")
         self.refresh_settings.configure(state="normal" if online and self.s.velocity is None else "disabled")
-        self.system_apply.configure(state="normal" if self.system_can_apply() else "disabled")
+        self.system_apply.configure(state="normal" if disabled and self.system_baseline is not None and not self.system_conflict else "disabled")
         self.update_system_note()
         self.system_mode.configure(state=self.a.mode_picker.cget("state"))
         self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
@@ -1217,8 +1198,7 @@ class NativePages:
     def update_system_note(self):
         if self.system_conflict:note="Controller settings changed. Read current settings before applying edits."
         elif self.system_baseline is None:note="Read current system settings."
-        elif self.system_dirty():note="Unsaved edits. Apply verifies shutdown, writes the settings and leaves output disabled."
-        elif self.s.live and not self.s.live.get("inhibit"):note="Edit the System settings, then Apply to disable output safely and write them. Profile tabs still require Disable before editing active motor parameters."
+        elif self.system_dirty():note="Unsaved edits. Apply to write them to the controller."
         else:note="Editor matches the last controller readback."
         self.system_edit_note.set(note)
         self.mark_tab("System",self.system_dirty() or self.system_conflict)
@@ -1248,11 +1228,11 @@ class NativePages:
     def system_undo_values(self):
         if self.system_undo_target is not None:return self.system_undo_target
         if self.system_baseline is None:return None
-        return {key:str(self.system_baseline[key]) for key in self.fields}
+        return {key:str(value) for key,value in self.system_baseline.items()}
     def defaults_system(self):
         if not self.s.available() or self.system_conflict or self.system_baseline is None:return
-        # Restore only visible shared fields; preserve protection and the
-        # hidden factory OLED sleep value.
+        # Only editable shared fields. Factory protection is off, but
+        # Studio must not turn off protection; retain the live setting.
         values={"Microsteps (1–256)":16,"EN (0=L, 1=H, 2=Hold)":0,
                 "Direction (0=CW, 1=CCW)":0,"Interpolation (0=off, 1=on)":1,
                 "Protection (1=on)":self.system_baseline["Protection (1=on)"]}
@@ -1273,36 +1253,14 @@ class NativePages:
             self.a.message.set("System edits restored. No controller writes.")
     def draft(self):
         if self.system_conflict:raise ValueError("Read current settings before applying edits")
-        if self.system_baseline is None:raise ValueError("Read current system settings first")
-        values=dict(self.system_baseline)
-        values.update({key:int(var.get()) for key,var in self.fields.items()})
-        return validate_system(values,self.system_baseline,allow_protection_off=True)
+        return validate_system({key:int(var.get()) for key,var in self.fields.items()},self.system_baseline)
     def reload(self):
         self.s.action("Read settings",lambda c:None,"Replace unsaved system edits with current settings?" if self.system_dirty() or self.system_conflict else None,full=True)
     def apply(self):
-        if not self.system_can_apply():
-            self.a.message.set("Stop motion and read valid settings before applying changes.");return
         try:draft=self.draft();baseline=dict(self.system_baseline)
         except (ValueError,TypeError) as exc:self.a.message.set(str(exc));return
-        live=self.s.live
-        needs_shutdown=not live.get("inhibit") or bool(live["data"].get(24)) or bool((live.get("extension") or {}).get("gates"))
-        protection_off=draft["Protection (1=on)"]==0 and baseline["Protection (1=on)"]==1
-        prompt=[]
-        if needs_shutdown:
-            prompt.append("Apply will release holding torque and inhibit output. Support the load and ensure it cannot move when released. Output stays disabled until you explicitly enable it.")
-        if draft["EN (0=L, 1=H, 2=Hold)"]==2 and baseline["EN (0=L, 1=H, 2=Hold)"]!=2:
-            prompt.append("EN Hold ignores the external enable pin after output is armed.")
-        if protection_off:
-            prompt.append("Turning stall protection Off disables a safety feature in standalone operation, including after a restart. Studio will refuse to arm protected motion until protection is On. Only continue with the motor unloaded and an independent power cutoff.")
-        def work(c):
-            if self.s.cancel.is_set():raise ValueError("Settings apply cancelled")
-            if needs_shutdown:c.stop_disable()
-            c.disabled()
-            if self.s.cancel.is_set():raise ValueError("Settings apply cancelled; output remains disabled")
-            if protection_off:
-                return c.apply_system_settings(draft,baseline,self.s.cancel,self.s.progress,allow_protection_off=True)
-            return c.apply_system_settings(draft,baseline,self.s.cancel,self.s.progress)
-        self.s.action("Save system settings",work,"\n\n".join(prompt)+"\n\nApply these changes?" if prompt else None,True)
+        self.s.action("Save system settings",lambda c:c.apply_system_settings(draft,baseline,self.s.cancel,self.s.progress),
+            "EN Hold ignores the external enable pin. Apply this change?" if draft.get("EN (0=L, 1=H, 2=Hold)")==2 and baseline.get("EN (0=L, 1=H, 2=Hold)")!=2 else None,True)
     def import_selected(self):
         name=self.selected_editor()
         if name not in modes.MODES or not self.s.available():return

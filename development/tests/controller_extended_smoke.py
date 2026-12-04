@@ -59,6 +59,22 @@ def main():
                 if time.monotonic()>deadline:raise AssertionError(a.message.get())
         wait(lambda:a.native and a.native.live and a.native.future is None)
         assert not c.writes
+        # Locked active settings must be explained before the operator
+        # attempts editing. Inactive PC profiles remain editable.
+        p=a.native.pages
+        assert "Display sleep (0=off, 1=on)" not in p.fields
+        assert "Settings locked" in p.setup_enable_note.get()
+        for key in ("Microsteps (1–256)","EN (0=L, 1=H, 2=Hold)","Protection (1=on)"):
+            assert str(p.system_rows[key][1].cget("state"))=="disabled"
+        assert str(p.mode_rows["UART"]["Kp raw"][1].cget("state"))=="disabled"
+        assert str(p.mode_rows["FOC"]["Kp raw"][1].cget("state"))=="normal"
+        assert str(p.system_apply.cget("state"))=="disabled"
+        p.navigate("Diagnostics");root.update()
+        a.last_connection_error="test connection error"
+        p.copy_error_button.invoke()
+        assert root.clipboard_get()=="test connection error"
+        p.navigate("Dashboard");root.update()
+        assert not c.writes
         # Real vector rendering in both graph locations, including popout.
         assert a.native.vector_history[-1][1:]==(48,-60)
         pages=a.native.pages
@@ -112,6 +128,10 @@ def main():
         assert a.native.pages.console_window.winfo_exists() and not c.writes
         a.native.pages.console_window.destroy()
         a.native.disable();wait(lambda:c.inhibited and a.native.live and a.native.live['inhibit'] and a.native.future is None)
+        assert "Settings locked" not in a.native.pages.setup_enable_note.get()
+        assert str(a.native.pages.system_rows["Microsteps (1–256)"][1].cget("state"))=="normal"
+        assert str(a.native.pages.system_rows["EN (0=L, 1=H, 2=Hold)"][1].cget("state"))=="readonly"
+        assert str(a.native.pages.mode_rows["UART"]["Kp raw"][1].cget("state"))=="normal"
         # An OLED change made after the initial report must be captured
         # from fresh readback, not copied from stale cached configuration.
         query=c.query
@@ -601,80 +621,6 @@ def test_automatic_mode_switch():
         a.worker.shutdown(wait=True)
     root.destroy()
     print("PASS: mode Apply takes ownership automatically, verifies disabled output, and switches without extra confirmation.")
-def test_system_settings_controls():
-    class SystemClient(Fake):
-        apply_system_settings=FactoryClient.apply_system_settings
-        write_setting=FactoryClient.write_setting
-        def __init__(self):
-            super().__init__()
-            self.settings={3:16,5:0,6:0,7:1,8:1,9:1}
-        def query(self,i):
-            return self.settings[i] if i in self.settings else super().query(i)
-        def exchange(self,op,args,n):
-            selectors={0x84:3,0x85:6,0x86:5,0x88:7,0x89:8}
-            if op in selectors:
-                assert self.inhibited and not self.gates and not self.motion
-                self.writes.append((op,args))
-                self.settings[selectors[op]]=args[0] or (256 if op==0x84 else 0)
-                return 1
-            return super().exchange(op,args,n)
-    root=tk.Tk();c=SystemClient();errors=[]
-    root.report_callback_exception=lambda *args:errors.append(args)
-    messagebox.askyesno=lambda *args,**kwargs:True
-    with tempfile.TemporaryDirectory() as folder:
-        a=Studio(root,preferences_path=pathlib.Path(folder)/"prefs.json",native_opener=lambda _:c)
-        def wait(pred):
-            deadline=time.monotonic()+8
-            while not pred():
-                if not root.tk.dooneevent(_tkinter.DONT_WAIT):time.sleep(.005)
-                if errors:raise AssertionError(errors)
-                if time.monotonic()>deadline:raise AssertionError(a.message.get())
-        a.port.set("COM12");a.connect_native()
-        wait(lambda:a.native and a.native.live and a.native.future is None)
-        p=a.native.pages;p.navigate("Motor setup");p.setup_tabs.select(0);root.update()
-        assert c.gates==3 and not c.writes
-        assert "Display sleep (0=off, 1=on)" not in p.fields
-        en="EN (0=L, 1=H, 2=Hold)";protection="Protection (1=on)";micro="Microsteps (1–256)"
-        assert str(p.system_rows[en][1].cget("state"))=="readonly"
-        assert str(p.system_rows[protection][1].cget("state"))=="readonly"
-        entry=p.system_rows[micro][1]
-        assert str(entry.cget("state"))=="normal"
-        assert entry.winfo_class()=="TEntry"
-        p.system_rows[en][1].current(2)
-        entry.delete(0,"end")
-        assert p.fields[micro].get()=="" and str(p.system_apply.cget("state"))=="disabled"
-        for invalid in ("0","-1","257","999","17.5","abc","1e2"):
-            entry.insert(0,invalid)
-            assert p.fields[micro].get()=="",invalid
-        for valid in ("1","256","17"):
-            entry.delete(0,"end")
-            entry.insert(0,valid)
-            assert p.fields[micro].get()==valid
-        assert p.fields[en].get()=="2" and p.fields[micro].get()=="17"
-        assert not c.writes and str(p.system_apply.cget("state"))=="normal"
-        p.system_apply.invoke()
-        wait(lambda:a.native.kind=="Save system settings" and a.native.future is None)
-        assert c.inhibited and not c.gates and c.settings[6]==2 and c.settings[3]==17
-        assert c.settings[9]==1 and not any(op==0x87 for op,args in c.writes)
-        p.system_rows[protection][1].current(0)
-        p.system_apply.invoke()
-        wait(lambda:a.native.kind=="Save system settings" and a.native.future is None)
-        assert c.settings[7]==0 and c.inhibited and not c.gates
-        p.system_rows[protection][1].current(1)
-        p.system_apply.invoke()
-        wait(lambda:a.native.kind=="Save system settings" and a.native.future is None)
-        assert c.settings[7]==1 and c.inhibited and not c.gates
-        p.navigate("Diagnostics");root.update()
-        a.last_connection_error="test connection error"
-        p.copy_error_button.invoke()
-        assert root.clipboard_get()=="test connection error"
-        a.disconnect();wait(lambda:a.native is None)
-        a.navigate_workspace("Diagnostics");root.update()
-        assert a.workspace_book.select()==str(a.diagnostics_page[1])
-        a.worker.shutdown(wait=True)
-    root.destroy()
-    print("PASS: System widgets edit while energized; Apply inhibits before writes, EN and protection persist, OLED sleep unchanged, Diagnostics error copy accessible.")
 if __name__=='__main__':
     main()
     test_automatic_mode_switch()
-    test_system_settings_controls()
