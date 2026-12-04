@@ -254,7 +254,7 @@ Run the performance test to measure three forward/reverse 10-degree response pai
 
 ## Diagnostics
 
-The Diagnostics page provides detailed controller status, native settings, fault information, a read-only serial console and recent UART traffic. Copy or save a report to share when troubleshooting. **Copy connection error** on the Diagnostics page captures the last connection or interface error, even after a failed connection.
+The Diagnostics page provides detailed controller status, native settings, fault information, a read-only serial console and recent UART traffic. Copy or save a report to share when troubleshooting. **Copy active errors** on the Diagnostics page copies current controller faults, calibration and storage faults, warnings, and the last recorded connection or interface exception. Cached fault readback and past exceptions are labeled separately. It also works after a failed connection and sends no serial commands.
 
 | Symptom | Checks |
 | --- | --- |

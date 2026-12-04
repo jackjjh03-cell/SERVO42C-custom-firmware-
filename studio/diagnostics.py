@@ -46,6 +46,31 @@ def adc_history(client, lines):
     values=client.read(p.ADC_CAPTURE_REGS0)+client.read(p.ADC_CAPTURE_REGS1)
     lines.append("Frozen ADC configuration: "+", ".join("{}=0x{:08X}".format(k,v) for k,v in zip(regs,values)))
 
+def native_error_lines(snapshot):
+    """Describe the supplied readback; callers label stale snapshots separately."""
+    data=snapshot.get("data") or {}
+    ext=snapshot.get("extension") or {}
+    lines=[]
+    if not snapshot.get("verified"):
+        lines.append("Controller control status incomplete or unverified.")
+    for field,label in ((26,"Stall"),(34,"Encoder status"),(39,"Startup state")):
+        value=data.get(field)
+        if value:lines.append("{}: {}".format(label,value))
+    for key,label in (("storage","Flash/storage fault"),("calibration","Calibration fault")):
+        if snapshot.get(key):lines.append(label+": "+str(snapshot[key]))
+    if ext.get("cal_state")==5:
+        lines.append("Last calibration failed or was cancelled (state 5).")
+    if data.get(0) in (1,2):
+        for field,label in ((35,"Encoder LUT ready"),(36,"Calibration knot record valid"),(37,"Encoder LUT record valid")):
+            if data.get(field)!=1:
+                lines.append("{}: not confirmed ({})".format(label,data.get(field)))
+    for warning in snapshot.get("warnings") or ():
+        lines.append("Warning: "+str(warning))
+    if not lines:
+        lines.append("No active faults or warnings reported in this snapshot.")
+    return lines
+
+
 def collect_snapshot(client,current=0):
     lines=[];readings={};link_error=None;checks=None;limit=None
     for name,opcode,fields in READS:

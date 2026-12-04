@@ -486,7 +486,7 @@ class NativePages:
         buttons=ttk.Frame(diag);buttons.pack(fill="x")
         self.button(buttons,"Refresh",self.reload);self.button(buttons,"Copy report",session.report);self.button(buttons,"Save report",lambda:session.report(True))
         self.button(buttons,"Acknowledge stall",session.ack)
-        self.copy_error_button=self.button(buttons,"Copy connection error",a.copy_connection_error)
+        self.copy_error_button=self.button(buttons,"Copy active errors",a.copy_connection_error)
         body=ttk.Frame(diag);body.pack(fill="both",expand=True,pady=8)
         self.tree=ttk.Treeview(body,columns=("field","value"),show="headings",height=15)
         self.tree.heading("field",text="Native field");self.tree.heading("value",text="Readback");self.tree.column("field",width=300);self.tree.column("value",width=180)

@@ -510,7 +510,7 @@ class Studio:
         ttk.Button(diagnostics,text="Read hardware and timing snapshot",command=self.read_diagnostics).pack(anchor="w")
         report_actions=ttk.Frame(diagnostics);report_actions.pack(anchor="w",pady=4)
         ttk.Button(report_actions,text="Copy full report",command=self.copy_diagnostics).pack(side="left")
-        ttk.Button(report_actions,text="Copy connection error",command=self.copy_connection_error).pack(side="left",padx=4)
+        ttk.Button(report_actions,text="Copy active errors",command=self.copy_connection_error).pack(side="left",padx=4)
         ttk.Button(report_actions,text="Save report (.txt)",command=lambda:self.copy_diagnostics(save=True)).pack(side="left",padx=6)
         ttk.Button(report_actions,text="Testing & issue guide",command=self.open_diagnostic_guide).pack(side="left")
         self.bench_tools=ttk.Frame(diagnostics)
@@ -1521,11 +1521,43 @@ class Studio:
             self.ui_error_path.parent.mkdir(parents=True,exist_ok=True)
             self.ui_error_path.write_text(detail,encoding="utf-8")
         except OSError:pass
-        self.message.set("Studio interface error: "+str(value)+". Open Diagnostics → Copy connection error.")
+        self.message.set("Studio interface error: "+str(value)+". Open Diagnostics → Copy active errors.")
     def copy_connection_error(self):
-        details=self.last_connection_error or "No connection error recorded."
-        self.root.clipboard_clear();self.root.clipboard_append(details)
-        self.message.set("Connection error copied.")
+        # Read only existing snapshots and captured exceptions. Copying
+        # diagnostics never sends a serial command or changes motor state.
+        lines=["OpenSERVO42C Studio — active errors",
+               "Report time: "+time.strftime("%Y-%m-%d %H:%M:%S %z"),
+               "Connection: "+self.connection_text.get(),
+               "Port: "+self.port.get()+" / "+self.native_baud.get()+" baud / address "+self.native_address.get()]
+        session=self.native
+        lines.extend(("", "Current controller errors and warnings:"))
+        if session is not None:
+            if session.live is not None:
+                lines.extend(diagnostic_report.native_error_lines(session.live))
+            elif session.cal_busy:
+                lines.append("Calibration in progress; normal fault readback temporarily unavailable.")
+            else:
+                lines.append("Controller state unknown; no current fault readback.")
+                if session.cached is not None:
+                    lines.append("Last known controller errors and warnings (cached, not confirmed active):")
+                    lines.extend(diagnostic_report.native_error_lines(session.cached))
+            if session.last_error:
+                lines.extend(("", "Last native transaction error or warning (may have cleared):",session.last_error))
+        elif self.connected and not self.link_uncertain and self.snapshot:
+            status,run=self.snapshot
+            faults=fault_names(status.get("faults",0))
+            pending=fault_names(run.get("pending_fault",0))
+            warnings=fault_names(status.get("warnings",0))
+            lines.extend(("Faults: "+faults,"Pending faults: "+pending,"Warnings: "+warnings))
+        else:
+            lines.append("No current controller fault readback available.")
+        if self.last_connection_error:
+            lines.extend(("", "Last connection or Studio interface exception (may have cleared):",self.last_connection_error))
+        if self.last_diagnostic_error not in ("","None recorded"):
+            lines.extend(("", "Last diagnostic transaction error (may have cleared):",self.last_diagnostic_error))
+        lines.extend(("", "Last displayed message (context):",self.message.get()))
+        self.root.clipboard_clear();self.root.clipboard_append("\n".join(lines))
+        self.message.set("Active errors and last recorded exceptions copied.")
     def pump(self):
         if self.native is not None:
             # A Tk rendering exception must not permanently stop dispatching

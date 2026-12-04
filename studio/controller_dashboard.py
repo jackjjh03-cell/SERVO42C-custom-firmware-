@@ -1040,7 +1040,7 @@ class NativeDashboard:
         self.pages.encoder_info.set("Encoder feedback unavailable — link unknown.")
         a.workspace_status.set("LINK UNKNOWN")
         a.status_text.set(a.setup_state.get()+"\n"+a.setup_detail.get()+"\n"+a.telemetry_text.get())
-        a.message.set(connection_hint(str(exc))+" "+str(exc)+" — Open Diagnostics → Copy connection error for details.")
+        a.message.set(connection_hint(str(exc))+" "+str(exc)+" — Open Diagnostics → Copy active errors for details.")
         a.encoder_dial.delete("all");self.units();self.controls();self.graph()
     def request_motion_inhibit(self):
         # Only one automatic attempt per active episode. An explicit STOP
@@ -1205,14 +1205,14 @@ class NativeDashboard:
                     self.app.message.set("Hold could not be verified; disabling output before closing.")
                 if kind=="close":
                     self.finish();return
-                if kind=="open":self.app.message.set(connection_hint(str(exc))+" "+str(exc)+" — Open Diagnostics → Copy connection error.")
+                if kind=="open":self.app.message.set(connection_hint(str(exc))+" "+str(exc)+" — Open Diagnostics → Copy active errors.")
                 # Opening a nonexistent/busy port never established a session.
                 # Release the UI immediately. For an open handle, allow the
                 # existing bounded read retries (startup/calibration may take
                 # time), then close only a never-controlled, read-only session.
                 if not self.close_pending and self.cached is None and self.initial_read_only and not self.disable_pending and (
                         (kind=="open" and self.client is None) or (kind in ("open","poll") and self.failures>=3)):
-                    self.initial_connection_error=connection_hint(str(exc))+" "+str(exc)+" — Open Diagnostics → Copy connection error or select a port and try again."
+                    self.initial_connection_error=connection_hint(str(exc))+" "+str(exc)+" — Open Diagnostics → Copy active errors or select a port and try again."
                     self.close_pending=True;self.reopen=False
                     self.app.connect_button.configure(text="Connecting…",state="disabled")
                 if kind=="disable" and self.close_pending:

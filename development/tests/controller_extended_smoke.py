@@ -72,7 +72,27 @@ def main():
         p.navigate("Diagnostics");root.update()
         a.last_connection_error="test connection error"
         p.copy_error_button.invoke()
-        assert root.clipboard_get()=="test connection error"
+        copied=root.clipboard_get()
+        assert "No active faults or warnings reported" in copied
+        assert "Last connection or Studio interface exception (may have cleared):" in copied
+        assert "test connection error" in copied
+        # Exercise the real clipboard path with a copied snapshot, not a
+        # new device read or a hardware fault injection.
+        live=a.native.live
+        try:
+            a.native.live=dict(live,data=dict(live["data"]),storage=1,calibration=1,warnings=["ADC test warning"])
+            a.native.live["data"].update({26:1,34:2,39:3,35:0})
+            p.copy_error_button.invoke()
+            copied=root.clipboard_get()
+            for label in ("Stall: 1","Encoder status: 2","Startup state: 3","Flash/storage fault: 1",
+                          "Calibration fault: 1","Encoder LUT ready: not confirmed","Warning: ADC test warning"):
+                assert label in copied,label
+            a.native.live=None
+            p.copy_error_button.invoke()
+            assert "Controller state unknown; no current fault readback." in root.clipboard_get()
+            assert "cached, not confirmed active" in root.clipboard_get()
+        finally:a.native.live=live
+        assert not c.writes
         p.navigate("Dashboard");root.update()
         assert not c.writes
         # Real vector rendering in both graph locations, including popout.
