@@ -70,7 +70,7 @@ class Studio:
         self.ui_error_path=self.preferences_path.with_name('studio-error.log')
         self.last_connection_error=''
         self.last_native_attempt='No connection attempted in this session.'
-        self.last_native_snapshot=None
+        self.last_native_errors=()
         root.report_callback_exception=self.log_ui_exception
         self.snapshot = None
         self.history = deque(maxlen=1200)
@@ -1556,9 +1556,9 @@ class Studio:
             lines.extend(("Faults: "+faults,"Pending faults: "+pending,"Warnings: "+warnings))
         else:
             lines.append("No current controller fault readback available.")
-            if self.last_native_snapshot is not None:
+            if self.last_native_errors:
                 lines.append("Last native controller errors and warnings (cached, not confirmed active):")
-                lines.extend(diagnostic_report.native_error_lines(self.last_native_snapshot))
+                lines.extend(self.last_native_errors)
         if self.last_connection_error:
             lines.extend(("", "Last connection or Studio interface exception (may have cleared):",self.last_connection_error))
         if self.last_diagnostic_error not in ("","None recorded"):
@@ -1876,8 +1876,8 @@ class Studio:
         if not self.connected or self.link_uncertain or self.cal_active or self.lut_active:
             cached=self.last_live_report
             native_context=""
-            if self.last_native_snapshot is not None:
-                native_context="\n\nLast native controller errors and warnings (cached, not confirmed active):\n"+"\n".join(diagnostic_report.native_error_lines(self.last_native_snapshot))
+            if self.last_native_errors:
+                native_context="\n\nLast native controller errors and warnings (cached, not confirmed active):\n"+"\n".join(self.last_native_errors)
             copy(context+"\n\nLive read unavailable; no commands sent.\n"+("CACHED earlier readings, not current:\n"+cached if cached else "No earlier legacy live readings available.")+native_context)
             return
         try:current=int(self.cal_current.get())

@@ -12,6 +12,7 @@ import tkinter as tk
 from studio.core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
 from .absolute_motion import execute_absolute_move, uart_hold_state, uart_waiting_for_en
 from . import units, native_graph, current_vector
+from .diagnostics import native_error_lines
 from .controller_pages import NativePages
 from decimal import Decimal
 from threading import Event
@@ -897,7 +898,8 @@ class NativeDashboard:
         old_geometry=(self.full.get(11),self.full.get(3))
         direction_changed=bool(self.cached and result.get("direction_capable") and self.cached["data"].get(5)!=data.get(5))
         self.full.update(data);self.live=result;self.cached=result
-        a.last_native_snapshot=result
+        # Retain only rendered error lines across sessions, never live control data.
+        a.last_native_errors=tuple(native_error_lines(result))
         if direction_changed:
             self.target=None;self.previous=None
             self.history.clear();self.frozen=[];self.vector_history.clear();self.vector_frozen=[];a.graph_paused.set(False)

@@ -543,6 +543,11 @@ def main():
         wait(lambda:a.native and a.native.live and a.native.future is None)
         a.disconnect();wait(lambda:a.native is None)
         assert c.events==['close'] and c.gates==3 and not c.inhibited
+        assert isinstance(a.last_native_errors,tuple) and a.last_native_errors
+        a.copy_connection_error()
+        assert "cached, not confirmed active" in root.clipboard_get()
+        a.copy_diagnostics()
+        assert "cached, not confirmed active" in root.clipboard_get()
         # Turning UART off locally loses readback, not the stationary hold.
         # Explicit consent can close the unavailable link without a write.
         c.events.clear();a.connect_native()
