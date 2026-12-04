@@ -16,7 +16,7 @@ HELP={
     "EN (0=L, 1=H, 2=Hold)":"Active low / active high / Hold. Hold ignores external EN, not the PC output inhibit.",
     "Direction (0=CW, 1=CCW)":"Factory Direction CW (normal) or CCW (reversed). Matching firmware applies this sign to Studio and OLED coordinates as well as external STEP/DIR. Verify shaft-end rotation before assigning physical labels.",
     "Display sleep (0=off, 1=on)":"Original factory OLED automatic display sleep (SDD). Does not change the motor control mode or output enable.",
-    "Protection (1=on)":"Keep enabled for Studio motion. An existing factory-off setting may be retained, but Studio cannot turn it off.",
+    "Protection (1=on)":"Stall protection. On is required for Studio-controlled motion. Off requires explicit confirmation with output inhibited; it also affects standalone operation after restart.",
     "Interpolation (0=off, 1=on)":"Off or On. Native external step interpolation.",
     "Current index (0–12)":"Factory OPEN Ma setting: 0–2400 in steps of 200. Native OPEN adds 600 raw units to nonzero settings. FOC/UART regulate current dynamically; this stored value does not cap them. Neither the setting nor raw demand is measured winding current.",
     "Kp raw":"0–65535, factory Q9. Proportional position-loop gain; increasing it may cause oscillation.",

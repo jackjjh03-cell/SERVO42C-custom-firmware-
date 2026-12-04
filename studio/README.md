@@ -110,7 +110,7 @@ The settings page is divided into four tabs.
 | FOC | FOC motor and control-loop settings |
 | UART | UART motor and control-loop settings |
 
-Disable output before writing controller settings. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over, focus or press F1 on a setting for its description and accepted range. The System tab groups motor, enable/protection, display and communications settings; additional read-only details can be expanded.
+System settings can be drafted while the motor is stationary. Apply confirms release of holding torque if necessary, verifies inhibited output before writing, and leaves output disabled. Active mode profile editing still requires Disable. Edited values, controller readback and saved profile values are displayed separately. Modified fields are highlighted; hover over, focus or press F1 on a setting for its description and accepted range. The System tab groups motor, enable/protection and communications settings; additional read-only details can be expanded.
 
 **Apply** writes the selected settings and verifies controller readback. The controller's factory settings are stored in flash. Saving a PC profile is a separate operation.
 
@@ -144,7 +144,7 @@ OPEN Ma is stored as a native index from 0 to 12, corresponding to 0–2400 in s
 
 FOC and UART regulate current through the factory control loops. OPEN Ma is not a current limit for either of those modes. Position Kp, Ki and Kd use the factory Q9 format. Current-loop gain and PWM limit are separate native settings.
 
-Protection must be enabled for Studio-controlled movement. If protection is off, Enable in UART mode offers to turn it on with confirmation. Studio does not silently turn protection off.
+Protection must be enabled for Studio-controlled movement. If protection is off, Enable in UART mode offers to turn it on with confirmation. The System Protection selector can explicitly turn it off while inhibited, after a warning about standalone operation; protected Studio motion remains blocked until protection is enabled. The factory display sleep value is retained but not exposed as a motor setting.
 
 ### Changing baud rate or address
 
@@ -254,7 +254,7 @@ Run the performance test to measure three forward/reverse 10-degree response pai
 
 ## Diagnostics
 
-The Diagnostics page provides detailed controller status, native settings, fault information, a read-only serial console and recent UART traffic. Copy or save a report to share when troubleshooting. **Copy connection error** beside the connection controls captures the last connection or interface error.
+The Diagnostics page provides detailed controller status, native settings, fault information, a read-only serial console and recent UART traffic. Copy or save a report to share when troubleshooting. **Copy connection error** on Diagnostics captures the last connection or interface error, including after a failed connection.
 
 | Symptom | Checks |
 | --- | --- |

@@ -135,7 +135,6 @@ class Studio:
         self.disconnect_button=ttk.Button(connection_bar,text="Disconnect",command=self.disconnect)
         self.disconnect_button.pack(side="left",padx=4)
         ttk.Label(connection_bar,textvariable=self.connection_text).pack(side="left",padx=10)
-        ttk.Button(connection_bar,text="Copy connection error",command=self.copy_connection_error).pack(side="left",padx=4)
         ttk.Button(connection_bar,text="Disable output",command=self.disable,style="Stop.TButton").pack(side="right")
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
         footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
@@ -511,6 +510,7 @@ class Studio:
         ttk.Button(diagnostics,text="Read hardware and timing snapshot",command=self.read_diagnostics).pack(anchor="w")
         report_actions=ttk.Frame(diagnostics);report_actions.pack(anchor="w",pady=4)
         ttk.Button(report_actions,text="Copy full report",command=self.copy_diagnostics).pack(side="left")
+        ttk.Button(report_actions,text="Copy connection error",command=self.copy_connection_error).pack(side="left",padx=4)
         ttk.Button(report_actions,text="Save report (.txt)",command=lambda:self.copy_diagnostics(save=True)).pack(side="left",padx=6)
         ttk.Button(report_actions,text="Testing & issue guide",command=self.open_diagnostic_guide).pack(side="left")
         self.bench_tools=ttk.Frame(diagnostics)
@@ -686,7 +686,7 @@ class Studio:
     def navigate_workspace(self,name):
         if self.native is not None:
             self.native.pages.navigate(name);return
-        if not self.connected and name!="Dashboard":
+        if not self.connected and name not in ("Dashboard","Diagnostics"):
             self.message.set("Connect the controller to open "+("Live graphs" if name=="Response trace" else name)+".");return
         self.cancel_dashboard_press()
         if self.recovery=="Diagnostic firmware" and name!="Diagnostics":return
@@ -1521,7 +1521,7 @@ class Studio:
             self.ui_error_path.parent.mkdir(parents=True,exist_ok=True)
             self.ui_error_path.write_text(detail,encoding="utf-8")
         except OSError:pass
-        self.message.set("Studio interface error: "+str(value)+". Use Copy connection error.")
+        self.message.set("Studio interface error: "+str(value)+". Open Diagnostics → Copy connection error.")
     def copy_connection_error(self):
         details=self.last_connection_error or "No connection error recorded."
         self.root.clipboard_clear();self.root.clipboard_append(details)
