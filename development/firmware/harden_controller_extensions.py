@@ -202,7 +202,15 @@ def apply(root):
       addr('display_three_lines'):('display',lambda v:None),
       addr('fault_indicator_write'):('fault',lambda v:None),
       addr('factory_resume_control'):('resume',lambda v:None)}
-  vm=FaultVM(flash,ins,ram,{},callbacks=cb)
+  class CalibrationOrderVM(FaultVM):
+   def write(self,a,n,v):
+    if a in (BASE+0x72c,BASE+0x5f0):
+     assert all(not(self.mmio.get(g,0)&0x1000) for g in gates), 'temporary settings changed with active PWM'
+     assert not self.ram[0x5e2], 'temporary settings changed with active control'
+    return super().write(a,n,v)
+  # Exercise local calibration starting with an energized closed-loop FOC drive.
+  if not remote:ram[0x5e2]=1
+  vm=CalibrationOrderVM(flash,ins,ram,{g:0x1000 for g in gates} if not remote else {},callbacks=cb)
   vm.r[0]=255;vm.execute(addr('factory_calibrate'),limit=500000)
   assert vm.ram[0x72c:0x72e]==bytes((32,0)) and vm.ram[0x5f0:0x5f2]==bytes((26,2))
   assert not vm.ram[0x5e2] and all(not(vm.mmio.get(a0,0)&0x1000) for a0 in gates)

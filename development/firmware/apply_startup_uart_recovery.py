@@ -10,6 +10,12 @@ def apply(root):
     rep(src+"board_io.c","    uint32_t cfg[4];","    uart_disable();\n    uint32_t cfg[4];")
     rep(src+"menu.c","    }else if(was_disabled)factory_apply_uart();",
         "    }else if(was_disabled || (studio_local_busy && !RAM32(WORK_RAM(WS_STARTUP_FLAG)) && !RAM8(WORK_RAM(WS_UART_MOTION_STATE))))factory_apply_uart();")
+    # Stop the native loop before touching temporary calibration settings,
+    # even when a local FOC drive is already holding. Move the existing
+    # UART-only pause earlier and make it unconditional; no new storage.
+    rep(src+"calibration_work.c","    uint16_t m=RAM16(WORK_RAM(WS_RUNTIME_SETTINGS)), c=RAM16(WORK_RAM(WS_EXTRA_SETTINGS));",
+        "    factory_pause_control();\n    uint16_t m=RAM16(WORK_RAM(WS_RUNTIME_SETTINGS)), c=RAM16(WORK_RAM(WS_EXTRA_SETTINGS));")
+    rep(src+"calibration_work.c","        factory_stop();\n        factory_pause_control();\n        display_three_lines","        factory_stop();\n        display_three_lines")
     rep(src+"control_flow.c","    restart_auxiliary_timer();\n    factory_uart_tx_end();","    restart_auxiliary_timer();")
     rep(src+"control_flow.c", "        reset_position_state();\n        /* A serial inhibit",
         "        timer2_pause_irq();\n        clock_adc_stop();\n        clear_timer_output_field();\n        reset_position_state();\n        /* A serial inhibit")
