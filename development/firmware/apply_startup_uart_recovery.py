@@ -50,7 +50,41 @@ failed:
   elif op=='cpsid' and arg=='i':self.primask=1
   elif op=='cpsie' and arg=='i':self.primask=0
   elif op in ('sxth','sxtb'):''')
+    # A cold restart must hold the present position, never restore a
+    # previously saved continuous run or initiate automatic origin travel.
+    # Keep manual Goto Origin and normal L/H/Hold controls intact.
+    rep(src+"startup_prepare.c",'''    if (LIVE->control_mode==2&&LIVE->motion_saved_raw!=65535) {
+        RAM32(WORK_RAM(0x061cu))=0;
+        RAM8(WORK_RAM(WS_UART_MOTION_STATE))=1;
+        RAM32(WORK_RAM(WS_UART_TARGET_LOW))=0;
+        RAM32(WORK_RAM(WS_UART_TARGET_HIGH))=0;
+        RAM8(WORK_RAM(WS_UART_MOTION_DIRECTION))=(uint8_t)(LIVE->motion_saved_raw>>15);
+        RAM16(WORK_RAM(WS_UART_MOTION_SPEED))=LIVE->motion_saved_raw&32767u;
+        RAM16(WORK_RAM(0x061au))=(uint16_t)factory_divide(RAM16(WORK_RAM(WS_UART_MOTION_SPEED)), LIVE->microsteps);
+        RAM16(WORK_RAM(WS_UART_PULSE_COUNTER))=RAM16(state+2);
+        factory_timer_reload(2, 0xfe89);
+        factory_timer_start(2);
+    }
+''',"")
+    rep(src+"settings.c","    copy_runtime_settings();\n}\n\n/* Persistent settings transaction.",
+        "    LIVE->motion_saved_raw=65535u; /* never restore a previous run at power-on */\n    copy_runtime_settings();\n}\n\n/* Persistent settings transaction.")
+    rep(src+"application_ui.c","    if(LIVE->control_mode!=2)origin_return(1);\n","")
     t="tools/test_sysinfo.py"
+    anchor=" print('PASS: native serial settings persist and reload in every mode, both standalone and Studio-owned; alternate microsteps and derived scale verified.')"
+    rep(t,anchor,anchor+'''
+ # Cold reload cancels persisted motion without changing flash.
+ board=settings_board(2,0)
+ assert setting_packet(board,0x85,[2])==1
+ saved=bytearray(board.flash);record=board.read(BASE+4,4)
+ for raw in (0,1,127,0x8001,0xfffe):
+  put(saved,record+22,raw,2)
+  boot=FlashVM(saved,ins,bytearray(8192),{})
+  boot.execute(addr('load_or_initialize_settings'))
+  assert boot.read(BASE+0x742,2)==65535 and boot.read(BASE+0x6f4+22,2)==65535
+  assert boot.ram[0x735]==2 and boot.ram[0x734]==2
+  assert not boot.ram[0x13] and not boot.ram[0x5e2] and not boot.operations
+  assert bytes(boot.flash)==bytes(saved)
+ print('PASS: persisted legacy motion is cancelled at cold reload without modifying flash or EN/mode settings.')''')
     rep(t,"  vm2.execute(addr('enable_input_irq'),limit=100000)\n def drive(want):",'''  vm2.execute(addr('enable_input_irq'),limit=100000)
   if vm2.ram[0x12]:
    assert not vm2.ram[0x5e2], 'active EN must not energize from ISR'

@@ -32,7 +32,8 @@ EXCEPTIONS = {
     "src/origin.c": "Require UART enable during legacy origin motion; exact insertions checked",
     "src/remaining_helpers.c": "Enable and fault guards",
     "src/reset.c": "Exception shutdown and sine initialization",
-    "src/settings.c": "Native settings transaction checks",
+    "src/settings.c": "Native settings transaction checks and cold-start motion cancellation",
+    "src/startup_prepare.c": "Remove only the legacy automatic UART-motion restoration block",
     "src/sysinfo.c": "Read-only diagnostics",
     "src/telemetry.c": "OLED presentation",
     "src/uart.c": "Native frame length, checksum, resynchronization and Studio-owned completion handling",
@@ -119,6 +120,21 @@ def audit(original, generated):
 """)
     encoder_native=remove_once(encoder_native,"    if(!studio_calibration_valid())return 0;\n")
     if encoder_native!=normalized(a[encoder]):raise AssertionError("Unexpected encoder implementation change")
+    startup="src/startup_prepare.c"
+    startup_native=remove_once(normalized(a[startup]),'''    if (LIVE->control_mode==2&&LIVE->motion_saved_raw!=65535) {
+        RAM32(WORK_RAM(0x061cu))=0;
+        RAM8(WORK_RAM(WS_UART_MOTION_STATE))=1;
+        RAM32(WORK_RAM(WS_UART_TARGET_LOW))=0;
+        RAM32(WORK_RAM(WS_UART_TARGET_HIGH))=0;
+        RAM8(WORK_RAM(WS_UART_MOTION_DIRECTION))=(uint8_t)(LIVE->motion_saved_raw>>15);
+        RAM16(WORK_RAM(WS_UART_MOTION_SPEED))=LIVE->motion_saved_raw&32767u;
+        RAM16(WORK_RAM(0x061au))=(uint16_t)factory_divide(RAM16(WORK_RAM(WS_UART_MOTION_SPEED)), LIVE->microsteps);
+        RAM16(WORK_RAM(WS_UART_PULSE_COUNTER))=RAM16(state+2);
+        factory_timer_reload(2, 0xfe89);
+        factory_timer_start(2);
+    }
+''')
+    if startup_native!=normalized(b[startup]):raise AssertionError("Unexpected startup changes outside automatic motion restoration")
     motion="src/motion_controller.c"
     if native_motion(normalized(b[motion]))!=normalized(a[motion]):
         raise AssertionError("Factory motion implementation changed outside torque-only hooks")

@@ -105,25 +105,24 @@ def apply(root):
     # A rejected mode entry must remain de-energized on subsequent EN edges.
     anchor=" print('PASS: native OPEN/FOC/UART EN low/high/Hold truth table, inhibit, fault/calibration guards and legacy-enable refusal during PC ownership.')"
     rep("tools/test_sysinfo.py",anchor,anchor+'''
- # No ownership assumption: invalidate each closed-loop readiness input.
- saved=bytes(w.ram)
+ # Isolated VM, no legacy dispatch callbacks: execute real gate and refresh.
+ guard=VM(flash,ins,bytearray(8192),{})
+ guard.callbacks[addr('gpio_read_input_bit')]=('EN',lambda v:v.r.__setitem__(0,pin[0]))
  for owned in (0,1):
   for mode in (1,2):
    for en in (0,1,2):
     for offset in (0x620,0x648,0x649,0xb,0x8dc,0x8de):
-     w.ram[:]=saved
-     w.ram[owner]=owned;w.ram[latch]=0;w.ram[magnet]=0
-     w.ram[0x735]=mode;w.ram[0x734]=en;w.ram[0x607]=1;w.ram[0x737]=1
-     w.ram[0x620]=w.ram[0x648]=w.ram[0x649]=0
-     w.ram[0xb]=1;put(w.ram,0x8dc,1,2);put(w.ram,0x8de,1,2)
+     guard.ram[:]=bytes(8192)
+     guard.ram[owner]=owned;guard.ram[0x735]=mode;guard.ram[0x734]=en
+     guard.ram[0x607]=guard.ram[0x737]=guard.ram[0xb]=1
+     put(guard.ram,0x8dc,1,2);put(guard.ram,0x8de,1,2)
      pin[0]=int(en==1)
-     w.execute(addr('read_enable_state'));assert w.r[0]==1,(owned,mode,en)
-     w.ram[offset]=0 if offset in (0xb,0x8dc,0x8de) else 1
-     w.execute(addr('read_enable_state'));assert not w.r[0],(owned,mode,en,offset)
-     w.execute(addr('factory_refresh_mode'),limit=100000)
-     assert not w.ram[0x5e2]
-     assert all(not(w.mmio.get(g,0)&0x1000) for g in (0x40000c30,0x40000d30))
- w.ram[:]=saved
+     guard.execute(addr('read_enable_state'));assert guard.r[0]==1,(owned,mode,en)
+     guard.ram[offset]=0 if offset in (0xb,0x8dc,0x8de) else 1
+     guard.execute(addr('read_enable_state'));assert not guard.r[0],(owned,mode,en,offset)
+     guard.execute(addr('factory_refresh_mode'),limit=100000)
+     assert not guard.ram[0x5e2]
+     assert all(not(guard.mmio.get(g,0)&0x1000) for g in (0x40000c30,0x40000d30))
  print('PASS: standalone and owned FOC/UART cannot energize with invalid calibration or encoder/stall status, for every EN polarity.')''')
 
     p=root/"tools/test_sysinfo.py"
