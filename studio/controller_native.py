@@ -1,8 +1,24 @@
 """Native controller extensions; all safety decisions are checked by the controller."""
+from .core.factory_motion import MotionCancelled
+from .core.factory_studio import motion_exchange
+
 SIGNATURE=0x52303232
 CALIBRATION_RESTORE_SIGNATURE=0x43414c31
 MONITOR_SIGNATURE=0x4d4f4e31
 CAL_BUSY_STATES=(1,2,3,6,7,8,9)
+
+
+def startup_diagnostic(state):
+    if not state&0x80:return ""
+    return {
+        0:"Startup is finishing",
+        1:"Startup could not identify the motor geometry",
+        2:"Startup requires a valid encoder calibration",
+        3:"Startup encountered an encoder or magnet fault",
+        4:"Startup is waiting for phase feedback",
+        5:"Startup is checking current feedback",
+        6:"No saved settings. Press and release Enter on the controller to begin setup",
+    }.get(state&0x7f,"Startup diagnostics active")
 
 
 def read_extension(c,exchange=None,progress_cache=None):
@@ -62,7 +78,7 @@ def start_calibration(c,cancel):
     status=read_extension(c)
     if not status or status['cal_state'] in CAL_BUSY_STATES or status['gates'] or c.query(0)==0:raise ValueError('Disable the drive and select FOC/UART before calibration')
     if cancel.is_set():raise ValueError('Calibration cancelled before transmission')
-    if c.exchange(0x8e,[5],1)!=1:raise IOError('Native calibration request rejected')
+    if motion_exchange(c,0x8e,[5],1,cancel)!=1:raise IOError('Native calibration request rejected')
 
 
 def calibration_read_problem(c):
@@ -98,10 +114,6 @@ def read_knots(c,cancel,progress=None):
     if cancel.is_set() or not calibration_readable(c):
         raise ValueError("Calibration changed or became invalid during read; no table exported")
     return out
-
-
-class MotionCancelled(ValueError):
-    """Operator cancellation observed between native serial transactions."""
 
 
 def restore_knots(c,doc,cancel,progress=None):
@@ -146,7 +158,9 @@ def restore_knots(c,doc,cancel,progress=None):
             if (i+1)%10==0:notify("Verifying staged records",i+1,200)
         check()
         commit_requested=True  # A lost ACK is not permission to retransmit.
-        if c.exchange(0x8e,[9],1)!=1:
+        try:ack=c.exchange(0x8e,[9],1)
+        except IOError:ack=None
+        if ack==0:
             commit_requested=False
             raise ValueError("Controller rejected calibration commit.")
         notify("Writing calibration; do not remove power")
@@ -159,6 +173,8 @@ def restore_knots(c,doc,cancel,progress=None):
             except IOError:
                 time.sleep(.25);continue
             if state==4:break
+            if state==6 and ack!=1:
+                raise ValueError("Calibration commit was not confirmed and the table is still staged. Use Disable to abort staging before starting a new restore.")
             if state not in (7,8):
                 raise ValueError("Controller rejected or failed calibration commitment (state {}).".format(state))
             time.sleep(.25)
@@ -201,8 +217,10 @@ def leased_motion(c,speed,ticks,direction,torque,cancel):
     if cancel.is_set():raise MotionCancelled('Motion cancelled before transmission')
     put16(c,0xa0,ticks)
     if cancel.is_set():raise MotionCancelled('Motion cancelled before transmission')
-    if torque:put16(c,0xaa,abs(speed)*direction)
-    elif c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity rejected; no automatic retry')
+    if torque:
+        demand=(abs(speed)*direction)&65535
+        if motion_exchange(c,0xaa,[demand>>8,demand&255],1,cancel)!=1:raise IOError('Native command rejected; not retransmitted')
+    elif motion_exchange(c,0xf6,[speed|(128 if direction==1 else 0)],1,cancel)!=1:raise IOError('Velocity rejected; no automatic retry')
 
 
 def renew(c,speed,direction,cancel):
@@ -211,7 +229,7 @@ def renew(c,speed,direction,cancel):
     if cancel.is_set():raise MotionCancelled('Motion cancelled')
     if c.query(25)!=1 or c.exchange(0x8d,[0xf0],4)==0:raise IOError('Velocity lease ended; explicit enable required')
     if cancel.is_set():raise MotionCancelled('Motion cancelled')
-    if c.exchange(0xf6,[speed|(128 if direction==1 else 0)],1)!=1:raise IOError('Velocity renewal rejected')
+    if motion_exchange(c,0xf6,[speed|(128 if direction==1 else 0)],1,cancel)!=1:raise IOError('Velocity renewal rejected')
 
 
 def stop_hold(c):

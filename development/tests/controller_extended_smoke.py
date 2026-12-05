@@ -2,11 +2,13 @@
 import tkinter as tk
 import _tkinter
 from tkinter import messagebox,simpledialog
+import json
 import time, pathlib,sys,tempfile
 from threading import Event
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[2]))
 from studio.app import Studio
 from studio import mode_profiles as modes
+from studio.core.factory_motion import nominal_encoder_delta
 from studio.core.factory_studio import FactoryClient
 from test_studio_controller_extensions import Client
 class Port:
@@ -15,6 +17,7 @@ class Port:
 class Fake(Client):
     def __init__(self):
         super().__init__();self.events=[];self.port=Port(self.events);self.fail_stop=False;self.profile=0;self.asymmetric=False
+        self.owner=1
     def stop_disable(self):
         self.events.append("disable")
         if self.fail_stop:raise IOError("test shutdown failure")
@@ -32,6 +35,7 @@ class Fake(Client):
         if i in (42,43):return {42:2000,43:2100}[i]
         return super().query(i)
     def exchange(self,op,args,n):
+        if op==0x8d and args==[0xfb]:return self.owner
         if op==0x8d and args[0] in (0xe8,0xe9,0xea):
             return {0xe8:0x43555231,0xe9:2048,0xea:2040}[args[0]]
         if op==0x3a:return 1 if self.gates else 2
@@ -70,6 +74,7 @@ def main():
         assert str(p.mode_rows["FOC"]["Kp raw"][1].cget("state"))=="normal"
         assert str(p.system_apply.cget("state"))=="disabled"
         p.navigate("Diagnostics");root.update()
+        assert "Latest readback" in p.diagnostic_readback.get()
         # Routine cached fields must not flicker between two text labels.
         for i in (4,13,29,33,38):
             assert "(cached)" not in str(p.tree.item(p.ids[i],"values"))
@@ -77,6 +82,7 @@ def main():
         p.copy_error_button.invoke()
         copied=root.clipboard_get()
         assert "No active faults or warnings reported" in copied
+        assert "Readback captured at" in copied
         assert "Last connection or Studio interface exception (may have cleared):" in copied
         assert "test connection error" in copied
         # Exercise the real clipboard path with a copied snapshot, not a
@@ -98,12 +104,28 @@ def main():
         assert not c.writes
         p.navigate("Dashboard");root.update()
         assert not c.writes
+        # A profile that changed on disk must not disable a standalone motor.
+        c.owner=0
+        wait(lambda:a.native.live and a.native.live["owner"]==0 and a.native.future is None)
+        stops=c.events.count("disable")
+        changed_profile=json.dumps({"schema":"native-mode-profiles-1","modes":{"UART":modes.factory_defaults()}})
+        for content in ("invalid JSON",changed_profile):
+            p.mode_file.write_text(content,encoding="utf-8")
+            a.mode_choice.set("FOC");a.native.apply_mode()
+            wait(lambda:a.native.future is None and "Mode change blocked" in a.message.get())
+            assert a.native.live["verified"] and a.native.live["owner"]==0
+            assert c.mode==2 and c.gates==3 and not c.inhibited and not c.writes
+            assert c.events.count("disable")==stops
+        p.mode_file.unlink()
+        c.owner=1;a.mode_choice.set("UART")
+        wait(lambda:a.native.live and a.native.live["owner"]==1 and a.native.future is None)
         # Real vector rendering in both graph locations, including popout.
         assert a.native.vector_history[-1][1:]==(48,-60)
         pages=a.native.pages
         a.graph_view.set("Current vector");a.native.graph();root.update()
         assert pages.vector_dashboard.winfo_ismapped()
         assert a.graph.vector_view is not None and a.graph.find_withtag("vector_arrow")
+        assert a.graph.find_withtag("plot_strokes")
         pages.navigate("Response trace")
         pages.graph_tabs.select(list(pages.graph_options).index("Current vector"));root.update()
         opt=pages.graph_options["Current vector"]
@@ -266,6 +288,7 @@ def main():
         planner.refresh()
         assert planner.result["pulses"]==800
         assert sum(planner.result["schedule"])==800
+        assert planner.canvas.find_withtag("plot_strokes")
         simpledialog.askstring=lambda *a,**k:"Bench jog"
         planner.save_preset()
         assert planner.preset_path.exists() and planner.presets["Bench jog"]["rate"]==5
@@ -305,10 +328,19 @@ def main():
         # Layout is accessible on a shorter display and graph is a real canvas.
         root.geometry("850x560");root.update()
         a.native.pages.navigate("Dashboard");root.update()
+        def fits_width(widget,area):
+            return (widget.winfo_ismapped() and widget.winfo_width()>=widget.winfo_reqwidth() and
+                    widget.winfo_rootx()+widget.winfo_width()<=area.winfo_rootx()+area.winfo_width())
+        assert a.workspace_buttons["Dashboard"].instate(["selected"])
+        assert fits_width(pages.decel_picker,a.dashboard_scroll)
         assert a.dashboard_scroll.yview()[1]<1
         a.dashboard_scroll.yview_moveto(1);root.update()
         assert a.dashboard_scroll.yview()[1]>.99
         a.dashboard_scroll.yview_moveto(0)
+        pages.navigate("Diagnostics");root.update()
+        assert a.workspace_buttons["Diagnostics"].instate(["selected"])
+        assert fits_width(pages.copy_error_button,pages.frames["Diagnostics"])
+        assert fits_width(pages.console_button,pages.frames["Diagnostics"])
         root.geometry("1100x780");root.update()
         a.native.pages.navigate("Response trace");root.update()
         pages.graph_tabs.select(list(pages.graph_options).index("Current feedback"));root.update()
@@ -333,6 +365,21 @@ def main():
         assert c.writes[-2:]==[(0xa6,[2,4]),(0xfd,[5,0,0,3,32])]
         assert not any(op==0xf6 for op,args in c.writes)
         assert a.dashboard_enable.cget("text")=="Disable" and not c.inhibited
+        # Stop while the worker is in move admission, before it can send FD.
+        entered=Event();release=Event();identify=c.identify
+        def pause_admission():
+            if not entered.is_set():
+                entered.set();assert release.wait(3)
+            return identify()
+        c.identify=pause_admission
+        stops=c.events.count("disable");before=len(c.writes)
+        a.native.move_steps(1)
+        wait(lambda:entered.is_set() and a.native.kind=="Move")
+        a.native.stop_motion();release.set()
+        wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
+        c.identify=identify
+        assert c.writes[before:]==[(0xf6,[0]),(0xf7,[])]
+        assert c.gates==3 and not c.inhibited and c.events.count("disable")==stops
         a.native.move_steps(1);wait(lambda:c.writes[-1]==(0xfd,[133,0,0,3,32]) and a.native.future is None)
         assert c.profile==0x0204
         # Bad edits must block jog buttons and direct dispatch, without UART writes.
@@ -373,6 +420,23 @@ def main():
         wait(lambda:a.native.kind=="Hold release" and a.native.future is None)
         assert c.writes[-1]==(0xf7,[]) and c.motion==0 and c.gates==3 and not c.inhibited
         assert c.events.count("disable")==stops
+        # A missing FD acknowledgement is a different outcome. The move
+        # could have started, so require one protective Disable and no replay.
+        exchange=c.exchange;before=len(c.writes);stops=c.events.count("disable")
+        def lose_move_reply(op,args,count):
+            reply=exchange(op,args,count)
+            if op==0xfd:
+                c.motion=2
+                raise IOError("lost finite move acknowledgement")
+            return reply
+        c.exchange=lose_move_reply
+        a.native.move_steps(1)
+        wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
+        c.exchange=exchange
+        assert sum(op==0xfd for op,_ in c.writes[before:])==1
+        assert c.events.count("disable")==stops+1 and not c.motion and not c.gates
+        a.dashboard_enable.invoke()
+        wait(lambda:a.native.live and a.native.live["data"][24] and a.native.future is None)
         # A finite move has no velocity lease. Lose mandatory telemetry
         # after a valid active-motion snapshot and require one inhibit.
         c.motion=2
@@ -419,21 +483,31 @@ def main():
         # the existing native packet encoder. At +45 degrees, +90 degrees
         # needs another +45 degrees / 400 pulses for this geometry.
         a.native.motion_choice.set("Absolute");a.choose_mode();root.update()
+        first_move=len(c.writes)
+        def absolute_sample(mode):
+            pos=zero+8192
+            for op,args in c.writes[first_move:]:
+                if op==0xfd:
+                    pulses=int.from_bytes(bytes(args[1:]),"big")
+                    pos+=nominal_encoder_delta(pulses if args[0]&128 else -pulses,25,16)
+            return (time.monotonic(),pos) if mode else None
+        c.encoder_sample=absolute_sample
         a.motion_unit.set("Degrees");a.position.set("90");a.rate.set("3")
         a.native.absolute_move()
         wait(lambda:a.native.kind=="Move" and a.native.future is None)
         assert c.writes[-1]==(0xfd,[131,0,0,1,144])
         assert a.native.target==16384
+        assert "Absolute target reached" in a.message.get()
         # A target already at the fresh encoder coordinate sends no packet.
-        before=list(c.writes);a.position.set("45");a.native.absolute_move()
+        before=list(c.writes);a.position.set("90");a.native.absolute_move()
         wait(lambda:a.native.kind=="Move" and a.native.future is None)
-        assert c.writes==before and a.native.target==8192
-        # A multi-turn coordinate from +45 degrees must use one bounded FD,
+        assert c.writes==before and a.native.target==16384
+        # A multi-turn coordinate from +90 degrees must use one bounded FD,
         # not the old one-revolution restriction or an unintended extra move.
-        a.position.set("765");a.native.absolute_move()
+        a.position.set("810");a.native.absolute_move()
         wait(lambda:a.native.kind=="Move" and a.native.future is None)
         assert c.writes[-1]==(0xfd,[131,0,0,25,0])
-        assert a.native.target==139264
+        assert a.native.target==147456
         a.native.motion_choice.set("Velocity (continuous rotation)");a.choose_mode();root.update()
         a.native.disable()
         wait(lambda:c.inhibited and a.native.live and a.native.live["inhibit"] and a.native.future is None)
@@ -450,6 +524,7 @@ def main():
         assert c.state==1
         c.state=4;wait(lambda:not a.native.cal_busy and a.native.live and a.native.future is None)
         a.native.read_knots();wait(lambda:len(a.native.pages.knots)==200)
+        assert pages.cal_canvas.find_withtag("plot_strokes")
         # Continuous movement cannot be interrupted by a long read action.
         a.native.pages.navigate('Dashboard');a.native.motion_choice.set('Velocity (continuous rotation)');a.choose_mode()
         a.native.enable();wait(lambda:a.native.live and a.native.live['data'][24] and a.native.future is None)
@@ -546,6 +621,7 @@ def main():
         assert isinstance(a.last_native_errors,tuple) and a.last_native_errors
         a.copy_connection_error()
         assert "cached, not confirmed active" in root.clipboard_get()
+        assert "Readback from COM12 at" in root.clipboard_get()
         a.copy_diagnostics()
         assert "cached, not confirmed active" in root.clipboard_get()
         # Turning UART off locally loses readback, not the stationary hold.
@@ -555,6 +631,7 @@ def main():
         hold_query=c.query
         c.query=lambda i:(_ for _ in ()).throw(IOError("UART off")) if i==0 else hold_query(i)
         wait(lambda:a.native.live is None and a.native.lost_stationary_hold)
+        assert "Serial link unknown. Table shows cached readback from" in a.native.pages.diagnostic_readback.get()
         a.disconnect();wait(lambda:a.native is None)
         assert c.events==['close'] and c.gates==3 and not c.inhibited
         c.query=original_query

@@ -37,6 +37,26 @@ The usual settings are 115200 baud and address E0. The available rates are 9600,
 
 Connecting is read-only. Studio identifies the operating mode, loads the controller settings and begins monitoring without starting a movement or enabling output. If the controller requires its initial encoder calibration, complete that using the OLED menu first.
 
+With matching recovery firmware, Studio can read diagnostics while the controller waits for current feedback, motor identification, encoder checks or calibration. Setup and motion controls stay locked during startup. The Diagnostics page reports the current stage and can copy it with the controller's fault readback.
+
+### Multiple controllers
+
+**Separate adapters.** Leave **Shared adapter** off. Click **New controller window**, then select that controller's port, baud rate and address. Controllers on separate adapters can use the same address.
+
+**One shared adapter.** Install the matching shared-adapter firmware on every controller before joining the bus. Set each controller to a unique address at the same baud rate and verify the [full-duplex wiring](../docs/factory-candidate-validation.md#shared-uart-adapter). Select **Shared adapter** in Studio and connect the first controller. Click **New controller window** from that window. Studio fills in the same COM port and baud rate and suggests an unused address. Select the address actually configured on the second controller and click **Connect controller**. Connecting reads only the selected address. A controller without the BUS1 firmware capability is refused in shared mode and can still connect on a dedicated adapter.
+
+The window title identifies the controller by port and address. On a shared adapter, Stop, Disable and active velocity lease renewal take priority over queued monitoring. A command already on the wire finishes or times out first. Disconnect the other windows on that adapter for mode changes, persistent settings writes and calibration. Change UART baud or address from the controller menu or through a dedicated connection.
+
+Each window has its own monitoring, motion controls, jobs and local profiles. **Stop motion**, **Disable output**, **Disconnect** and closing a window apply to its controller. The other windows stay connected. Keep your original controller in Controller 1 to use its existing automatic mode profiles. Additional windows remember their automatic mode profiles separately for each selected port and address.
+
+### Follow another controller
+
+Connect the leader and follower through separate adapters or the same qualified shared adapter. The leader needs calibrated FOC or UART mode and Studio ownership. Use **Disable output** on a stationary leader to take ownership and turn its shaft by hand, or enable it for normal operation. Set the follower to UART and enable protected position hold. In the follower's window, click **Follow controller**, select the leader by port and address, and click **Start following**. You can reverse the following direction in the chooser.
+
+Following copies changes in the leader's measured shaft position at a 1:1 ratio, using both current positions as the starting reference. Each correction is limited to a nominal 5° at one native pulse per tick, using the follower's selected acceleration profile. This is for slow positioning. Both controllers must provide healthy encoder feedback less than a second old. Loss of ownership, a reference change, an unsettled correction, or more than 45° of tracking error ends following. A correction already accepted by the controller can finish if communication is lost.
+
+**Stop following** and **Stop motion** end following and stop any outstanding correction while retaining confirmed healthy hold. **Disable output** ends following and releases the follower's output. Following must be started again explicitly after any stop or disconnect.
+
 ## Workspace
 
 The sidebar contains Dashboard, Motor setup, PID tuning, Live graphs, Calibration and Diagnostics.
@@ -93,7 +113,7 @@ Support any mechanical load before disabling the motor. Use an independent hardw
 
 For an increment, choose Degrees or Steps, then select a preset or enter a custom value. Steps are individual commanded microstep pulses, not full motor steps. Studio displays the pulse count, equivalent angle and pulses per revolution based on the controller's geometry and microstep setting.
 
-Relative increments are limited to one revolution. Absolute positioning supports multiple revolutions in the selected coordinate units. Moves exceeding the native 102,400-pulse limit are split into monitored segments; Studio confirms each intermediate endpoint before proceeding and never automatically retries a rejected move. Speed is entered in pulses per auxiliary timer tick. Torque duration uses native timer ticks. Invalid movement parameters disable the movement controls until corrected.
+Relative increments are limited to one revolution. Absolute positioning supports multiple revolutions in the selected coordinate units. Moves exceeding the native 102,400-pulse limit are split into monitored segments. Studio verifies each intermediate endpoint before sending the next segment, then reports whether the final position settled within tolerance. Speed is entered in pulses per auxiliary timer tick. Torque duration uses native timer ticks. Invalid movement parameters disable the movement controls until corrected.
 
 With matching firmware, **Set zero** establishes a shared OLED and Studio position reference while inhibited or during a confirmed stationary UART hold. The firmware establishes zero after startup and successful calibration. Studio displays actual controller encoder position even before a shared reference is available, and confirms shared zero through controller readback. This does not alter the encoder calibration or motor-control coordinates. Older firmware uses a Studio-local zero instead. Enter absolute targets relative to the displayed zero.
 

@@ -14,6 +14,7 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
 from studio.app import Studio
 from studio.controller_dashboard import MONITOR_GROUPS
 from studio.controller_native import SIGNATURE, MONITOR_SIGNATURE
+from studio.controller_windows import ControllerWindows
 
 class DemoPort:
     baudrate=115200
@@ -46,9 +47,10 @@ def main():
     output.parent.mkdir(parents=True,exist_ok=True)
     root=tk.Tk();errors=[]
     with tempfile.TemporaryDirectory() as folder:
-        app=Studio(root,preferences_path=pathlib.Path(folder)/'prefs.json',native_opener=lambda _:DemoController())
-        root.report_callback_exception=lambda *args:errors.append(args)
-        root.geometry('1300x1200+0+0')
+        windows=ControllerWindows(root,Studio,pathlib.Path(folder)/'prefs.json',native_opener=lambda _:DemoController())
+        windows.default_exception_handler=lambda *args:errors.append(args)
+        app=windows.open();window=app.root
+        window.geometry('1300x1200+0+0')
         app.port.set('DEMO');app.connect_native()
         deadline=time.monotonic()+8
         while not (app.native and app.native.live and app.native.future is None):
@@ -69,11 +71,11 @@ def main():
         app.connection_text.set('DEMO · SIMULATED')
         app.telemetry_text.set('Encoder status 0 | LUT 1 / 1 / 1 | ADC raw 2055 / 2046 | Simulated telemetry')
         app.message.set('Dashboard preview — simulated controller and example trace. No physical hardware connected.')
-        root.title('OpenSERVO42C Studio — demonstration')
+        window.title('OpenSERVO42C Studio — demonstration')
         root.update_idletasks();session.graph();root.update_idletasks()
         if errors:raise RuntimeError(errors)
         if not app.graph.winfo_ismapped() or app.graph.trace_view is None:raise RuntimeError('Dashboard graph is not visible')
-        ImageGrab.grab(bbox=(root.winfo_rootx(),root.winfo_rooty(),root.winfo_rootx()+root.winfo_width(),root.winfo_rooty()+root.winfo_height())).save(output)
+        ImageGrab.grab(bbox=(window.winfo_rootx(),window.winfo_rooty(),window.winfo_rootx()+window.winfo_width(),window.winfo_rooty()+window.winfo_height())).save(output)
         app.worker.shutdown(wait=True);root.destroy()
 
 if __name__=='__main__':main()

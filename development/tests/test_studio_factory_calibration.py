@@ -25,4 +25,10 @@ class FactoryCalibrationTests(unittest.TestCase):
             with self.assertRaises(ValueError):extract_factory_calibration(bytes(d))
     def test_partial(self):
         with self.assertRaises(ValueError):extract_factory_calibration(bytes(backup()[:-1]))
+    def test_interrupted_settings_slot_does_not_hide_previous_geometry(self):
+        d=backup()
+        d[0x7d80:0x7dc0]=d[0x7dc0:0x7e00]
+        struct.pack_into("<H",d,0x7dc0+54,0xffff)
+        struct.pack_into("<H",d,0x7dc0+32,50)
+        self.assertEqual(extract_factory_calibration(bytes(d)).geometry,25)
 

@@ -2,6 +2,7 @@
 from . import protocol as p
 from .client import DeviceRejected, LinkError, STATUS_FIELDS, RUN_FIELDS
 from . import visuals
+from .controller_native import startup_diagnostic
 import time
 
 READS = (
@@ -46,6 +47,10 @@ def adc_history(client, lines):
     values=client.read(p.ADC_CAPTURE_REGS0)+client.read(p.ADC_CAPTURE_REGS1)
     lines.append("Frozen ADC configuration: "+", ".join("{}=0x{:08X}".format(k,v) for k,v in zip(regs,values)))
 
+def native_readback_time(snapshot):
+    age=max(0.0,time.monotonic()-snapshot["received"])
+    return time.strftime("%Y-%m-%d %H:%M:%S %z",time.localtime(time.time()-age))
+
 def native_error_lines(snapshot):
     """Describe the supplied readback; callers label stale snapshots separately."""
     data=snapshot.get("data") or {}
@@ -55,7 +60,9 @@ def native_error_lines(snapshot):
         lines.append("Controller control status incomplete or unverified.")
     for field,label in ((26,"Stall"),(34,"Encoder status"),(39,"Startup state")):
         value=data.get(field)
-        if value:lines.append("{}: {}".format(label,value))
+        if value:
+            stage=startup_diagnostic(value) if field==39 else ""
+            lines.append("{}: {}{}".format(label,value," ("+stage+")" if stage else ""))
     for key,label in (("storage","Flash/storage fault"),("calibration","Calibration fault")):
         if snapshot.get(key):lines.append(label+": "+str(snapshot[key]))
     if ext.get("cal_state")==5:

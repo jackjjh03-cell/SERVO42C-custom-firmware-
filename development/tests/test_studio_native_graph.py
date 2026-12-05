@@ -25,6 +25,12 @@ class NativeGraphTests(unittest.TestCase):
         self.assertEqual(series[0][2],[4,None])
         self.assertEqual(series[1][2],[5,7])
         self.assertEqual(graph.segments(rows,series[0][2]),[[(0,4)]])
+    def test_current_feedback_breaks_on_invalid_adc_readbacks(self):
+        history=[row(0,a=0,b=1),row(1,a=-1,b=4096),row(2,a=4095,b=2)]
+        rows,series,_=graph.window(history,10,"Current feedback")
+        self.assertEqual(series[0][2],[0,None,4095])
+        self.assertEqual(series[1][2],[1,None,2])
+        self.assertEqual(graph.segments(rows,series[0][2]),[[(0,0)],[(2,4095)]])
     def test_gaps_and_window(self):
         history=[row(0,1),row(1,2),row(2),row(3,4),row(12,5)]
         rows,series,_=graph.window(history,20,"Position")
@@ -102,6 +108,21 @@ class NativeGraphTests(unittest.TestCase):
         self.assertEqual(canvas.trace_view[0],rows)
         self.assertEqual(graph.statistics(series)[0][1],4999)
         self.assertEqual(graph.nearest_sample(rows,2.499),2499)
+    def test_antialiased_strokes_keep_peak_and_gap(self):
+        from studio.plot_lines import _segments, _stroke
+        width,height=24,18
+        pitch=width+1
+        pixels=bytearray(pitch*height)
+        for line in ((2,14,8,3,14,14),(19,14,22,11)):
+            for segment in _segments(line,()):
+                _stroke(pixels,width,height,segment,2)
+        def alpha(x,y):
+            return pixels[y*pitch+1+x]
+        self.assertEqual(alpha(8,3),255)
+        self.assertTrue(any(0<alpha(x,y)<255 for x in range(width) for y in range(height)))
+        self.assertTrue(all(alpha(x,y)==0 for x in range(16,19) for y in range(height)))
+        self.assertEqual(list(_segments((0,0,4,0,12,0),(5,3))),
+                         [(0,0,4,0),(4,0,5,0),(8,0,12,0)])
     def test_no_invented_load(self):
         self.assertNotIn("Load",graph.VIEWS)
         with self.assertRaises(ValueError):graph.window([row(0)],10,"Load")

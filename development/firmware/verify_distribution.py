@@ -14,7 +14,7 @@ REQUIRED = (
     "README.md", "LICENSE", "NOTICE.md", "START-HERE.txt",
     "setup_studio.cmd", "start_studio.cmd", "Start Studio.vbs",
     "studio/README.md", "studio/app.py", "studio/launcher.py",
-    "studio/requirements.txt", "studio/core/inspect_factory_backup.py",
+    "studio/requirements.txt", "studio/core/inspect_factory_backup.py", "studio/core/recover_settings.py",
     "studio/core/factory_studio.py", "studio/core/factory_motion.py",
     "studio/core/factory_tuning.py", "studio/core/README.md", "studio/core/__init__.py",
     "firmware/README.md", "firmware/BUILD.json",

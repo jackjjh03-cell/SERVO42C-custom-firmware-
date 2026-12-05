@@ -85,21 +85,46 @@ def apply(root):
     fault_indicator_write(0);
     reset_phase_state();
     if (mode!=2)''')
-    # Unlike the original legacy origin helper, do not bypass the UART EN
-    # policy. Startup origin movement precedes GPIO initialization, so skip
-    # it in UART; the ordinary enable chain captures the current angle.
+    # Manual origin return requires live output through the ordinary EN
+    # policy in both closed-loop modes. Never temporarily force Hold.
     rep(src+"control_flow.c",'''        if (read_enable_state())return origin_return(0);
-        reset_position_state();''','''        if (read_enable_state())return origin_return(0);
-        if(LIVE->control_mode==2)return 0;
-        reset_position_state();''')
+        reset_position_state();
+        uint8_t save=RAM8(WORK_RAM(WS_RUNTIME_ENABLE_MODE));
+        RAM8(WORK_RAM(WS_RUNTIME_ENABLE_MODE))=2;
+        RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=1;
+        factory_refresh_mode();
+        factory_delay_ms(10);
+        uint32_t v=origin_return(0);
+        RAM8(WORK_RAM(WS_UART_ENABLE_REQUEST))=0;
+        RAM8(WORK_RAM(WS_RUNTIME_ENABLE_MODE))=save;
+        factory_refresh_mode();
+        return v;''','''        return RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)) && read_enable_state() && origin_return(0);''')
+    # Cold startup origin is removed by apply_startup_uart_recovery.py.
     rep(src+"application_ui.c",'''    origin_return(1);
     initialize_step_inputs();''','''    if(LIVE->control_mode!=2)origin_return(1);
     initialize_step_inputs();''')
+    rep(src+"origin.c","uint32_t origin_return(uint32_t startup) {",'''extern uint32_t read_enable_state(void);
+extern void factory_refresh_mode(void);
+static uint32_t origin_enabled(void) {
+    return RAM8(WORK_RAM(WS_DRIVE_ENABLE_STATE)) && read_enable_state();
+}
+uint32_t origin_return(uint32_t startup) {''')
     rep(src+"origin.c",'''    for (int32_t i=steps;i>0;i--) {
-        uint32_t lo''','''    extern uint32_t read_enable_state(void);
-    for (int32_t i=steps;i>0;i--) {
-        if(LIVE->control_mode==2 && !read_enable_state())return 0;
+        uint32_t lo''','''    for (int32_t i=steps;i>0;i--) {
+        if(!startup && !origin_enabled())goto cancelled;
         uint32_t lo''')
+    rep(src+"origin.c","        int32_t old=err;",'''        if(!startup && !origin_enabled())goto cancelled;
+        int32_t old=err;''')
+    rep(src+"origin.c",'''    if (magnitude(err)>100) {''','''    if(!startup && !origin_enabled())goto cancelled;
+    if (magnitude(err)>100) {''')
+    rep(src+"origin.c",'''    fault_indicator_write(0);
+    return 1;
+}''','''    fault_indicator_write(0);
+    return 1;
+cancelled:
+    factory_refresh_mode();
+    return 0;
+}''')
     rep("tools/test_sysinfo.py","       expected=0 if inhibited else request if mode==2 else int(en==2 or level==en)","       expected=int(not inhibited and (mode!=2 or request) and (en==2 or level==en))")
     # Standalone FOC and UART both depend on a valid calibrated encoder.
     # A rejected mode entry must remain de-energized on subsequent EN edges.
@@ -209,5 +234,41 @@ def apply(root):
    assert all(bool(board.mmio.get(a0,0)&0x1000)==bool(want) for a0 in gates)
    assert all(board.mmio.get(a0,0)&128 for a0 in (0x40020d78,0x40020d7c))
  print('PASS: actual local OPEN-to-UART transitions with every physical EN polarity and GPIO edge re-arm.')''')
+    anchor=" print('PASS: actual local OPEN-to-UART transitions with every physical EN polarity and GPIO edge re-arm.')"
+    rep("tools/test_sysinfo.py",anchor,anchor+'''
+ # Run the real origin and refresh code with modeled gates and EN.
+ # An early open gate is detected even if the shaft would not have moved.
+ for mode in (1,2):
+  for en in (0,1,2):
+   for level in (0,1):
+    for drop in ('none','travel','settle'):
+     if drop!='none' and (en==2 or level!=en):continue
+     pin=[level];path=[]
+     active=en==2 or level==en
+     origin=VM(flash,ins,bytearray(8192),{g:0x1000*active for g in gates})
+     def show_origin(v):
+      path.append('travel')
+      if drop=='travel':pin[0]^=1
+     def settle_origin(v):
+      path.append('settle')
+      if drop=='settle':pin[0]^=1
+      else:put(v.ram,0x690,101,4)
+     origin.callbacks.update({
+      addr('gpio_read_input_bit'):('EN',lambda v:v.r.__setitem__(0,pin[0])),
+      addr('display_three_lines'):('display',show_origin),
+      addr('factory_delay_100us'):('settle',settle_origin)})
+     origin.ram[0x734]=en;origin.ram[0x735]=mode;origin.ram[0x737]=1
+     origin.ram[0x607]=1;origin.ram[0x5e2]=active;origin.ram[0xb]=1
+     put(origin.ram,0x8dc,0x10001,4)
+     put(origin.ram,0x5e8,25,2);put(origin.ram,0x654,2500,4)
+     origin.ram[0x5f6]=1;put(origin.ram,0x5f8,101,2)
+     origin.execute(addr('factory_menu_goto_origin'),limit=100000)
+     assert origin.r[0]==int(active and drop=='none'),(mode,en,level,drop)
+     assert origin.ram[0x734]==en
+     assert path==([] if not active else ['travel'] if drop=='travel' else ['travel','settle'])
+     assert origin.ram[0x5e2]==int(active and drop=='none')
+     assert all(bool(origin.mmio.get(g,0)&0x1000)==bool(active and drop=='none') for g in gates)
+     assert origin.read(BASE+0x680,4)==int(active and drop!='travel')
+ print('PASS: native FOC/UART manual origin respects all EN modes and drops gates during travel or settling.')''')
 
 if __name__=="__main__":apply(Path(sys.argv[1]))

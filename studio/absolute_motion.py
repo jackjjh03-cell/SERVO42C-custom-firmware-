@@ -1,10 +1,16 @@
 """Multi-turn absolute motion through the bounded native finite scheduler."""
 import time
+from typing import NamedTuple, Optional
 from .core.factory_motion import absolute_pulses, absolute_segment, nominal_encoder_delta, NATIVE_FINITE_MAX_PULSES
 from .core.factory_studio import signed_delta48
 from .controller_native import MotionCancelled
 
-def uart_hold_state(result,enabled,require_protection=True,armed=None):
+class AbsoluteMoveResult(NamedTuple):
+    pulses: int
+    target: int
+    settled: Optional[bool]
+
+def uart_hold_state(result,enabled,require_protection=True,armed=None,motion_states=(0,)):
     if armed is None:armed=enabled
     if not result or not result.get("verified") or result.get("warnings") or result.get("cal_busy"):return False
     d=result.get("data",{});ext=result.get("extension") or {}
@@ -13,7 +19,7 @@ def uart_hold_state(result,enabled,require_protection=True,armed=None):
             and d.get(0)==2 and (d.get(7)==1 or not require_protection and d.get(7)==0) and d.get(19)==65535
             and d.get(24)==int(enabled) and d.get(31)==int(armed)
             and (not armed or enabled or d.get(6) in (0,1))
-            and d.get(25)==d.get(26)==d.get(34)==d.get(39)==0
+            and d.get(25) in motion_states and d.get(26)==d.get(34)==d.get(39)==0
             and all(d.get(i)==1 for i in (35,36,37))
             and ext.get("gates")== (3 if enabled else 0) and ext.get("cal_state") in (0,4))
 
@@ -41,8 +47,9 @@ def execute_absolute_move(c,target,origin,expected_direction,speed,profile,cance
     check();geometry=c.query(11);check();microsteps=c.query(3);check()
     initial=sample[1]
     total=absolute_pulses(target-signed_delta48(initial,origin),geometry,microsteps)
-    if not total:return ("0",0,target)
+    if not total:return AbsoluteMoveResult(0,target,None)
     direction=1 if total>0 else -1
+    tolerance=max(364,abs(nominal_encoder_delta(1,geometry,microsteps))+1)
     remaining=abs(total);sent=0
     while remaining:
         verify_reference()
@@ -52,11 +59,10 @@ def execute_absolute_move(c,target,origin,expected_direction,speed,profile,cance
         if actual!=count:raise IOError("Absolute command pulse count differs")
         sent+=count;remaining-=count
         if progress:progress("Absolute move: pulses dispatched",sent,abs(total))
-        if not remaining:break
-        # A completed intermediate segment must settle before the next
-        # command. Physical tracking failure never triggers correction moves.
-        expected=nominal_encoder_delta(direction*sent,geometry,microsteps)
-        tolerance=max(364,abs(nominal_encoder_delta(1,geometry,microsteps))+1)
+        # Intermediate segments track cumulative displacement. The final
+        # segment is assessed against the original absolute coordinate.
+        expected=nominal_encoder_delta(direction*sent,geometry,microsteps) if remaining else target
+        reference=initial if remaining else origin
         deadline=clock()+600;idle_since=None;settled_since=None
         while True:
             check()
@@ -78,12 +84,14 @@ def execute_absolute_move(c,target,origin,expected_direction,speed,profile,cance
             if d[25]==0:
                 if idle_since is None:idle_since=now
                 error=d.get(27)
-                within=(abs(signed_delta48(sample[1],initial)-expected)<=tolerance and error is not None and abs((error+2**31)%2**32-2**31)<=tolerance)
+                within=(abs(signed_delta48(sample[1],reference)-expected)<=tolerance and error is not None and abs((error+2**31)%2**32-2**31)<=tolerance)
                 if within:
                     if settled_since is None:settled_since=now
                     if now-settled_since>=.15:break
                 else:settled_since=None
-                if now-idle_since>=3:raise IOError("Absolute segment did not reach its endpoint; no further segment sent")
+                if now-idle_since>=3:
+                    if not remaining:return AbsoluteMoveResult(sent,target,False)
+                    raise IOError("Absolute segment did not reach its endpoint; no further segment sent")
             else:idle_since=settled_since=None
             sleep(.05)
-    return (str(absolute_segment(direction*min(abs(total),NATIVE_FINITE_MAX_PULSES),geometry,microsteps)),abs(total),target)
+    return AbsoluteMoveResult(sent,target,True)

@@ -1,5 +1,6 @@
 import unittest
 from threading import Event
+from unittest.mock import patch
 from studio import controller_native as n
 from studio.controller_dashboard import read_snapshot, disconnect_hold_ready
 
@@ -167,6 +168,54 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(c.writes.count((0x8e,[9])),1)
         self.assertEqual(len([x for x in c.writes if x[0]==0xac]),200)
         self.assertTrue(c.inhibited);self.assertEqual(c.gates,0)
+    def test_restore_verifies_commit_after_lost_acknowledgement(self):
+        from studio.calibration_archive import document
+        knots=[i*16384//200 for i in range(200)]
+        c=RestoreClient();original=c.exchange
+        states=iter((7,8,4))
+        def exchange(op,args,count):
+            if op==0x8e and args==[9]:
+                original(op,args,count)
+                c.state=7
+                raise IOError("response timeout")
+            if op==0x8d and args==[0xf1] and c.state in (7,8):
+                c.state=next(states)
+            return original(op,args,count)
+        c.exchange=exchange
+        with patch("time.sleep"):
+            self.assertEqual(n.restore_knots(c,document(knots,25,"A"),Event()),knots)
+        self.assertEqual(c.writes.count((0x8e,[9])),1)
+        self.assertNotIn((0x8e,[0]),c.writes)
+        self.assertTrue(c.inhibited);self.assertEqual(c.gates,0)
+    def test_restore_unconfirmed_commit_leaves_staging_for_explicit_abort(self):
+        from studio.calibration_archive import document
+        knots=[i*16384//200 for i in range(200)]
+        c=RestoreClient();original=c.exchange
+        def exchange(op,args,count):
+            if op==0x8e and args==[9]:
+                c.writes.append((op,args))
+                raise IOError("response timeout")
+            return original(op,args,count)
+        c.exchange=exchange
+        with self.assertRaisesRegex(ValueError,"Use Disable to abort"):
+            n.restore_knots(c,document(knots,25,"A"),Event())
+        self.assertEqual(c.writes.count((0x8e,[9])),1)
+        self.assertNotIn((0x8e,[0]),c.writes)
+        self.assertEqual(c.staged,knots)
+    def test_restore_explicit_commit_rejection_aborts_staging_once(self):
+        from studio.calibration_archive import document
+        knots=[i*16384//200 for i in range(200)]
+        c=RestoreClient();original=c.exchange
+        def exchange(op,args,count):
+            if op==0x8e and args==[9]:
+                c.writes.append((op,args))
+                return 0
+            return original(op,args,count)
+        c.exchange=exchange
+        with self.assertRaisesRegex(ValueError,"rejected calibration commit"):
+            n.restore_knots(c,document(knots,25,"A"),Event())
+        self.assertEqual(c.writes[-2:],[(0x8e,[9]),(0x8e,[0])])
+        self.assertEqual(c.staged,[])
     def test_restore_cancellation_or_mismatch_never_commits(self):
         from studio.calibration_archive import document
         doc=document([i*16384//200 for i in range(200)],25,"A")
@@ -370,6 +419,29 @@ class ExtensionTests(unittest.TestCase):
         c=Finite()
         self.assertEqual(c.start_increment(45,3,(1,2),Event()),400)
         self.assertEqual(c.writes,[(0xfd,[131,0,0,1,144])])
+    def test_finite_move_cancellation_before_dispatch_is_distinct(self):
+        from studio.core.factory_studio import FactoryClient
+        class Finite(Client):
+            start_increment=FactoryClient.start_increment
+            configure_profile=FactoryClient.configure_profile
+            def finite_supported(self):return True
+            def profiles_supported(self):return True
+            def exchange(self,op,args,count):
+                if op==0x3a:return 1
+                return super().exchange(op,args,count)
+
+        for cancel_at_profile in (False,True):
+            with self.subTest(cancel_at_profile=cancel_at_profile):
+                c=Finite();cancel=Event()
+                if cancel_at_profile:
+                    def read_profile():
+                        cancel.set()
+                        return 0,0
+                    c.profile_config=read_profile
+                else:cancel.set()
+                with self.assertRaises(n.MotionCancelled):
+                    c.start_increment(45,3,(1,2),cancel)
+                self.assertEqual(c.writes,[])
     def test_motion_and_cancel(self):
         c=Client();cancel=Event();n.leased_motion(c,2,100,-1,False,cancel)
         self.assertEqual(c.writes,[(0xa0,[0,100]),(0xf6,[2])]);n.renew(c,2,-1,cancel)

@@ -1,16 +1,20 @@
 """Offset-corrected, host-sampled ADC vector. Display only, no motion writes."""
 import math
 from statistics import median
+from . import plot_lines, theme
 
 VIEW="Current vector"
 SCALES=("Auto","Fixed radius")
 TRAILS=("Line + points","Line","Points","Off")
-BLUE="#66bdf7"
+BLUE=theme.ACCENT
 AMBER="#f4b35f"
 GREEN="#34d399"
 
 def valid_offsets(values):
     return isinstance(values,(tuple,list)) and len(values)==2 and all(type(v) is int and 1861<=v<=2234 for v in values)
+
+def adc_sample(value):
+    return value if type(value) is int and 0<=value<=4095 else None
 
 def sample(result):
     """Reject disabled, faulted, unverified or uninitialized feedback."""
@@ -23,8 +27,8 @@ def sample(result):
         or (d.get(0)!=0 and (d.get(34)!=0 or not all(d.get(i)==1 for i in (35,36,37))))
         or not valid_offsets(offsets)):
         return None,None
-    a,b=d.get(42),d.get(43)
-    if not all(type(v) is int and 0<=v<=4095 for v in (a,b)):return None,None
+    a,b=adc_sample(d.get(42)),adc_sample(d.get(43))
+    if a is None or b is None:return None,None
     # Same offset-minus-ADC convention as the Electrical reference readout.
     # Axes are named ADC channels, not inferred winding polarity or d/q axes.
     return offsets[0]-a,offsets[1]-b
@@ -72,7 +76,7 @@ def readout(rows):
 
 def draw(canvas,rows,scale="Auto",fixed="512",trail="Line + points",rings=True,live=True):
     canvas.trace_view=None;canvas.vector_view=None
-    canvas.delete("all")
+    plot_lines.clear(canvas)
     w,h=canvas.winfo_width(),canvas.winfo_height()
     if w<140 or h<100:return
     try:limit=radius_for(rows,scale,fixed)
@@ -82,9 +86,9 @@ def draw(canvas,rows,scale="Auto",fixed="512",trail="Line + points",rings=True,l
     radius=max(10,min(w/2-52,h/2-32))
     def xy(row):
         return cx+radius*row[1]/limit,cy-radius*row[2]/limit
+    strokes=plot_lines.Strokes(canvas)
     for fraction in ((.25,.5,.75,1) if rings else (1,)):
-        rr=radius*fraction
-        canvas.create_oval(cx-rr,cy-rr,cx+rr,cy+rr,outline="#536477" if fraction==1 else "#303844")
+        strokes.ring(cx,cy,radius*fraction,"#536477" if fraction==1 else theme.GRID)
     canvas.create_line(cx-radius,cy,cx+radius,cy,fill=BLUE)
     canvas.create_line(cx,cy-radius,cx,cy+radius,fill=AMBER)
     canvas.create_text(cx+radius+5,cy,text="+ADC1",anchor="w",fill=BLUE)
@@ -102,25 +106,28 @@ def draw(canvas,rows,scale="Auto",fixed="512",trail="Line + points",rings=True,l
                 if inside(row):run.append(row)
                 else:
                     if trail in ("Line","Line + points") and len(run)>1:
-                        canvas.create_line(*[v for pt in run for v in xy(pt)],fill="#4f8292",width=1)
+                        strokes.line((v for pt in run for v in xy(pt)),"#4f8292",width=1)
                     run=[]
             if trail in ("Line","Line + points") and len(run)>1:
-                canvas.create_line(*[v for pt in run for v in xy(pt)],fill="#4f8292",width=1)
+                strokes.line((v for pt in run for v in xy(pt)),"#4f8292",width=1)
             if trail in ("Points","Line + points"):
                 # Bound Tk item count; the full sample history remains intact.
                 step=max(1,len(segment)//600)
                 for row in segment[::step]:
                     if inside(row):
-                        x,y=xy(row);canvas.create_oval(x-1,y-1,x+1,y+1,fill="#72a9b4",outline="")
+                        x,y=xy(row);canvas.create_oval(x-1,y-1,x+1,y+1,fill="#72a9b4",outline="",tags="vector_sample")
     if rows and valid(rows[-1]) and live:
         if inside(rows[-1]):
             x,y=xy(rows[-1])
-            if x!=cx or y!=cy:canvas.create_line(cx,cy,x,y,fill=GREEN,width=3,arrow="last",tags="vector_arrow")
+            strokes.arrow(cx,cy,x,y,GREEN,tags="vector_arrow")
             canvas.create_oval(x-3,y-3,x+3,y+3,fill=GREEN,outline="",tags="vector_arrow")
         else:canvas.create_text(w-8,6,text="Outside radius",anchor="ne",fill=AMBER)
     else:canvas.create_text(w-8,6,text="No live vector",anchor="ne",fill="#b4c0ce")
     if any(valid(r) and not inside(r) for r in rows):
         canvas.create_text(8,h-7,text="Samples outside radius omitted",anchor="sw",fill=AMBER)
+    strokes.paint()
+    canvas.tag_raise("vector_sample")
+    canvas.tag_raise("vector_arrow")
     canvas.vector_view=(rows,cx,cy,radius,limit)
 
 def cursor(canvas,event):

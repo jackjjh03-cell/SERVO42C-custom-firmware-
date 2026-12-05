@@ -1,6 +1,7 @@
 """Inline Dashboard motion planner; calculations remain PC-side."""
 import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
+from . import plot_lines, theme
 from . import motion_presets
 from .native_timing import physical_summary,physical_points,valid_frequency,rpm_to_native,design_to_native
 from .motion_plan import CURVES,DESIGN_CURVES,native_plan,design_plan,parse_control,export_preview
@@ -84,7 +85,7 @@ class MotionPlanner:
         self.design_convert.pack(anchor="w",pady=4)
         self.design_conversion_note=tk.StringVar(value="Confirm timing in Native preview first. Conversion uses native weighted ramp envelopes, not measured acceleration.")
         ttk.Label(self.design_box,textvariable=self.design_conversion_note,wraplength=570).pack(anchor="w")
-        self.canvas=tk.Canvas(self.frame,background="#151a21",height=220,highlightthickness=0)
+        self.canvas=tk.Canvas(self.frame,background=theme.PLOT,height=220,highlightthickness=0)
         self.canvas.pack(fill="x",pady=5);self.canvas.bind("<Configure>",lambda _:self.draw())
         self.stats=tk.StringVar(value="")
         ttk.Label(self.frame,textvariable=self.stats,wraplength=570,justify="left").pack(anchor="w")
@@ -312,7 +313,7 @@ class MotionPlanner:
             with open(path,"w",encoding="utf-8",newline="") as stream:export_preview(stream,self.result)
         except (OSError,ValueError) as exc:messagebox.showerror("Export preview",str(exc),parent=self.frame)
     def draw(self):
-        cv=self.canvas;cv.delete("all")
+        cv=self.canvas;plot_lines.clear(cv)
         if self.result is None:return
         points=self.result["points"];native=self.result["kind"]=="native"
         if native and self.physical_axes.get() and valid_frequency(self.confirmed_hz):
@@ -329,12 +330,13 @@ class MotionPlanner:
         def xy(p):return (l+(r-l)*p[0]/end,b-(b-t)*(p[idx]-lo)/(hi-lo))
         for i in range(5):
             f=i/4;x=l+(r-l)*f;y=b-(b-t)*f
-            cv.create_line(l,y,r,y,fill="#303844");cv.create_line(x,t,x,b,fill="#303844")
+            cv.create_line(l,y,r,y,fill=theme.GRID);cv.create_line(x,t,x,b,fill=theme.GRID)
             cv.create_text(l-5,y,text="{:.4g}".format(lo+(hi-lo)*f),anchor="e",fill="#b4c0ce")
             cv.create_text(x,b+7,text="{:.3g}".format(end*f),anchor="n",fill="#b4c0ce")
         cv.create_text(l,5,text=label+" / "+("native ticks" if native else "seconds"),anchor="nw",fill="#b4c0ce")
-        coords=[n for p in points for n in xy(p)]
-        cv.create_line(*coords,fill="#66bdf7",width=2)
+        strokes=plot_lines.Strokes(cv)
+        strokes.line((n for p in points for n in xy(p)),theme.ACCENT)
+        strokes.paint()
     def close(self):
         if self.pending is not None:
             self.frame.after_cancel(self.pending);self.pending=None

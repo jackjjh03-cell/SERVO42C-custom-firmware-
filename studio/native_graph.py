@@ -6,13 +6,13 @@ from statistics import median, mean
 from math import isfinite, floor, log10
 from bisect import bisect_left
 from .units import scale
-from . import current_vector
+from . import current_vector, plot_lines, theme
 from .preferences import NATIVE_GRAPH_VIEWS as VIEWS
 
 CSV_FIELDS=("elapsed_s","encoder_counts","native_position_error_counts",
             "estimated_speed_counts_s","drive_demand_raw","adc1_raw","adc2_raw",
             "electrical_phase_index","requested_absolute_encoder_target")
-BLUE="#66bdf7";AMBER="#f4b35f"
+BLUE=theme.ACCENT;AMBER="#f4b35f"
 
 def window(history,seconds,view,unit="Counts",lead="",origin=None,direction=1):
     if view not in VIEWS or view==current_vector.VIEW or seconds<=0:raise ValueError("Invalid time-series graph selection")
@@ -27,7 +27,7 @@ def window(history,seconds,view,unit="Counts",lead="",origin=None,direction=1):
         else:specs=[(2,"Following error",AMBER,lambda x:x*factor)];label="Following error ("+suffix+")"
     elif view=="Speed":specs=[(3,"Estimated speed",BLUE,lambda x:direction*x*60/65536)];label="Speed (RPM, host estimate)"
     elif view=="Drive demand":specs=[(4,"Control demand",BLUE,float)];label="Drive demand (raw)"
-    elif view=="Current feedback":specs=[(5,"ADC 1",BLUE,float),(6,"ADC 2",AMBER,float)];label="Current feedback (raw ADC)"
+    elif view=="Current feedback":specs=[(5,"ADC 1",BLUE,current_vector.adc_sample),(6,"ADC 2",AMBER,current_vector.adc_sample)];label="Current feedback (raw ADC)"
     else:specs=[(7,"Electrical phase",BLUE,float)];label="Electrical phase (0–1023)"
     series=[]
     for col,name,color,convert in specs:
@@ -184,9 +184,9 @@ def pixel_envelope(segment,start,seconds,width):
 
 def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False,span="",lower="",upper=""):
     canvas.trace_view=None;canvas.vector_view=None
-    canvas.delete("all")
+    plot_lines.clear(canvas)
     if not rows or not series:
-        canvas.create_text(12,12,text="No valid samples for "+label,fill="#b4c0ce",anchor="nw");return
+        canvas.create_text(12,12,text="No valid samples for "+label,fill=theme.MUTED,anchor="nw");return
     width=canvas.winfo_width();height=canvas.winfo_height()
     if width<140 or height<90:return
     top,right,bottom=25,20,28
@@ -194,7 +194,7 @@ def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False
     values=[v for _,_,vs in series for v in vs if v is not None]
     try:lo,hi=axis_limits(values,label,scale_mode,span,lower,upper)
     except ValueError as exc:
-        canvas.create_text(12,12,text=str(exc),fill="#b4c0ce",anchor="nw");return
+        canvas.create_text(12,12,text=str(exc),fill=theme.MUTED,anchor="nw");return
     # Label precision follows the visible span, not just magnitude. Add
     # intermediate gridlines when there is enough vertical space.
     intervals=max(4,min(10,int(h/34)))
@@ -211,28 +211,33 @@ def draw(canvas,rows,series,label,seconds,scale_mode="Auto",sample_markers=False
     def xy(stamp,value):return left+w*(stamp-start)/seconds,top+h*(hi-value)/(hi-lo)
     for i,label_text in enumerate(labels):
         y=top+h*i/intervals
-        canvas.create_line(left,y,left+w,y,fill="#303844")
-        canvas.create_text(left-6,y,text=label_text,fill="#b4c0ce",anchor="e")
+        canvas.create_line(left,y,left+w,y,fill=theme.GRID)
+        canvas.create_text(left-6,y,text=label_text,fill=theme.MUTED,anchor="e")
     time_intervals=max(4,min(12,int(w/80)))
     for i in range(time_intervals+1):
         x=left+w*i/time_intervals
-        canvas.create_line(x,top,x,top+h,fill="#303844")
-        canvas.create_text(x,top+h+7,text="{:.3g}s".format(-seconds+seconds*i/time_intervals),fill="#b4c0ce",anchor="n")
+        canvas.create_line(x,top,x,top+h,fill=theme.GRID)
+        canvas.create_text(x,top+h+7,text="{:.3g}s".format(-seconds+seconds*i/time_intervals),fill=theme.MUTED,anchor="n")
     if lo<0<hi:
         _,y=xy(end,0);canvas.create_line(left,y,left+w,y,fill="#718198",dash=(3,4))
     x=left
+    strokes=plot_lines.Strokes(canvas)
+    markers=[]
     for name,color,vs in series:
         item=canvas.create_text(x,5,text=name,fill=color,anchor="nw")
         bounds=canvas.bbox(item);x=(bounds[2]+16) if bounds else x+100
         for segment in segments(rows,vs):
             for visible in clipped_segments(segment,lo,hi):
                 geometry=visible if sample_markers else pixel_envelope(visible,start,seconds,w)
-                points=[v for stamp,value in geometry for v in xy(stamp,value)]
-                if len(points)>=4:canvas.create_line(*points,fill=color,width=2,dash=(5,3) if name=="Requested target" else ())
+                points=(v for stamp,value in geometry for v in xy(stamp,value))
+                strokes.line(points,color,dash=(5,3) if name=="Requested target" else ())
             if sample_markers or len(segment)==1:
                 for stamp,value in segment:
                     if lo<=value<=hi:
                         px,py=xy(stamp,value)
-                        canvas.create_oval(px-2,py-2,px+2,py+2,fill=color,outline=color)
+                        markers.append((px,py,color))
+    strokes.paint()
+    for px,py,color in markers:
+        canvas.create_oval(px-2,py-2,px+2,py+2,fill=color,outline=color)
     if any(v<lo or v>hi for v in values):
         canvas.create_text(left+w,5,text="Outside Y range",fill="#f4b35f",anchor="ne")

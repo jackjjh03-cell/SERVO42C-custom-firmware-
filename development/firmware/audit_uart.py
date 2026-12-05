@@ -40,15 +40,55 @@ uint32_t menu_enable(uint32_t v) {""")
     # Use the exact supported baud list. Invalid persisted data must not
     # configure a nonsensical divisor or leave the board at an unreachable
     # address. Preserve every valid non-default serial setting.
-    replace(root,"factory/src/application_ui.c","void factory_startup_diagnostics(void) {",
-        """__attribute__((used,noinline)) void studio_uart_defaults(void){
-    switch(LIVE->uart_baud){
-    case 9600:case 19200:case 25000:case 38400:case 57600:case 115200:break;
-    default:LIVE->uart_baud=115200;break;
-    }
-    if(LIVE->uart_address<0xe0 || LIVE->uart_address>0xe9)LIVE->uart_address=0xe0;
+    replace(root,"factory/src/application_ui.c","__attribute__((used,noinline)) void factory_startup_diagnostics(void) {",
+        "extern void studio_uart_defaults(void);\n__attribute__((used,noinline)) void factory_startup_diagnostics(void) {")
+    replace(root,"factory/src/menu.c","uint32_t menu_uart_baud(uint32_t v) {",
+        """/* Store half rates so the exact baud table fits six halfwords. */
+static const uint16_t uart_half_bauds[]={4800,9600,12500,19200,28800,57600};
+static unsigned uart_baud_index(uint32_t baud) {
+    for(unsigned i=0;i<sizeof(uart_half_bauds)/sizeof(uart_half_bauds[0]);i++)
+        if(2u*uart_half_bauds[i]==baud)return i+1;
+    return 0;
 }
-__attribute__((used,noinline)) void factory_startup_diagnostics(void) {""")
+__attribute__((used,noinline)) void studio_uart_defaults(void){
+    if(!uart_baud_index(LIVE->uart_baud))LIVE->uart_baud=115200;
+    if((unsigned)(LIVE->uart_address-0xe0u)>=10u)LIVE->uart_address=0xe0;
+}
+uint32_t menu_uart_baud(uint32_t v) {""")
+    replace(root,"factory/src/menu.c","""        uint32_t b=LIVE->uart_baud;
+        switch (b) {
+        case 0:return 0;
+        case 9600:return 1;
+        case 19200:return 2;
+        case 25000:return 3;
+        case 38400:return 4;
+        case 57600:return 5;
+        case 115200:return 6;
+        default:LIVE->uart_baud=0;
+            return 0;
+        }
+    }
+    uint32_t b=38400;
+    switch (v) {
+    case 1:b=9600;
+        break;
+    case 2:b=19200;
+        break;
+    case 3:b=25000;
+        break;
+    case 5:b=57600;
+        break;
+    case 6:b=115200;
+        break;
+    default:break;
+    }
+""","""        uint32_t baud=LIVE->uart_baud;
+        unsigned index=uart_baud_index(baud);
+        if(!index && baud)LIVE->uart_baud=0;
+        return index;
+    }
+    uint32_t b=(v>=1 && v<=6)?2u*uart_half_bauds[v-1]:38400;
+""")
     # Local UartBaud Disable is a session-only transport switch. The
     # stored baud/address and motor authorization remain untouched.
     # A reconnect at the existing baud does not require a flash write.
@@ -80,9 +120,8 @@ uint32_t menu_uart_baud(uint32_t v) {
         """        RECORD->runtime.uart_baud=b;
         factory_commit();
     }else if(was_disabled)factory_apply_uart();""")
-    # An incomplete/invalid frame may leave rx[0] holding the previous
-    # address. Only count==1 constitutes a received address. Once an
-    # opcode is known, payload and checksum bytes may equal the address.
+    # Consume complete foreign frames too. Once an opcode is known, a
+    # payload or checksum byte resembling an address is still frame data.
     p=root/"factory/src/uart.c"
     s=p.read_text()
     begin=s.index("void uart_receive_byte(")
@@ -90,23 +129,24 @@ uint32_t menu_uart_baud(uint32_t v) {
     s=s[:begin]+"""void uart_receive_byte(volatile UartState *u, uint16_t address, uint8_t byte) {
     if(u->ready)return;
     unsigned count=u->count;
-    if(!count || count>=8 || u->rx[0]!=address){
-        u->count=0;
-        if(byte==address){u->rx[0]=byte;u->count=1;}
-        return;
-    }
+    if(!count || count>=8)goto next_address;
     unsigned op=count==1?byte:u->rx[1],n;
     if((op>>4)==3 || op==0xf7)n=3;
     else if((op>>4)==8 || (op>>4)==9 || op==0xf3 || op==0xf6 || op==0xff)n=4;
     else if((op>>4)==0xa)n=5;
     else if(op==0xfd)n=8;
-    else {u->count=byte==address?1:0;return;}
+    else goto next_address;
     u->rx[count]=byte;
     u->count=++count;
     if(count==n){
-        if(sum_bytes(u->rx,n-1)==byte)u->ready=1;
+        if(u->rx[0]!=address)u->count=0;
+        else if(sum_bytes(u->rx,n-1)==byte)u->ready=1;
         else u->count=byte==address?1:0;
     }
+    return;
+next_address:
+    u->count=0;
+    if((unsigned)(byte-0xe0u)<10u){u->rx[0]=byte;u->count=1;}
 }
 """+s[end:]
     # Retain the existing model boundary attribute from the LTO pass.
@@ -152,17 +192,30 @@ uint32_t menu_uart_baud(uint32_t v) {
     assert transport.mmio.get(0x40000004,0)&1
     assert transport.mmio.get(0xe000e100,0)&64
     assert transport.mmio.get(0x40000018,0)==48000000//(baud*8)
+    # HC32 PA14 selects GPIO input when idle. Only the addressed board
+    # selects UART0_TXD output, and the final TX IRQ releases it again.
+    assert transport.mmio.get(0x40020c38,0)&7==0
+    assert transport.mmio.get(0x40020d00,0)&0x4000
+    foreign=0xe0 if address!=0xe0 else 0xe9
+    for byte in (foreign,0x8d,address,(foreign+0x8d+address)&255):
+     transport.mmio[0x40000010]=1;transport.mmio[0x40000000]=byte
+     transport.execute(addr('uart0_irq'))
+    assert not transport.ram[0x6aa] and transport.mmio.get(0x40020d00,0)&0x4000
     for selector,value in ((0,mode),(1,baud),(2,address),(0xfe,0x4f533432),(0xe7,0x55415231)):
      body=bytes((address,0x8d,selector))
      frame=body+bytes((sum(body)&255,))
      for byte in frame:
       transport.mmio[0x40000010]=1;transport.mmio[0x40000000]=byte
       transport.execute(addr('uart0_irq'))
+     assert transport.mmio.get(0x40020c38,0)&7==2
+     assert not transport.mmio.get(0x40020d00,0)&0x4000
      received=[transport.mmio[0x40000000]&255]
      for _ in range(5):
       transport.mmio[0x40000010]=2;transport.execute(addr('uart0_irq'))
       received.append(transport.mmio[0x40000000]&255)
      transport.mmio[0x40000010]=2;transport.execute(addr('uart0_irq'))
+     assert transport.mmio.get(0x40020c38,0)&7==0
+     assert transport.mmio.get(0x40020d00,0)&0x4000
      expected=bytes((address,))+value.to_bytes(4,'big')
      assert bytes(received)==expected+bytes((sum(expected)&255,)),(mode,baud,address,selector,received)
      assert not transport.ram[0x6a8] and not transport.ram[0x6a9]

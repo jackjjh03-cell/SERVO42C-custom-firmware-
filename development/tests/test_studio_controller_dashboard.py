@@ -46,6 +46,18 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(all(kind in ("query","read") for kind,_ in c.requests))
         c.mode=0
         self.assertIsNone(read_snapshot(c)["sample"])
+    def test_startup_diagnostics_suppress_position_and_keep_readback(self):
+        from studio.diagnostics import native_error_lines
+        for state,detail in ((0x82,"requires a valid encoder calibration"),
+                             (0x86,"Press and release Enter on the controller")):
+            with self.subTest(state=state):
+                c=Fake();query=c.query
+                c.query=lambda i:state if i==39 else query(i)
+                snap=read_snapshot(c,full=True)
+                self.assertTrue(snap["verified"])
+                self.assertIsNone(snap["sample"])
+                self.assertEqual(snap["data"][39],state)
+                self.assertTrue(any(detail in text for text in native_error_lines(snap)))
     def test_monitor_cache_never_replaces_motion_or_encoder_checks(self):
         from studio.controller_dashboard import SLOW_MONITOR_FIELDS
         c=Fake()
@@ -375,6 +387,8 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(package_build_info(path),"not available")
             path.write_text('{"integration_commit":"'+'a'*40+'"}',encoding="utf-8")
             self.assertEqual(package_build_info(path),'a'*40)
+            path.write_text('{"local_build":true,"application_sha256":"'+'b'*64+'"}',encoding="utf-8")
+            self.assertEqual(package_build_info(path),"local candidate SHA-256 "+'b'*64)
             path.write_text('broken',encoding="utf-8")
             self.assertEqual(package_build_info(path),"not available")
     def test_signed(self):

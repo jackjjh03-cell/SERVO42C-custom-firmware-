@@ -11,8 +11,11 @@ from tkinter import ttk, messagebox, filedialog
 from . import protocol as p
 from .client import ControllerClient, MODE_NAMES, LinkError, DeviceRejected, WRITE_FORMATS, NO_PAYLOAD
 from .session import probe
-from .controller_dashboard import NativeDashboard, open_controller, NATIVE_BAUDS, NATIVE_ADDRESSES
-from . import native_graph
+from .controller_dashboard import (
+    NativeDashboard, open_controller, open_serial_port, open_shared_controller, NATIVE_BAUDS, NATIVE_ADDRESSES,
+)
+from .controller_windows import ControllerWindows
+from . import native_graph, plot_lines, theme
 from . import preferences
 from .tuning import analyze
 from .tuning_trials import PROFILES, rank_trials
@@ -48,8 +51,11 @@ def fault_names(mask):
 
 
 class Studio:
-    def __init__(self, root, opener=ControllerClient.open, preferences_path=None, native_opener=open_controller):
+    def __init__(self, root, opener=ControllerClient.open, preferences_path=None, native_opener=open_controller,
+                 controller_windows=None, controller_number=1):
         self.root, self.opener = root, opener
+        self.controller_windows=controller_windows;self.controller_number=controller_number;self.serial_port=None
+        self.shared_endpoint=None
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.client = None  # accessed by serial worker only
         self.traffic=TrafficLog()
@@ -79,93 +85,95 @@ class Studio:
         self.start = time.monotonic()
         root.title("OpenSERVO42C Studio")
         root.geometry("{}x{}".format(min(prefs["window_width"], max(700, root.winfo_screenwidth()-40)), min(prefs["window_height"], max(480, root.winfo_screenheight()-100))))
-        style = ttk.Style(root)
-        style.theme_use("clam")
-        style.configure("TFrame", background="#20252d")
-        style.configure("TButton", background="#354252", foreground="#f1f5f9", padding=(10,6), borderwidth=0)
-        style.map("TButton", background=[("disabled","#2a3039"),("active","#465a71"),("pressed","#273343")], foreground=[("disabled","#88929f")])
-        style.configure("Primary.TButton", background="#2465a3", foreground="white")
-        style.map("Primary.TButton", background=[("active","#347bbd"),("pressed","#1c4d7d")])
-        style.configure("Enable.TButton", background="#286843", foreground="white")
-        style.map("Enable.TButton", background=[("disabled","#2a3039"),("active","#367e53"),("pressed","#1f5034")], foreground=[("disabled","#88929f")])
-        style.configure("Stop.TButton", background="#9e3d42", foreground="white")
-        style.map("Stop.TButton", background=[("active","#bd5055"),("pressed","#793035")])
-        style.configure("TEntry", fieldbackground="#151a21", foreground="#f1f5f9", insertcolor="white", padding=5)
-        style.configure("TCombobox", fieldbackground="#151a21", foreground="#f1f5f9", arrowcolor="#e2e8ef", padding=5)
-        style.map("TCombobox", fieldbackground=[("readonly","#151a21")], foreground=[("readonly","#f1f5f9")])
-        style.configure("TRadiobutton", background="#20252d", foreground="#e2e8ef")
-        style.map("TRadiobutton", background=[("active","#303844")])
-        style.configure("TCheckbutton", background="#20252d", foreground="#e2e8ef")
-        style.map("TCheckbutton", background=[("active","#303844")])
-        style.configure("Metric.TFrame", background="#29323e")
-        style.configure("MetricLabel.TLabel", background="#29323e", foreground="#bac6d4", font=("TkDefaultFont",10))
-        style.configure("MetricValue.TLabel", background="#29323e", foreground="#f1f5f9", font=("TkDefaultFont",19,"bold"))
-        style.configure("Heading.TLabel", font=("TkDefaultFont",15,"bold"))
-        style.configure("TNotebook.Tab", padding=(14,8))
-        style.configure("TLabel", background="#20252d", foreground="#e2e8ef")
-        style.configure("TLabelframe", background="#20252d", foreground="#e2e8ef")
-        style.configure("TLabelframe.Label", background="#20252d", foreground="#e2e8ef")
-        style.configure("Treeview",background="#151a21",fieldbackground="#151a21",foreground="#e2e8ef",rowheight=23)
-        style.configure("Treeview.Heading",background="#354252",foreground="#e2e8ef",padding=(5,5))
-        style.map("Treeview",background=[("selected","#385678")],foreground=[("selected","#f1f5f9")])
-        style.configure("Horizontal.TProgressbar",background="#60a5fa",troughcolor="#151a21",bordercolor="#303844",lightcolor="#60a5fa",darkcolor="#60a5fa")
-        style.configure("TNotebook", background="#20252d")
-        style.configure("TNotebook.Tab", background="#303844", foreground="#e2e8ef")
-        style.map("TNotebook.Tab", background=[("selected", "#47576b")])
-        root.configure(background="#20252d")
-        bar = ttk.Frame(root, padding=10); bar.pack(fill="x")
+        theme.install(root)
         self.port = tk.StringVar(value="")
-        self.connection_text=tk.StringVar(value="DISCONNECTED")
-        ttk.Label(bar, text="Serial port").pack(side="left")
-        self.port_picker=ttk.Combobox(bar,textvariable=self.port,width=18)
-        self.port_picker.pack(side="left",padx=5)
-        ttk.Button(bar,text="Refresh ports",command=self.refresh_ports).pack(side="left",padx=4)
-        self.factory_window=None
-        self.native=None
-        self.native_opener=native_opener
-        self.native_baud=tk.StringVar(value=prefs.get("baud","115200"))
-        self.native_address=tk.StringVar(value=prefs.get("address","E0"))
-        ttk.Label(bar,text="Baud").pack(side="left",padx=(8,2))
-        self.baud_picker=ttk.Combobox(bar,textvariable=self.native_baud,values=NATIVE_BAUDS,state="readonly",width=9)
-        self.baud_picker.pack(side="left",padx=3)
-        ttk.Label(bar,text="Address").pack(side="left",padx=(6,2))
-        self.address_picker=ttk.Combobox(bar,textvariable=self.native_address,values=NATIVE_ADDRESSES,state="readonly",width=4)
-        self.address_picker.pack(side="left",padx=3)
-        connection_bar=ttk.Frame(root,padding=(10,0,10,5));connection_bar.pack(fill="x")
-        self.connect_button=ttk.Button(connection_bar,text="Connect controller",command=self.connect_native,style="Primary.TButton")
-        self.connect_button.pack(side="left")
-        self.disconnect_button=ttk.Button(connection_bar,text="Disconnect",command=self.disconnect)
-        self.disconnect_button.pack(side="left",padx=4)
-        ttk.Label(connection_bar,textvariable=self.connection_text).pack(side="left",padx=10)
-        ttk.Button(connection_bar,text="Disable output",command=self.disable,style="Stop.TButton").pack(side="right")
+        self.connection_text = tk.StringVar(value="DISCONNECTED")
+        self.factory_window = None
+        self.native = None
+        self.native_opener = native_opener
+        self.native_baud = tk.StringVar(value=prefs.get("baud", "115200"))
+        self.native_address = tk.StringVar(value=prefs.get("address", "E0"))
+        self.shared_uart=tk.BooleanVar(value=False)
+        if self.controller_windows is not None:
+            self.port.trace_add("write",self.update_controller_title)
+            self.native_address.trace_add("write",self.update_controller_title)
+            self.update_controller_title()
+
+        # Port controls come first in keyboard traversal.
+        connection_bar = ttk.Frame(root, style="Chrome.TFrame", padding=(14,2,14,10))
+        bar = ttk.Frame(connection_bar, style="Chrome.TFrame")
+        masthead = ttk.Frame(root, style="Chrome.TFrame", padding=(14,10,14,6))
+        masthead.pack(fill="x")
+        ttk.Label(masthead, text="OpenSERVO42C Studio", style="Brand.Chrome.TLabel").pack(side="left")
+        connection = ttk.Label(masthead, textvariable=self.connection_text, style="Connection.Chrome.TLabel")
+        connection.pack(side="left", padx=(12,4))
+        def update_connection_style(*_):
+            state = self.connection_text.get()
+            style = "Connection.Chrome.TLabel"
+            if state in ("CONNECTED", "DEMO · SIMULATED"):
+                style = "Online." + style
+            elif state != "DISCONNECTED":
+                style = "Attention." + style
+            if connection.cget("style") != style:
+                connection.configure(style=style)
+        self.connection_text.trace_add("write", update_connection_style)
+        self.connect_button = ttk.Button(masthead, text="Connect controller", command=self.connect_native, style="Primary.TButton")
+        self.disconnect_button = ttk.Button(masthead, text="Disconnect", command=self.disconnect)
+        ttk.Button(masthead, text="Disable output", command=self.disable, style="Stop.TButton").pack(side="right")
+        self.disconnect_button.pack(side="right", padx=(4,12))
+        self.connect_button.pack(side="right")
+
+        connection_bar.pack(fill="x")
+        ttk.Label(bar, text="Serial port", style="Chrome.TLabel").pack(side="left")
+        self.port_picker = ttk.Combobox(bar, textvariable=self.port, width=15)
+        self.port_picker.pack(side="left", padx=(6,4))
+        ttk.Button(bar, text="Refresh ports", command=self.refresh_ports).pack(side="left", padx=(0,12))
+        ttk.Label(bar, text="Baud", style="Chrome.TLabel").pack(side="left")
+        self.baud_picker = ttk.Combobox(bar, textvariable=self.native_baud, values=NATIVE_BAUDS, state="readonly", width=9)
+        self.baud_picker.pack(side="left", padx=(6,12))
+        ttk.Label(bar, text="Address", style="Chrome.TLabel").pack(side="left")
+        self.address_picker = ttk.Combobox(bar, textvariable=self.native_address, values=NATIVE_ADDRESSES, state="readonly", width=4)
+        self.address_picker.pack(side="left", padx=6)
+        if self.controller_windows is not None:
+            windows_bar=ttk.Frame(connection_bar,style="Chrome.TFrame")
+            self.new_controller_button=ttk.Button(windows_bar,text="New controller window",command=lambda:self.controller_windows.open(self))
+            self.new_controller_button.pack(side="left")
+            self.shared_uart_picker=ttk.Checkbutton(windows_bar,text="Shared adapter",variable=self.shared_uart,command=self.show_shared_uart_hint)
+            self.shared_uart_picker.pack(side="left",padx=(8,0))
+            theme.wrap_control_groups(connection_bar,bar,windows_bar)
+            windows_bar.grid(row=1,column=0,sticky="w",pady=(3,0))
+        else:bar.pack(fill="x")
+        ttk.Separator(root).pack(fill="x")
         self.message = tk.StringVar(value="Disconnected — use an independent hardware stop.")
-        footer=ttk.Frame(root,padding=6);footer.pack(side="bottom",fill="x")
+        footer=ttk.Frame(root,style="Chrome.TFrame",padding=(6,2));footer.pack(side="bottom",fill="x")
         # Reserve two lines for changing status text. Starting a jog must
         # not change footer height and shift the controls under the pointer.
-        status_slot=ttk.Frame(footer,height=48);status_slot.pack(side="left",fill="x",expand=True)
+        status_slot=ttk.Frame(footer,style="Chrome.TFrame",height=48);status_slot.pack(side="left",fill="x",expand=True)
         status_slot.pack_propagate(False)
-        ttk.Label(status_slot,textvariable=self.message,wraplength=560,anchor="w",justify="left").pack(fill="both",expand=True)
+        status_label=ttk.Label(status_slot,textvariable=self.message,style="Status.Chrome.TLabel",
+                               padding=(8,2),anchor="w",justify="left")
+        status_label.pack(fill="both",expand=True)
+        status_slot.bind("<Configure>",lambda e:status_label.configure(wraplength=max(1,e.width-16)))
         self.operation_text=tk.StringVar(value="")
-        self.operation_label=ttk.Label(footer,textvariable=self.operation_text,wraplength=180,width=23)
+        self.operation_label=ttk.Label(footer,textvariable=self.operation_text,style="Chrome.TLabel",wraplength=180,width=23)
         self.operation_bar=ttk.Progressbar(footer,length=90,mode="indeterminate")
-        self.sidebar=ttk.Frame(root,padding=(8,8,4,8))
+        self.sidebar=ttk.Frame(root,style="Chrome.TFrame",padding=(8,10,8,8))
         self.sidebar.pack(side="left",fill="y")
-        ttk.Label(self.sidebar,text="WORKSPACE",foreground="#aeb9c8").pack(anchor="w",pady=(0,8))
+        ttk.Label(self.sidebar,text="Workspace",style="Workspace.Chrome.TLabel").pack(anchor="w",pady=(0,4))
         self.workspace_status=tk.StringVar(value="Not connected")
         # The requested width must not depend on live text. Otherwise Tk
         # can shrink/grow the sidebar (and the jog buttons beside it) when
         # Holding changes to Moving, especially with Windows font metrics.
-        self.workspace_status_label=ttk.Label(self.sidebar,textvariable=self.workspace_status,width=19,wraplength=130,justify="left",anchor="nw")
+        self.workspace_status_label=ttk.Label(self.sidebar,textvariable=self.workspace_status,style="Status.Chrome.TLabel",width=17,wraplength=130,justify="left",anchor="nw")
         self.workspace_status_label.pack(side="bottom",fill="x",anchor="w",pady=8)
-        self.workspace_status_label.bind("<Configure>",lambda e:self.workspace_status_label.configure(wraplength=max(1,e.width-4)))
+        self.workspace_status_label.bind("<Configure>",lambda e:self.workspace_status_label.configure(wraplength=max(1,e.width-16)))
         # Sidebar is the only top-level navigation. Keep the notebook for
         # page ownership, but do not show a second set of navigation tabs.
-        style.layout("Workspace.TNotebook.Tab",[])
         tabs = ttk.Notebook(root,style="Workspace.TNotebook"); tabs.pack(side="left",fill="both", expand=True, padx=8, pady=5)
         self.workspace_book=tabs
         # The dashboard must remain reachable on short Windows displays.
         dashboard_page=ttk.Frame(tabs);tabs.add(dashboard_page,text="Dashboard")
-        dashboard_scroll=tk.Canvas(dashboard_page,background="#20252d",highlightthickness=0)
+        dashboard_scroll=tk.Canvas(dashboard_page,background=theme.BACKGROUND,highlightthickness=0)
         dashboard_bar=ttk.Scrollbar(dashboard_page,orient="vertical",command=dashboard_scroll.yview)
         dashboard_bar.pack(side="right",fill="y");dashboard_scroll.pack(side="left",fill="both",expand=True)
         dashboard_scroll.configure(yscrollcommand=dashboard_bar.set)
@@ -194,8 +202,8 @@ class Studio:
         self.dashboard_rpm=self.rate;self.dashboard_duration=self.lease
         self.step_increment=tk.StringVar(value=prefs["increment"])
         self.jog_press=None;self.jog_timer=None
-        self.dashboard_motion=ttk.LabelFrame(monitor,text="Motor control",padding=8)
-        self.dashboard_motion.pack(fill="x",pady=(0,6))
+        self.dashboard_motion=ttk.LabelFrame(monitor,text="Motor control",padding=(12,9))
+        self.dashboard_motion.pack(fill="x",pady=(0,10))
         modebar=ttk.Frame(self.dashboard_motion);modebar.pack(fill="x")
         ttk.Label(modebar,text="Mode").pack(side="left")
         self.mode_picker=ttk.Combobox(modebar,textvariable=self.mode_choice,values=MODE_LABELS,state="readonly",width=21)
@@ -263,40 +271,67 @@ class Studio:
         self.zero_button.pack(side="left")
         self.dashboard_ack=ttk.Button(refbar,text="Acknowledge fault",command=lambda:self.command(p.ACK))
         self.dashboard_ack.pack(side="left",padx=4)
-        ttk.Label(refbar,textvariable=self.active_mode).pack(side="right")
-        hint_slot=ttk.Frame(self.dashboard_motion,height=76);hint_slot.pack(fill="x",pady=(3,0))
+        ttk.Label(refbar,textvariable=self.active_mode,style="Muted.TLabel").pack(side="right")
+        hint_slot=ttk.Frame(self.dashboard_motion,style="Hint.TFrame",height=67);hint_slot.pack(fill="x",pady=(8,0))
         hint_slot.pack_propagate(False)
-        ttk.Label(hint_slot,textvariable=self.dashboard_hint,wraplength=650,foreground="#92c6f4",anchor="nw",justify="left").pack(fill="both",expand=True)
-        hint_slot.bind("<Configure>",lambda e:hint_slot.winfo_children()[0].configure(wraplength=max(160,e.width-8)))
+        hint=ttk.Label(hint_slot,textvariable=self.dashboard_hint,style="Hint.TLabel",padding=(9,7),wraplength=650,anchor="nw",justify="left")
+        hint.pack(fill="both",expand=True)
+        hint_slot.bind("<Configure>",lambda e:hint.configure(wraplength=max(1,e.width-18)))
         metrics=ttk.Frame(monitor);metrics.pack(fill="x",pady=(0,8))
+        tiles=[]
         self.metric_vars=[]
         self.demand_reference=tk.StringVar(value="PID max 8,000 raw")
         for i,label in enumerate(("Actual position","Target position","Following error","Speed","Load")):
             metrics.columnconfigure(i,weight=1,uniform="metric")
-            tile=ttk.Frame(metrics,style="Metric.TFrame",padding=8)
-            tile.grid(row=0,column=i,sticky="nsew",padx=(0,4))
+            tile=ttk.Frame(metrics,style="Metric.TFrame",padding=(11,9))
+            tile.grid(row=0,column=i,sticky="nsew",padx=(0,6 if i<4 else 0))
+            tiles.append(tile)
             metric_label=ttk.Label(tile,text=label,style="MetricLabel.TLabel");metric_label.pack(anchor="w")
             if i==4:self.demand_label=metric_label
             var=tk.StringVar(value="—");self.metric_vars.append(var)
-            value_label=ttk.Label(tile,textvariable=var,style="MetricValue.TLabel");value_label.pack(anchor="w")
+            value_style="Position.MetricValue.TLabel" if i==0 else "MetricValue.TLabel"
+            value_label=ttk.Label(tile,textvariable=var,style=value_style,anchor="w")
+            value_label.pack(fill="x",pady=(2,0))
             if i==4:
                 from .tooltips import attach
-                reference=ttk.Label(tile,textvariable=self.demand_reference,style="MetricLabel.TLabel",width=19)
+                reference=ttk.Label(tile,textvariable=self.demand_reference,style="MetricLabel.TLabel",width=15)
                 reference.pack(anchor="w")
                 helptext="Magnitude of signed drive demand relative to the native PID limit of ±8,000 raw. Negative raw values indicate opposite control effort. This is not PWM duty, current, torque or motor load. Experimental direct torque requests have their own ±1,000 raw command limit; the percentage still uses the PID scale. OPEN mode does not use this PID value."
                 for widget in (metric_label,value_label,reference):attach(widget,helptext)
+        # Keep telemetry legible at the supported compact window sizes.
+        # Reflow depends only on width, never on live text or motor state.
+        metric_columns=5
+        def layout_metrics(event):
+            nonlocal metric_columns
+            columns=5 if event.width>=760 else 3
+            if columns==metric_columns:return
+            metric_columns=columns
+            for col in range(len(tiles)):
+                metrics.columnconfigure(col,weight=int(col<columns),uniform="metric" if col<columns else "")
+            for index,tile in enumerate(tiles):
+                row,col=divmod(index,columns)
+                span=2 if columns==3 and index==4 else 1
+                tile.grid_configure(row=row,column=col,columnspan=span,
+                                    padx=(0,6 if col+span<columns else 0),pady=(6 if row else 0,0))
+        metrics.bind("<Configure>",layout_metrics)
         # Full native status remains in Diagnostics/report, not repeated here.
         self.action_hint=tk.StringVar(value="Connect to inspect the controller.")
         self.setup_state=tk.StringVar(value="Not connected")
         self.setup_detail=tk.StringVar(value="Connect to read hardware and configuration.")
         self.telemetry_text=tk.StringVar(value="Raw encoder —  |  ADC —  |  Physical EN —")
         self.raw_angle=None
-        readiness_card=ttk.Frame(monitor,style="Metric.TFrame",padding=8);readiness_card.pack(fill="x",pady=(3,5))
-        self.encoder_dial=tk.Canvas(readiness_card,width=78,height=78,bg="#29323e",highlightthickness=0);self.encoder_dial.pack(side="left",padx=(0,12))
-        info=ttk.Frame(readiness_card,style="Metric.TFrame");info.pack(side="left",fill="both",expand=True)
-        ttk.Label(info,textvariable=self.setup_state,style="Heading.TLabel").pack(anchor="w")
-        ttk.Label(info,textvariable=self.setup_detail,style="MetricLabel.TLabel",wraplength=650).pack(anchor="w")
-        ttk.Label(info,textvariable=self.telemetry_text,style="MetricLabel.TLabel",wraplength=650).pack(anchor="w",pady=(3,0))
+        readiness_card=ttk.Frame(monitor,style="Metric.TFrame",padding=(11,9));readiness_card.pack(fill="x",pady=(2,6))
+        self.encoder_dial=tk.Canvas(readiness_card,width=78,height=78,bg=theme.SURFACE,highlightthickness=0);self.encoder_dial.pack(side="left",padx=(0,12))
+        info=ttk.Frame(readiness_card,style="Surface.TFrame");info.pack(side="left",fill="both",expand=True)
+        ttk.Label(info,textvariable=self.setup_state,style="Readiness.Heading.TLabel",anchor="w").pack(fill="x")
+        readiness_detail=ttk.Label(info,textvariable=self.setup_detail,style="MetricLabel.TLabel",wraplength=650)
+        readiness_detail.pack(fill="x")
+        telemetry=ttk.Label(info,textvariable=self.telemetry_text,style="MetricLabel.TLabel",wraplength=650)
+        telemetry.pack(fill="x",pady=(3,0))
+        def wrap_readiness(event):
+            for label in (readiness_detail,telemetry):
+                label.configure(wraplength=max(1,event.width))
+        info.bind("<Configure>",wrap_readiness)
 
         quick=ttk.Frame(monitor);quick.pack(fill="x",pady=4)
         ttk.Button(quick,text="Calibrate motor",command=self.open_calibration,style="Primary.TButton").pack(side="left")
@@ -319,7 +354,9 @@ class Studio:
         self.travel_per_rev.trace_add("write",lambda *_:self.update_units())
         self.unit_text=tk.StringVar(value="Monitor units are independent of motion inputs. CSV uses counts.")
 
-        graph_bar=ttk.Frame(monitor);graph_bar.pack(fill="x",pady=4)
+        graph_panel=ttk.LabelFrame(monitor,text="Live telemetry",padding=(11,7))
+        graph_panel.pack(fill="both",expand=True,pady=(4,0))
+        graph_bar=ttk.Frame(graph_panel);graph_bar.pack(fill="x",pady=(0,4))
         self.graph_view=tk.StringVar(value=prefs["graph_view"] if prefs["graph_view"] in native_graph.VIEWS else "Drive demand")
         self.graph_range=tk.StringVar(value=prefs["graph_range"])
         self.graph_scale=tk.StringVar(value=prefs["graph_scale"])
@@ -333,13 +370,14 @@ class Studio:
         self.graph_picker=next(w for w in graph_bar.winfo_children() if isinstance(w,ttk.Combobox))
         ttk.Checkbutton(graph_bar,text="Freeze graph",variable=self.graph_paused,command=self.toggle_graph).pack(side="left",padx=5)
         ttk.Button(graph_bar,text="Clear history",command=self.clear_history).pack(side="left")
-        self.graph = tk.Canvas(monitor, background="#151a21", highlightthickness=0, height=190)
+        self.graph = tk.Canvas(graph_panel, background=theme.PLOT, highlightbackground=theme.GRID,
+                               highlightthickness=1, height=218)
         self.graph.pack(fill="both", expand=True, pady=3)
         self.graph.bind("<Configure>", lambda _: self.draw_graph())
         self.graph.bind("<Map>", lambda _: self.draw_graph())
         self.graph_caption=tk.StringVar(value="Position · counts")
-        ttk.Label(monitor,textvariable=self.graph_caption).pack(anchor="w")
-        graph_actions=ttk.Frame(monitor);graph_actions.pack(fill="x",pady=3)
+        ttk.Label(graph_panel,textvariable=self.graph_caption,style="Muted.TLabel").pack(anchor="w")
+        graph_actions=ttk.Frame(graph_panel);graph_actions.pack(fill="x",pady=4)
         ttk.Button(graph_actions,text="Open live graphs",command=lambda:self.navigate_workspace("Response trace")).pack(side="left")
         ttk.Button(graph_actions,text="Export CSV",command=self.export_csv).pack(side="left",padx=4)
         ttk.Button(graph_actions,text="Motion planner",command=self.open_motion_planner).pack(side="left",padx=4)
@@ -353,7 +391,7 @@ class Studio:
         self.config_overview=tk.StringVar(value="Settings load on connect. No automatic writes.")
         ttk.Label(settings,textvariable=self.config_overview,wraplength=720).pack(anchor="w",pady=(0,4))
         scroll=ttk.Frame(settings);scroll.pack(fill="both",expand=True)
-        canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0)
+        canvas=tk.Canvas(scroll,background=theme.BACKGROUND,highlightthickness=0)
         sb=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
         sb.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True)
         canvas.configure(yscrollcommand=sb.set)
@@ -470,7 +508,7 @@ class Studio:
         ttk.Button(pidbar,text="Save configuration",command=self.save).pack(side="left")
         self.pid_compare=tk.BooleanVar(value=True)
         ttk.Checkbutton(pidbar,text="Compare readback",variable=self.pid_compare,command=self.refresh_pid_preview).pack(side="right")
-        self.pid_preview=tk.Canvas(pid_panel,height=180,background="#151a21",highlightthickness=0)
+        self.pid_preview=tk.Canvas(pid_panel,height=180,background=theme.PLOT,highlightthickness=0)
         self.pid_preview.pack(fill="both",expand=True,pady=4)
         self.pid_preview.bind("<Configure>",lambda _:self.refresh_pid_preview())
         self.pid_preview_note=tk.StringVar(value="Read gains to begin.")
@@ -482,7 +520,7 @@ class Studio:
         ttk.Label(phases,text="Measured signed ADC counts, not amperes. Serial snapshots are not PWM-rate waveforms.",wraplength=780).pack(anchor="w",pady=4)
         self.phase_note=tk.StringVar(value="Connect to read live feedback.")
         ttk.Label(phases,textvariable=self.phase_note,wraplength=780).pack(anchor="w")
-        self.phase_canvas=tk.Canvas(phases,height=250,background="#151a21",highlightthickness=0)
+        self.phase_canvas=tk.Canvas(phases,height=250,background=theme.PLOT,highlightthickness=0)
         self.phase_canvas.pack(fill="both",expand=True,pady=5)
         self.phase_canvas.bind("<Configure>",lambda _:self.draw_phases())
         ttk.Button(phases,text="Read now",command=self.read_phases).pack(anchor="w")
@@ -521,7 +559,7 @@ class Studio:
         ttk.Label(self.bench_tools,text="Copy full report includes frozen ADC history and register configuration on BRINGUP 0.1.31+. Copy before power cycling; no scope required.",wraplength=700).pack(anchor="w")
         self.diagnostic_details=ttk.Frame(diagnostics)
         self.diagnostic_details.pack(fill="x",pady=3)
-        detail=tk.Text(self.diagnostic_details,height=4,wrap="word",background="#151a21",foreground="#d8e2f0",state="disabled")
+        detail=tk.Text(self.diagnostic_details,height=4,wrap="word",background=theme.PLOT,foreground="#d8e2f0",state="disabled")
         detail_scroll=ttk.Scrollbar(self.diagnostic_details,command=detail.yview)
         detail.configure(yscrollcommand=detail_scroll.set);detail_scroll.pack(side="right",fill="y");detail.pack(side="left",fill="x",expand=True)
         def refresh_detail(*_):
@@ -616,7 +654,7 @@ class Studio:
         ttk.Button(sweepbar,text="Stop",command=self.stop_calibration,style="Stop.TButton").pack(side="left",padx=4)
         self.sweep_progress=ttk.Progressbar(sweepbar,maximum=400,length=150)
         self.sweep_progress.pack(side="left",fill="x",expand=True,padx=5)
-        self.sweep_canvas=tk.Canvas(calibrate,height=120,background="#151a21",highlightthickness=0)
+        self.sweep_canvas=tk.Canvas(calibrate,height=120,background=theme.PLOT,highlightthickness=0)
         self.sweep_canvas.pack(fill="x",pady=(2,3))
         self.sweep_graph_note=tk.StringVar(value="Forward / reverse encoder sweep")
         ttk.Label(calibrate,textvariable=self.sweep_graph_note,wraplength=740).pack(anchor="w")
@@ -647,24 +685,41 @@ class Studio:
         }
         self.workspace_buttons={}
         for name in self.workspace_routes:
-            button=ttk.Button(self.sidebar,text="Live graphs" if name=="Response trace" else name,width=15,command=lambda n=name:self.navigate_workspace(n))
+            button=ttk.Button(self.sidebar,text="Live graphs" if name=="Response trace" else name,width=15,
+                              style="Nav.TButton",command=lambda n=name:self.navigate_workspace(n))
             button.pack(fill="x",pady=2);self.workspace_buttons[name]=button
         self.workspace_buttons["Travel limits"].pack_forget()
         self.workspace_buttons["Phase feedback"].pack_forget()
         self.workspace_books=(tabs,advanced_tabs)
         # Show direct destinations instead of duplicate nested navigation.
         advanced_tabs.configure(style="Workspace.TNotebook")
+        for book in (tabs,advanced_tabs,tune_tabs):
+            book.bind("<<NotebookTabChanged>>",self.highlight_workspace,add="+")
+        self.highlight_workspace()
 
         self.refresh_workspace()
         self.native_disconnected_ui()
         root.protocol("WM_DELETE_WINDOW", self.close)
-        root.after(50, self.pump)
+        self.pump_timer=root.after(50,self.pump)
+        root.bind("<Destroy>",self.cancel_pump,add="+")
         self.next_poll = 0
         self.refresh_ports()
 
     def open_motion_planner(self):
         if self.native is None:self.message.set("Connect the controller to open its UART motion planner.");return
         self.native.pages.show_planner()
+    def highlight_workspace(self,_event=None):
+        selected=self.workspace_book.select()
+        native_pages=getattr(self.native,"pages",None)
+        active=next((name for name,page in native_pages.frames.items() if str(page)==selected),None) if native_pages else None
+        if active is None:
+            for name,(_,page,subbook,subpage) in self.workspace_routes.items():
+                if str(page)==selected and (subbook is None or subbook.select()==str(subpage)):
+                    active=name
+                    break
+        for name,button in self.workspace_buttons.items():
+            button.state(["selected" if name==active else "!selected"])
+
     def native_disconnected_ui(self):
         if self.native is not None or self.connected:return
         self.workspace_book.select(self.workspace_routes["Dashboard"][1])
@@ -683,6 +738,7 @@ class Studio:
         self.demand_reference.set("PID max 8,000 raw")
         self.graph_picker.configure(values=native_graph.VIEWS)
         self.port_picker.configure(state="normal");self.baud_picker.configure(state="readonly");self.address_picker.configure(state="readonly")
+        if self.controller_windows is not None:self.shared_uart_picker.configure(state="normal")
         self.disconnect_button.configure(state="disabled");self.connect_button.configure(text="Connect controller",state="normal")
         self.draw_graph()
     def navigate_workspace(self,name):
@@ -844,6 +900,23 @@ class Studio:
         except Exception as exc:
             self.message.set("Port enumeration failed: "+str(exc)+". Enter the port manually.")
 
+    def update_controller_title(self,*_):
+        title="OpenSERVO42C Studio — Controller {}".format(self.controller_number)
+        if self.port.get().strip():title+=" · {} / {}".format(self.port.get().strip(),self.native_address.get())
+        self.root.title(title)
+
+    def claim_serial_port(self,device):
+        return self.controller_windows is None or self.controller_windows.claim(self,device)
+
+    def release_serial_port(self):
+        if self.controller_windows is not None:self.controller_windows.release(self)
+
+    def show_shared_uart_hint(self):
+        if self.shared_uart.get():
+            self.message.set("Shared requires matching firmware on every controller, one baud rate, unique addresses and a separate reply path to the adapter.")
+        else:
+            self.message.set("Dedicated adapter selected. Use a separate COM port for each controller.")
+
     def native_uart_settings(self):
         if self.native is not None or self.connected or self.client is not None:
             self.message.set("Disconnect before changing UART connection settings.");return
@@ -865,11 +938,20 @@ class Studio:
             self.last_native_attempt="Connect not attempted: no serial port selected."
             self.message.set("Select a serial port first.");return
         opener=self.native_opener
-        if opener is open_controller:
-            baud=int(self.native_baud.get());address=int(self.native_address.get(),16)
-            opener=lambda port:open_controller(port,baud,address)
-        self.native=NativeDashboard(self,device,opener)
+        baud=int(self.native_baud.get());address=int(self.native_address.get(),16)
+        if self.controller_windows is not None and self.shared_uart.get():
+            if not self.controller_windows.claim(self,device,address=address,baud=baud,open_port=open_serial_port):return
+            endpoint=self.shared_endpoint
+            opener=lambda port:open_shared_controller(endpoint)
+        else:
+            if not self.claim_serial_port(device):return
+            if opener is open_controller:
+                opener=lambda port:open_controller(port,baud,address)
+        try:self.native=NativeDashboard(self,device,opener)
+        except Exception:
+            self.release_serial_port();raise
         self.port_picker.configure(state="disabled");self.baud_picker.configure(state="disabled");self.address_picker.configure(state="disabled")
+        if self.controller_windows is not None:self.shared_uart_picker.configure(state="disabled")
         self.disconnect_button.configure(state="normal");self.connect_button.configure(text="Connecting…",state="disabled")
         self.native.start()
 
@@ -883,6 +965,7 @@ class Studio:
         device=self.port.get().strip()
         if not device:
             self.message.set("Select a serial port first.");return
+        if not self.claim_serial_port(device):return
         # Identification is read-only; no confirmation or motion command.
         self.connection_text.set("CONNECTING")
         self.message.set("Identifying factory-core firmware on "+device+" (115200, E0)…")
@@ -899,6 +982,7 @@ class Studio:
             # remains disconnected and cannot send commands to that port.
             def released():
                 self.factory_window=None
+                self.release_serial_port()
                 self.connection_text.set("DISCONNECTED")
                 self.message.set("Factory-core session closed; motor state not inferred.")
             self.factory_window=gui(client,parent=self.root,on_close=released)
@@ -908,6 +992,7 @@ class Studio:
             if port is not None:
                 try:port.close()
                 except Exception:pass
+            self.release_serial_port()
             self.connection_text.set("DISCONNECTED")
             detail=("Could not identify factory-core on "+device+" at 115200 baud, address E0.\n\n"
                     "Use firmware/OpenSERVO42C-application.hex. "
@@ -934,6 +1019,7 @@ class Studio:
         device = self.port.get().strip()
         if not device:
             self.message.set("Select or enter a serial port first.");return
+        if not self.claim_serial_port(device):return
         def opening():
             old=self.client;self.client=None
             if old is not None:
@@ -1051,6 +1137,7 @@ class Studio:
             except Exception:pass
 
     def on_disconnected(self, _):
+        self.release_serial_port()
         self.connected = False; self.snapshot = None; self.trial_monitor=False
         self.traffic.event("Disconnected; retained log available")
         self.traffic_status=None
@@ -1538,14 +1625,16 @@ class Studio:
         lines.extend(("", "Current controller errors and warnings:"))
         if session is not None:
             if session.live is not None:
+                lines.append("Readback captured at "+diagnostic_report.native_readback_time(session.live))
                 lines.extend(diagnostic_report.native_error_lines(session.live))
             elif session.cal_busy:
                 lines.append("Calibration in progress; normal fault readback temporarily unavailable.")
             else:
                 lines.append("Controller state unknown; no current fault readback.")
-                if session.cached is not None:
-                    lines.append("Last known controller errors and warnings (cached, not confirmed active):")
-                    lines.extend(diagnostic_report.native_error_lines(session.cached))
+            if session.live is None and session.cached is not None:
+                lines.append("Last known controller errors and warnings (cached, not confirmed active):")
+                lines.append("Readback captured at "+diagnostic_report.native_readback_time(session.cached))
+                lines.extend(diagnostic_report.native_error_lines(session.cached))
             if session.last_error:
                 lines.extend(("", "Last native transaction error or warning (may have cleared):",session.last_error))
         elif self.connected and not self.link_uncertain and self.snapshot:
@@ -1566,7 +1655,12 @@ class Studio:
         lines.extend(("", "Last displayed message (context):",self.message.get()))
         self.root.clipboard_clear();self.root.clipboard_append("\n".join(lines))
         self.message.set("Active errors and last recorded exceptions copied.")
+    def cancel_pump(self,event):
+        if event.widget is self.root and self.pump_timer is not None:
+            self.root.after_cancel(self.pump_timer)
+            self.pump_timer=None
     def pump(self):
+        self.pump_timer=None
         if self.native is not None:
             # A Tk rendering exception must not permanently stop dispatching
             # serial completions, including queued Disable and window close.
@@ -1575,7 +1669,7 @@ class Studio:
             except Exception as exc:
                 self.log_ui_exception(type(exc),exc,exc.__traceback__)
             finally:
-                self.root.after(15,self.pump)
+                self.pump_timer=self.root.after(15,self.pump)
             return
         if self.future is not None and self.future.done():
             failed = False
@@ -1594,6 +1688,7 @@ class Studio:
                     self.reset_readiness("Link lost — readiness unknown.")
                     self.phase_sample=None;self.draw_phases()
                 elif not self.connected:
+                    if self.client is None:self.release_serial_port()
                     self.connection_text.set("DISCONNECTED — retry Connect controller")
                 if self.trial_monitor:
                     self.trial_monitor=False
@@ -1634,7 +1729,10 @@ class Studio:
                     self.submit(lambda c: self.close_client(), self.on_disconnected, internal=True)
                     self.connected = False
                 else:
-                    self.worker.shutdown(wait=False); self.root.destroy(); return
+                    self.worker.shutdown(wait=False)
+                    if self.controller_windows is None:self.root.destroy()
+                    else:self.controller_windows.close(self)
+                    return
         elif self.connected and self.future is None and self.lut_active:
             transfer=self.lut_transfer
             self.submit(lambda c:transfer.advance(c),self.lut_advance,True,internal=True)
@@ -1665,7 +1763,7 @@ class Studio:
                 self.read_phases(quiet=True)
             else:
                 self.submit(lambda c: (c.status(),c.run_status(),c.read(p.GET_BENCH)), self.update_dashboard, True)
-        self.root.after(50, self.pump)
+        self.pump_timer=self.root.after(50,self.pump)
 
     def update_monitor(self, data):
         self.snapshot = data
@@ -1791,7 +1889,7 @@ class Studio:
         if self.console_window is not None and self.console_window.winfo_exists():
             self.console_window.lift();return
         window=tk.Toplevel(self.root);window.title("SERVO42C serial console")
-        window.geometry("980x540");window.minsize(580,320);window.configure(background="#20252d")
+        window.geometry("980x540");window.minsize(580,320);window.configure(background=theme.BACKGROUND)
         self.console_window=window
         ConsolePanel(window,self,popup=True).pack(fill="both",expand=True)
 
@@ -1828,9 +1926,9 @@ class Studio:
 
     def open_diagnostic_guide(self):
         window=tk.Toplevel(self.root);window.title("Diagnostics — bench testing and issue reporting")
-        window.geometry("720x540");window.configure(background="#20252d")
+        window.geometry("720x540");window.configure(background=theme.BACKGROUND)
         frame=ttk.Frame(window,padding=10);frame.pack(fill="both",expand=True)
-        text=tk.Text(frame,wrap="word",background="#151a21",foreground="#e2e8ef",padx=10,pady=8)
+        text=tk.Text(frame,wrap="word",background=theme.PLOT,foreground="#e2e8ef",padx=10,pady=8)
         scroll=ttk.Scrollbar(frame,command=text.yview);text.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right",fill="y");text.pack(side="left",fill="both",expand=True)
         text.insert("1.0",diagnostic_report.TEST_GUIDE);text.configure(state="disabled")
@@ -1992,7 +2090,7 @@ class Studio:
         if getattr(self,"pid_drawing",False):return
         self.pid_drawing=True
         try:
-            c=self.pid_preview;c.delete("all")
+            c=self.pid_preview;plot_lines.clear(c)
             try:values=tuple(int(v.get()) for v in self.pid_preview_vars);rows=visuals.pid_curve(values)
             except (ValueError,TypeError):
                 self.pid_preview_note.set("Read gains or enter valid integer values.");return
@@ -2011,13 +2109,15 @@ class Studio:
             c.create_line(left,mid,right,mid,fill="#536477")
             c.create_text(left-4,top,anchor="e",text=str(round(peak)),fill="#bac6d4")
             c.create_text(left-4,bottom,anchor="e",text=str(-round(peak)),fill="#bac6d4")
+            strokes=plot_lines.Strokes(c)
             for n,(name,color) in enumerate((("P","#60a5fa"),("I","#fbbf24"),("D","#c084fc"),("Output","#34d399")),1):
                 points=[coord for row in rows for coord in (left+(right-left)*row[0]/200,mid-(bottom-top)*row[n]/(2*peak))]
-                c.create_line(*points,fill=color,width=2)
+                strokes.line(points,color)
                 c.create_text(left+(n-1)*65,8,anchor="w",text=name,fill=color)
             for series,color,dash in overlays:
                 points=[coord for row in series for coord in (left+(right-left)*row[0]/200,mid-(bottom-top)*row[-1]/(2*peak))]
-                c.create_line(*points,fill=color,width=2,dash=dash)
+                strokes.line(points,color,dash=dash)
+            strokes.paint()
             c.create_text(left,bottom+10,anchor="w",text="0 ms",fill="#bac6d4")
             c.create_text(right,bottom+10,anchor="e",text="200 ms",fill="#bac6d4")
             self.pid_preview_note.set("Calculated P/I/D contributions and limited output for a fixed example error trace. Not a motor response prediction. White dashed: last readback; gray dotted: previous readback (when different). Kp {:.3f} | Ki {:.3f} | Kd {:.3f}.".format(*(v/4096 for v in values[:3])))
@@ -2040,7 +2140,7 @@ class Studio:
         self.submit(read,show,quiet=quiet,internal=self.recovery in ("Diagnostic firmware","Bench diagnostics only"))
 
     def draw_phases(self):
-        c=self.phase_canvas;c.delete("all")
+        c=self.phase_canvas;plot_lines.clear(c)
         w=max(250,c.winfo_width());h=max(150,c.winfo_height())
         left=45;right=max(left+50,int(w*.62));top=25;bottom=h-25;mid=(top+bottom)/2
         rows=list(self.phase_history)
@@ -2048,16 +2148,19 @@ class Studio:
         c.create_line(left,mid,right,mid,fill="#536477")
         c.create_text(left-4,top,text=str(peak),anchor="e",fill="#bac6d4")
         c.create_text(left-4,bottom,text=str(-peak),anchor="e",fill="#bac6d4")
+        strokes=plot_lines.Strokes(c)
         for n,color in enumerate(("#60a5fa","#fbbf24")):
-            prev=None
+            points=[]
             for i,row in enumerate(rows):
-                if row is None:prev=None;continue
-                pt=(left+(right-left)*i/max(1,len(rows)-1),mid-(bottom-top)*row[n]/(2*peak))
-                if prev:c.create_line(*prev,*pt,width=2,fill=color)
-                prev=pt
+                if row is None:
+                    strokes.line(points,color)
+                    points=[]
+                    continue
+                points.extend((left+(right-left)*i/max(1,len(rows)-1),mid-(bottom-top)*row[n]/(2*peak)))
+            strokes.line(points,color)
             c.create_text(left+n*75,10,text="Phase "+("A" if n==0 else "B"),anchor="w",fill=color)
         cx=(right+w)/2;cy=mid;radius=max(15,min((w-right)/2-12,(bottom-top)/2-6))
-        c.create_oval(cx-radius,cy-radius,cx+radius,cy+radius,outline="#536477")
+        strokes.ring(cx,cy,radius,"#536477")
         c.create_line(cx-radius,cy,cx+radius,cy,fill="#60a5fa")
         c.create_line(cx,cy-radius,cx,cy+radius,fill="#fbbf24")
         if self.phase_sample:
@@ -2065,9 +2168,10 @@ class Studio:
             if ab is None:self.phase_note.set("ADC stale or invalid — no live current vector. Samples: {}. Encoder raw: {}.".format(b["adc_samples"],b["raw_angle"]))
             else:
                 a,z=ab;scale=max(peak,(a*a+z*z)**.5,1)
-                c.create_line(cx,cy,cx+radius*a/scale,cy-radius*z/scale,fill="#34d399",width=3,arrow="last")
+                strokes.arrow(cx,cy,cx+radius*a/scale,cy-radius*z/scale,"#34d399")
                 self.phase_note.set("Phase A: {:+d} | Phase B: {:+d} raw counts | ADC samples: {}".format(a,z,b["adc_samples"]))
         else:self.phase_note.set("No phase feedback yet.")
+        strokes.paint()
         c.create_text(cx,bottom+12,text="Current vector",fill="#bac6d4")
 
     def refresh_cal_start(self):
@@ -2192,7 +2296,7 @@ class Studio:
     def draw_sweep_graph(self):
         c=getattr(self,"sweep_canvas",None)
         if c is None or not c.winfo_exists():return
-        c.delete("all")
+        plot_lines.clear(c)
         samples=getattr(self.cal_sweep,"samples",[]) if self.cal_sweep else []
         forward,reverse=visuals.sweep_curves(samples)
         if not forward:
@@ -2207,11 +2311,13 @@ class Studio:
             c.create_text(x,bottom+12,text=str(v)+"°",fill="#bac6d4")
             _,y=xy(0,v);c.create_line(left,y,right,y,fill="#303844")
             c.create_text(left-4,y,anchor="e",text=str(v)+"°",fill="#bac6d4")
-        c.create_line(*xy(0,0),*xy(360,360),fill="#94a3b8",dash=(5,4))
+        strokes=plot_lines.Strokes(c)
+        strokes.line((*xy(0,0),*xy(360,360)),"#94a3b8",width=1,dash=(5,4))
         for series,color in ((forward,"#60a5fa"),(reverse,"#f2b36f")):
-            if len(series)>1:c.create_line(*(q for pt in series for q in xy(*pt)),fill=color,width=2)
+            if len(series)>1:strokes.line((q for pt in series for q in xy(*pt)),color)
             elif series:
                 x,y=xy(*series[0]);c.create_oval(x-3,y-3,x+3,y+3,fill=color,outline="")
+        strokes.paint()
         self.sweep_graph_note.set("Blue forward · orange reverse · dashed ideal | {} / 401 samples. {}".format(len(samples),"Sweep result validated by host table checks." if getattr(self.cal_sweep,"lut",None) is not None else "Sweep incomplete; do not interpret as a valid LUT."))
 
     def stop_calibration(self):
@@ -2456,7 +2562,7 @@ class Studio:
 
     def draw_graph(self):
         if self.native is not None:self.native.graph();return
-        canvas=self.graph;canvas.delete("all")
+        canvas=self.graph;plot_lines.clear(canvas)
         if not self.connected:
             self.graph_caption.set("Live graphs appear after connection.")
             canvas.create_text(12,12,text="Connect the controller to start recording.",fill="#b4c0ce",anchor="nw");return
@@ -2481,9 +2587,11 @@ class Studio:
             x=left+w*i/4
             canvas.create_text(x,top+h+10,text="{:g}s".format(-seconds+seconds*i/4),fill="#b4c0ce",anchor="n")
         end=rows[-1][0];start=end-seconds
+        strokes=plot_lines.Strokes(canvas)
         for col,name,color in series:
             points=[v for r in rows for v in (left+w*(r[0]-start)/seconds,top+h*(hi-r[col])/(hi-lo))]
-            canvas.create_line(*points,fill=color,width=2)
+            strokes.line(points,color)
+        strokes.paint()
 
     def export_csv(self):
         if self.native is not None:self.native.export();return
@@ -2526,7 +2634,11 @@ class Studio:
 
 
 def main():
-    root = tk.Tk(); Studio(root); root.mainloop()
+    root=tk.Tk()
+    windows=ControllerWindows(root,Studio,preferences.path())
+    windows.open()
+    root.mainloop()
+    root.destroy()
 
 
 if __name__ == "__main__":

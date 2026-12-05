@@ -1,6 +1,7 @@
 """Tk diagnostic console. View/filter state independent from capture."""
 import tkinter as tk
 from tkinter import ttk,filedialog
+from . import theme
 from . import traffic,console
 
 class ConsolePanel(ttk.Frame):
@@ -20,7 +21,7 @@ class ConsolePanel(ttk.Frame):
         ttk.Checkbutton(top,text="Pause",variable=self.paused).pack(side="left")
         ttk.Checkbutton(top,text="Follow",variable=self.follow).pack(side="left")
         body=ttk.Frame(self);body.pack(fill="both",expand=True,pady=4)
-        self.text=tk.Text(body,height=7,wrap="none",background="#151a21",foreground="#d8e2f0",insertbackground="#fff",font=("TkFixedFont",9),state="disabled")
+        self.text=tk.Text(body,height=7,wrap="none",background=theme.PLOT,foreground="#d8e2f0",insertbackground="#fff",font=("TkFixedFont",9),state="disabled")
         y=ttk.Scrollbar(body,orient="vertical",command=self.text.yview)
         x=ttk.Scrollbar(body,orient="horizontal",command=self.text.xview)
         self.text.configure(yscrollcommand=y.set,xscrollcommand=x.set)

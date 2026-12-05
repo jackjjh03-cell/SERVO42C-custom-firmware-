@@ -25,6 +25,8 @@ The workflow:
 
 The sine lookup table is stored as packed two-bit second differences for one quarter of the waveform and expanded into RAM at startup. The reconstructed table retains every original value. The compact settings transfer and constant blank-record defaults preserve the original record fields, access widths, default values and reserved bytes. This makes space for validated calibration staging and commitment without changing the application boundary. Memory reports are included in the build output; consult BUILD.json for the current remaining space.
 
+The compiled candidate tests check the modeled stack pointer against the linked `__stack_floor`, which includes the added static variables below the stack. A boundary test exercises the first permitted address and a one-word overlap. Peak stack usage with real interrupt preemption is measured separately on the bench.
+
 ## Build outputs
 
 The application HEX and build manifest are published in [firmware](../../firmware/) when the verification workflow succeeds.
@@ -32,6 +34,20 @@ The application HEX and build manifest are published in [firmware](../../firmwar
 The Actions artifacts contain the matching firmware and Studio package, generated source archive, linker map, build report and factory-control comparison logs. The manifest identifies the original source revision, integration commit, application checksum, HEX checksum and memory usage.
 
 The application is limited to addresses `0x0000–0x79FF`. Identity, settings, calibration knots and the encoder lookup table remain in their original reserved regions. See the [firmware guide](../../firmware/README.md) before programming a controller.
+
+### Startup recovery
+
+UART diagnostic reads become available before the startup ADC and encoder checks finish. Field 39 carries bit 7 during startup, with the startup stage in the lower bits. Commands that change motor state or configuration are locked until initialization finishes.
+
+A commissioned unit with surviving calibration markers and an erased settings page enters the storage-fault state. The original single-page journal can lose its settings during a cut at rollover. Recovery firmware keeps the unit available for diagnostics and inhibits ordinary drive operation in this case.
+
+An initial settings commit failure follows the same diagnostic storage-fault path. Factory Restore stages the original defaults and commits through the journal. With a free slot, a cut before the validity halfword leaves the previous record usable. The OLED and native UART only confirm Restore after a successful commit.
+
+An erased journal on a previously used OPEN controller can be indistinguishable from a fresh controller if neither has calibration data. Both cases now wait for a debounced release, press and release of the onboard Enter button before running the factory phase test. The OLED prompts for setup and UART reports startup stage 6. A usable settings record skips the confirmation in OPEN, FOC and UART. Byte-identical OLED messages share flash storage to fit the prompt without changing any existing display text.
+
+Before loading a marked calibration, the firmware checks the knot sequence and verifies the lookup entries against factory interpolation. A shared knot can differ by one count because of the factory's signed rounding on one-count reverse intervals. The original lookup remains in place for motor operation.
+
+UART rejects bytes with a framing or parity error and expires partial frames after an idle gap. The otherwise unused physical TIM2 counts the gap at PCLK/256 with its output and interrupt disabled. The compiled tests cover receive recovery and complete foreign-address frames. Electrical multidrop operation remains a bench test. [HC32L13x reference manual, sections 14.4 and 21.4](https://oss-nc-beijing-2.cecloudcs.com/doc-rm/RM_HC32L13xSeriesReferenceManual_Rev2.50.pdf)
 
 ## Studio runtime modules
 

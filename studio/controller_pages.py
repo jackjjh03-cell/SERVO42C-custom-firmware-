@@ -8,8 +8,10 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 from studio.core.factory_studio import SETTINGS,TUNING,configuration_values,system_values,validate_system,validate_configuration,profile_text,parse_profile,FIELDS,show
 from studio.core.factory_tuning import PROFILES,DEPTHS,run_session_trials,tuning_context
-from . import mode_profiles as modes, native_graph, current_vector
+from . import mode_profiles as modes, native_graph, current_vector, plot_lines, theme
 from . import preferences, units, controller_native, current_calibration, pid_comparison, calibration_archive
+from .diagnostics import native_readback_time
+from .controller_windows import mode_profile_path
 from .setting_help import HELP, LABELS, display_value, valid_value
 from .tooltips import attach as tooltip
 from .motion_planner import MotionPlanner
@@ -31,6 +33,7 @@ class NativePages:
         self.diagnostic_result=tk.StringVar(value="No manual read requested.")
         a=self.a
         self.mode_file=a.preferences_path.with_name("native-mode-profiles.json")
+        if a.controller_number!=1:self.mode_file=mode_profile_path(a.preferences_path,session.device,a.native_address.get())
         self.mode_error="";self.restore_error="";self.library_error=""
         try:self.mode_profiles=modes.load(self.mode_file)
         except (OSError,ValueError) as exc:self.mode_profiles={};self.restore_error=str(exc)
@@ -86,21 +89,24 @@ class NativePages:
         self.jog_distance_entry=ttk.Entry(self.jog_row,textvariable=self.jog_distance,width=10)
         self.increment_details=ttk.Label(self.jog_row,textvariable=self.increment_info)
         self.increment_details.pack(side="left",padx=4)
-        self.planner_button=ttk.Button(session.motion_selector,text="Motion planner",command=self.toggle_planner)
+        self.planner_button=ttk.Button(session.motion_tools,text="Motion planner",command=self.toggle_planner)
         self.planner_button.pack(side="left",padx=4)
         self.motion_row=ttk.Frame(a.dashboard_motion)
-        self.speed_label=ttk.Label(self.motion_row,text='Speed (pulses/tick)')
-        self.speed_entry=ttk.Entry(self.motion_row,textvariable=a.rate,width=7)
-        self.motion_label=ttk.Label(self.motion_row,text='Duration (native ticks)')
-        self.lease_entry=ttk.Entry(self.motion_row,textvariable=a.lease,width=7)
-        self.torque_label=ttk.Label(self.motion_row,text='Raw demand (1–1000)')
-        self.torque_entry=ttk.Entry(self.motion_row,textvariable=a.torque,width=7)
-        self.curve_label=ttk.Label(self.motion_row,text="Finite move profile")
-        self.curve_picker=ttk.Combobox(self.motion_row,textvariable=self.curve,values=("Constant","Trapezoid","S-curve"),state="readonly",width=12)
-        self.ramp_label=ttk.Label(self.motion_row,text="Accel (2^n ticks)")
-        self.ramp_picker=ttk.Combobox(self.motion_row,textvariable=self.ramp,values=tuple(str(i) for i in range(13)),state="readonly",width=4)
-        self.decel_label=ttk.Label(self.motion_row,text="Decel")
-        self.decel_picker=ttk.Combobox(self.motion_row,textvariable=self.decel,values=("Same",)+tuple(str(i) for i in range(13)),state="readonly",width=5)
+        primary=ttk.Frame(self.motion_row)
+        self.motion_ramps=ttk.Frame(self.motion_row)
+        theme.wrap_control_groups(self.motion_row,primary,self.motion_ramps)
+        self.speed_label=ttk.Label(primary,text="Speed (pulses/tick)")
+        self.speed_entry=ttk.Entry(primary,textvariable=a.rate,width=7)
+        self.motion_label=ttk.Label(primary,text="Duration (native ticks)")
+        self.lease_entry=ttk.Entry(primary,textvariable=a.lease,width=7)
+        self.torque_label=ttk.Label(primary,text="Raw demand (1–1000)")
+        self.torque_entry=ttk.Entry(primary,textvariable=a.torque,width=7)
+        self.curve_label=ttk.Label(primary,text="Finite move profile")
+        self.curve_picker=ttk.Combobox(primary,textvariable=self.curve,values=("Constant","Trapezoid","S-curve"),state="readonly",width=12)
+        self.ramp_label=ttk.Label(self.motion_ramps,text="Accel (2^n ticks)")
+        self.ramp_picker=ttk.Combobox(self.motion_ramps,textvariable=self.ramp,values=tuple(str(i) for i in range(13)),state="readonly",width=4)
+        self.decel_label=ttk.Label(self.motion_ramps,text="Decel")
+        self.decel_picker=ttk.Combobox(self.motion_ramps,textvariable=self.decel,values=("Same",)+tuple(str(i) for i in range(13)),state="readonly",width=5)
         self.curve_picker.bind("<<ComboboxSelected>>",lambda _:self.s.controls())
         for widget,description in (
             (self.jog_picker,"Degrees selects angular travel; Steps selects exact commanded microstep pulses."),
@@ -123,7 +129,7 @@ class NativePages:
         ttk.Label(heading,text="Controller settings",style="Heading.TLabel").pack(side="left")
         self.setup_enable=ttk.Button(heading,text="Enable motor",command=session.toggle_motor,state="disabled")
         self.setup_enable.pack(side="right",padx=3)
-        self.setup_stop=ttk.Button(heading,text="Stop motion",command=session.stop_motion,style="Stop.TButton",state="disabled")
+        self.setup_stop=ttk.Button(heading,text="Stop motion",command=session.stop_motion,style="Brake.TButton",state="disabled")
         self.setup_stop.pack(side="right",padx=3)
         self.setup_enable_note=tk.StringVar(value="")
         ttk.Label(setup,textvariable=self.setup_enable_note,wraplength=620,foreground="#92c6f4").pack(anchor="w")
@@ -153,7 +159,7 @@ class NativePages:
         self.system_status=tk.StringVar(value="Reading controller…")
         buttons=ttk.Frame(system);buttons.pack(side="bottom",fill="x",pady=4)
         scroll=ttk.Frame(system);scroll.pack(fill="both",expand=True)
-        canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0,height=120,width=1);bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
+        canvas=tk.Canvas(scroll,background=theme.BACKGROUND,highlightthickness=0,height=120,width=1);bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
         bar.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True);canvas.configure(yscrollcommand=bar.set)
         inner=ttk.Frame(canvas);win=canvas.create_window((0,0),window=inner,anchor="nw")
         self.system_scroll=canvas
@@ -211,7 +217,10 @@ class NativePages:
         self.transport_address_picker.grid(row=1,column=1,padx=5)
         self.transport_address_apply=ttk.Button(transport,text="Change address",command=lambda:self.change_transport("address"),state="disabled")
         self.transport_address_apply.grid(row=1,column=2,padx=4)
-        ttk.Label(transport,text="Change one setting at a time. Output remains inhibited.",wraplength=540).grid(row=2,column=0,columnspan=3,sticky="w",pady=4)
+        transport_note=("Use the controller menu or a dedicated adapter to change baud or address."
+                        if getattr(a,"shared_endpoint",None) is not None else
+                        "Change one setting at a time. Output remains inhibited.")
+        ttk.Label(transport,text=transport_note,wraplength=540).grid(row=2,column=0,columnspan=3,sticky="w",pady=4)
         factory=ttk.LabelFrame(inner,text="Additional read-only controller settings",padding=8)
         detail_toggle=ttk.Button(inner,text="Show additional settings")
         detail_toggle.pack(anchor="w",pady=4)
@@ -258,7 +267,7 @@ class NativePages:
             delete=self.button(chooser,"Delete",lambda n=name:self.delete_named(n))
             self.profile_actions[name]=(new,rename,delete)
             scroll=ttk.Frame(frame);scroll.pack(fill="both",expand=True)
-            canvas=tk.Canvas(scroll,background="#20252d",highlightthickness=0,height=220)
+            canvas=tk.Canvas(scroll,background=theme.BACKGROUND,highlightthickness=0,height=220)
             bar=ttk.Scrollbar(scroll,orient="vertical",command=canvas.yview)
             bar.pack(side="right",fill="y");canvas.pack(side="left",fill="both",expand=True);canvas.configure(yscrollcommand=bar.set)
             self.mode_scrolls[name]=canvas
@@ -318,7 +327,8 @@ class NativePages:
         self.graph_cards={};self.graph_popouts={};self.graph_options={};self.graph_scrolls={};self.graph_axis_widgets={}
         self.graph_tab_names={}
         for view in native_graph.VIEWS:
-            page=ttk.Frame(self.graph_tabs,padding=6);self.graph_tabs.add(page,text=view)
+            tab_label={"Current feedback":"Current","Electrical phase":"Phase"}.get(view,view)
+            page=ttk.Frame(self.graph_tabs,padding=6);self.graph_tabs.add(page,text=tab_label)
             self.graph_tab_names[str(page)]=view
             opt={"range":tk.StringVar(value=a.graph_range.get()),"scale":tk.StringVar(value="Auto"),
                  "span":tk.StringVar(value=""),"lower":tk.StringVar(value=""),"upper":tk.StringVar(value=""),
@@ -334,7 +344,7 @@ class NativePages:
             self.build_graph_controls(page,view)
             # Scroll the chart and its supplemental readouts on short displays.
             outer=ttk.Frame(page);outer.pack(fill="both",expand=True)
-            scroll=tk.Canvas(outer,background="#20252d",highlightthickness=0,height=150,width=1)
+            scroll=tk.Canvas(outer,background=theme.BACKGROUND,highlightthickness=0,height=150,width=1)
             sb=ttk.Scrollbar(outer,orient="vertical",command=scroll.yview)
             sb.pack(side="right",fill="y");scroll.pack(side="left",fill="both",expand=True)
             scroll.configure(yscrollcommand=sb.set)
@@ -346,7 +356,7 @@ class NativePages:
             card.bind("<Configure>",resize);scroll.bind("<Configure>",resize)
             caption=tk.StringVar(value="Waiting for samples");stats=tk.StringVar(value="No samples")
             ttk.Label(card,textvariable=caption,wraplength=620).pack(fill="x",anchor="w")
-            cv=tk.Canvas(card,background="#151a21",highlightthickness=0,height=290);cv.pack(fill="x",pady=4)
+            cv=tk.Canvas(card,background=theme.PLOT,highlightthickness=0,height=290);cv.pack(fill="x",pady=4)
             self.bind_graph_canvas(cv)
             ttk.Label(card,textvariable=stats,wraplength=620,justify="left").pack(fill="x",anchor="w")
             self.graph_cards[view]=(card,cv,caption,stats)
@@ -362,7 +372,7 @@ class NativePages:
         ttk.Label(trace,text="Hover over a plot for sample values. Freeze affects display only.",wraplength=650).pack(anchor="w",pady=3)
         tuning_page=self.frames["PID tuning"]
         ttk.Label(tuning_page,text="PID tuning",style="Heading.TLabel").pack(anchor="w")
-        tuning_scroll=tk.Canvas(tuning_page,background="#20252d",highlightthickness=0,height=150,width=1)
+        tuning_scroll=tk.Canvas(tuning_page,background=theme.BACKGROUND,highlightthickness=0,height=150,width=1)
         tuning_bar=ttk.Scrollbar(tuning_page,orient="vertical",command=tuning_scroll.yview)
         tuning_bar.pack(side="right",fill="y");tuning_scroll.pack(side="left",fill="both",expand=True)
         tuning_scroll.configure(yscrollcommand=tuning_bar.set)
@@ -427,14 +437,14 @@ class NativePages:
         self.trial_direction=ttk.Combobox(compare,values=pid_comparison.DIRECTIONS,state="readonly",width=8);self.trial_direction.current(0);self.trial_direction.pack(side="left",padx=3)
         self.trial_view=ttk.Combobox(compare,values=pid_comparison.VIEWS,state="readonly",width=20);self.trial_view.current(0);self.trial_view.pack(side="left",padx=3)
         for picker in (self.trial_pick,self.trial_direction,self.trial_view):picker.bind("<<ComboboxSelected>>",lambda _:self.draw_trials())
-        self.trial_canvas=tk.Canvas(tune,height=290,background="#151a21",highlightthickness=0);self.trial_canvas.pack(fill="x",pady=4)
+        self.trial_canvas=tk.Canvas(tune,height=290,background=theme.PLOT,highlightthickness=0);self.trial_canvas.pack(fill="x",pady=4)
         self.trial_canvas.bind("<Configure>",lambda _:self.draw_trials())
         self.trial_stats=tk.StringVar(value="Measured host response; not control-rate telemetry.")
         ttk.Label(tune,textvariable=self.trial_stats,wraplength=650).pack(anchor="w")
         self.trial_export=self.button(tune,"Export trial samples",self.export_trials);self.trial_export.configure(state="disabled")
         cal_page=self.frames["Calibration"]
         ttk.Label(cal_page,text="Encoder calibration",style="Heading.TLabel").pack(anchor="w")
-        cal_scroll=tk.Canvas(cal_page,background="#20252d",highlightthickness=0,height=150,width=1)
+        cal_scroll=tk.Canvas(cal_page,background=theme.BACKGROUND,highlightthickness=0,height=150,width=1)
         cal_bar=ttk.Scrollbar(cal_page,orient="vertical",command=cal_scroll.yview)
         cal_bar.pack(side="right",fill="y");cal_scroll.pack(side="left",fill="both",expand=True)
         cal_scroll.configure(yscrollcommand=cal_bar.set)
@@ -466,7 +476,7 @@ class NativePages:
         self.archive_note=tk.StringVar(value="Save or inspect an assembly-specific calibration archive. Disable output before restoring with matching firmware.")
         ttk.Label(cal,textvariable=self.archive_note,wraplength=620).pack(anchor="w",pady=3)
         self.knots=[];self.cal_geometry=None
-        self.cal_canvas=tk.Canvas(cal,height=155,background='#151a21',highlightthickness=0);self.cal_canvas.pack(fill='x',pady=6)
+        self.cal_canvas=tk.Canvas(cal,height=155,background=theme.PLOT,highlightthickness=0);self.cal_canvas.pack(fill='x',pady=6)
         self.cal_canvas.bind('<Configure>',lambda _:self.draw_knots())
         cal_tools=ttk.Frame(cal);cal_tools.pack(fill="x")
         self.button(cal_tools,"Refresh status",lambda:self.s.action("Read settings",lambda c:None,full=True))
@@ -484,16 +494,23 @@ class NativePages:
         diag=self.frames["Diagnostics"]
         ttk.Label(diag,text="Controller diagnostics",style="Heading.TLabel").pack(anchor="w")
         buttons=ttk.Frame(diag);buttons.pack(fill="x")
-        self.button(buttons,"Refresh",self.reload);self.button(buttons,"Copy report",session.report);self.button(buttons,"Save report",lambda:session.report(True))
-        self.button(buttons,"Acknowledge stall",session.ack)
-        self.copy_error_button=self.button(buttons,"Copy active errors",a.copy_connection_error)
+        reports=ttk.Frame(buttons);fault_tools=ttk.Frame(buttons)
+        theme.wrap_control_groups(buttons,reports,fault_tools)
+        fault_tools.grid(row=1,column=0,sticky="w",pady=(3,0))
+        self.button(reports,"Refresh",self.reload);self.button(reports,"Copy report",session.report);self.button(reports,"Save report",lambda:session.report(True))
+        self.button(fault_tools,"Acknowledge stall",session.ack)
+        self.copy_error_button=self.button(fault_tools,"Copy active errors",a.copy_connection_error)
+        self.console_button=self.button(fault_tools,"Native serial console",self.open_console)
+        self.diagnostic_readback=tk.StringVar(value="Waiting for controller readback.")
+        ttk.Label(diag,textvariable=self.diagnostic_readback,wraplength=620).pack(anchor="w",pady=(8,0))
         body=ttk.Frame(diag);body.pack(fill="both",expand=True,pady=8)
         self.tree=ttk.Treeview(body,columns=("field","value"),show="headings",height=15)
         self.tree.heading("field",text="Native field");self.tree.heading("value",text="Readback");self.tree.column("field",width=300);self.tree.column("value",width=180)
         sb=ttk.Scrollbar(body,orient="vertical",command=self.tree.yview);sb.pack(side="right",fill="y");self.tree.pack(side="left",fill="both",expand=True);self.tree.configure(yscrollcommand=sb.set)
-        self.ids={i:self.tree.insert("","end",values=(name,"—")) for i,name in enumerate(FIELDS)}
+        self.tree.tag_configure("alternate",background=theme.BACKGROUND)
+        self.ids={i:self.tree.insert("","end",values=(name,"—"),tags=("alternate",) if i%2 else ())
+                  for i,name in enumerate(FIELDS)}
         ttk.Label(diag,textvariable=self.details,wraplength=650).pack(anchor="w")
-        self.console_button=self.button(buttons,"Native serial console",self.open_console)
         self.console_window=None
         # Travel limits deliberately excluded from the current firmware scope.
         a.workspace_buttons["Travel limits"].pack_forget()
@@ -501,7 +518,7 @@ class NativePages:
     def open_current_calibration(self):
         if self.current_cal_window is not None and self.current_cal_window.winfo_exists():
             self.current_cal_window.lift();return
-        win=tk.Toplevel(self.a.root);self.current_cal_window=win
+        win=tk.Toplevel(self.a.root,background=theme.BACKGROUND);self.current_cal_window=win
         win.title("Current calibration worksheet");win.geometry("620x500")
         box=ttk.Frame(win,padding=12);box.pack(fill="both",expand=True)
         ttk.Label(box,text="Offline bench calibration",style="Heading.TLabel").pack(anchor="w")
@@ -509,7 +526,7 @@ class NativePages:
         channel=tk.StringVar(value="1")
         ttk.Combobox(box,textvariable=channel,values=("1","2"),state="readonly",width=5).pack(anchor="w")
         ttk.Label(box,text="One pair per line: signed counts, signed mA").pack(anchor="w",pady=4)
-        entry=tk.Text(box,height=8,background="#151a21",foreground="#d7e1eb",insertbackground="#d7e1eb")
+        entry=tk.Text(box,height=8,background=theme.PLOT,foreground="#d7e1eb",insertbackground="#d7e1eb")
         entry.pack(fill="both",expand=True)
         status=tk.StringVar(value="No measurements entered.")
         ttk.Label(box,textvariable=status,wraplength=570,justify="left").pack(anchor="w",pady=8)
@@ -537,14 +554,14 @@ class NativePages:
     def open_console(self):
         if self.console_window is not None and self.console_window.winfo_exists():
             self.console_window.lift();return
-        win=tk.Toplevel(self.a.root);self.console_window=win
+        win=tk.Toplevel(self.a.root,background=theme.BACKGROUND);self.console_window=win
         win.title("Native serial console");win.geometry("720x440")
         box=ttk.Frame(win,padding=8);box.pack(fill="both",expand=True)
         ttk.Label(box,text="Diagnostic reads: 8D + hex selector (e.g. 8D 21). Use normal controls for writes.",wraplength=680).pack(anchor="w")
         row=ttk.Frame(box);row.pack(fill="x",pady=4)
         command=tk.StringVar(value="8D 21");entry=ttk.Entry(row,textvariable=command,width=15);entry.pack(side="left")
         status=self.diagnostic_result;all_frames=tk.BooleanVar(value=False)
-        log=tk.Text(box,background="#151a21",foreground="#e0e5ee",wrap="none",height=16)
+        log=tk.Text(box,background=theme.PLOT,foreground="#e0e5ee",wrap="none",height=16)
         def refresh():
             c=self.s.client
             value=c.traffic_text(all_frames.get()) if c and hasattr(c,"traffic_text") else "No native traffic captured."
@@ -595,13 +612,15 @@ class NativePages:
         self.motion_layout=layout
         for widget in (self.speed_label,self.speed_entry,self.motion_label,self.lease_entry,self.torque_label,self.torque_entry,
                        self.curve_label,self.curve_picker,self.ramp_label,self.ramp_picker,self.decel_label,self.decel_picker):widget.pack_forget()
+        self.motion_ramps.grid_remove()
         if finite:
             if not self.motion_row.winfo_manager():self.motion_row.pack(fill="x",pady=(0,5),before=self.a.motion_panels[1].master)
             self.speed_label.pack(side="left");self.speed_entry.pack(side="left",padx=4)
             self.curve_label.pack(side="left");self.curve_picker.pack(side="left",padx=4)
             self.ramp_label.configure(text="Accel (2^n ticks)" if independent else "Ramp (2^n ticks)")
-            self.ramp_label.pack(side="left",padx=(8,2));self.ramp_picker.pack(side="left",padx=4)
+            self.ramp_label.pack(side="left");self.ramp_picker.pack(side="left",padx=4)
             self.decel_label.pack(side="left",padx=(5,2));self.decel_picker.pack(side="left",padx=2)
+            self.motion_ramps.grid(row=1,column=0,sticky="w",padx=0,pady=(3,0))
             self.curve_picker.configure(state="readonly" if extended else "disabled")
             self.ramp_picker.configure(state="readonly" if extended and self.curve.get()!="Constant" else "disabled")
         elif selected in (3,4,5) and extended:
@@ -614,14 +633,16 @@ class NativePages:
                 self.motion_label.pack(side="left",padx=4);self.lease_entry.pack(side="left",padx=4)
         else:self.motion_row.pack_forget()
     def draw_knots(self):
-        cv=self.cal_canvas;cv.delete('all')
+        cv=self.cal_canvas;plot_lines.clear(cv)
         if not self.knots:return
         width=max(cv.winfo_width()-24,1);height=max(cv.winfo_height()-24,1)
-        cv.create_line(*[v for i,k in enumerate(self.knots) for v in (12+width*i/199,12+height*(1-k/16383))],fill='#66bdf7',width=2)
+        strokes=plot_lines.Strokes(cv)
+        strokes.line((v for i,k in enumerate(self.knots) for v in (12+width*i/199,12+height*(1-k/16383))),theme.ACCENT)
+        strokes.paint()
     def export_knots(self):
         if not self.knots or self.cal_export.cget('state')!='normal':
             self.a.message.set('Read a verified committed calibration table first.');return
-        path=filedialog.asksaveasfilename(defaultextension='.csv',filetypes=[('CSV','*.csv')])
+        path=filedialog.asksaveasfilename(parent=self.a.root,defaultextension='.csv',filetypes=[('CSV','*.csv')])
         if path:
             try:
                 with open(path,'w',newline='',encoding='utf-8') as f:
@@ -733,8 +754,10 @@ class NativePages:
         self.setup_enable.configure(text=self.a.dashboard_enable.cget("text"),state=self.a.dashboard_enable.cget("state"),style=self.a.dashboard_enable.cget("style"))
         self.setup_stop.configure(state=self.a.dashboard_stop.cget("state"))
         live=self.s.live
+        write_locked=self.s.write_lock_reason()
         if disabled:note=self.pending_controller_edits()
         elif self.s.cal_busy:note="Settings locked: calibration is running."
+        elif write_locked:note=write_locked
         elif live and live.get("verified") and (not live.get("inhibit") or live["data"].get(24) or live["data"].get(25)):
             note="Settings locked: motor enabled or armed. Click Disable above and wait for output shutdown before editing System or active mode settings."
         elif live and live.get("verified"):
@@ -750,12 +773,12 @@ class NativePages:
         self.system_mode.configure(state=self.a.mode_picker.cget("state"))
         self.system_mode_apply.configure(state=self.a.apply_mode_button.cget("state"))
         ext=(self.s.live.get("extension") or {}) if self.s.live else {}
-        transport_ok=bool(disabled and ext.get("transport_config") and self.s.live["owner"]==1 and not self.s.live["storage"])
+        transport_ok=bool(getattr(self.a,"shared_endpoint",None) is None and disabled and ext.get("transport_config") and self.s.live["owner"]==1 and not self.s.live["storage"])
         for picker,button in ((self.transport_baud_picker,self.transport_baud_apply),(self.transport_address_picker,self.transport_address_apply)):
             picker.configure(state="readonly" if transport_ok else "disabled");button.configure(state="normal" if transport_ok else "disabled")
         for name in modes.MODES:
             active=bool(self.s.live and self.s.live["data"][0]==modes.MODES.index(name))
-            self.mode_switch[name].configure(state="normal" if online and self.s.live.get("verified") and not active else "disabled")
+            self.mode_switch[name].configure(state="normal" if online and not write_locked and self.s.live.get("verified") and not active else "disabled")
             self.mode_capture[name].configure(state="normal" if online and active and self.s.velocity is None else "disabled")
             self.update_mode_status(name)
         if hasattr(self,"current_read"):
@@ -784,13 +807,14 @@ class NativePages:
             cal_ok=bool(disabled and ext and self.s.live['data'][0]!=0 and not self.s.live['storage'] and not ext['gates'])
             self.cal_start.configure(state='normal' if cal_ok else 'disabled')
             live=self.s.live;d=live["data"] if live else {}
-            readable=bool(online and live.get("verified") and ext and d.get(0) in (1,2) and not d.get(25) and
+            readable=bool(online and not write_locked and live.get("verified") and ext and d.get(0) in (1,2) and not d.get(25) and
                           (not ext["gates"] or d.get(0)==2 and self.s.velocity is None) and
                           ext["cal_state"] not in (*controller_native.CAL_BUSY_STATES,5) and not live["calibration"] and not live["storage"] and
                           d.get(34)==0 and all(d.get(i)==1 for i in (35,36,37)))
             reason="Ready to read; no movement or writes." if readable else "Stop motion; select FOC or UART with a valid encoder calibration. Disable output for a FOC read."
             if self.s.cal_busy:reason="Calibration running; wait for completion."
             elif not live:reason="Waiting for controller readback."
+            elif write_locked:reason=write_locked
             elif live.get("calibration") or d.get(34) or any(d.get(i)!=1 for i in (35,36,37)):reason="Calibration or encoder validity not confirmed."
             elif live.get("storage"):reason="Storage fault prevents reading."
             self.cal_read_note.set(reason)
@@ -802,8 +826,17 @@ class NativePages:
             self.cal_save.configure(state='normal' if self.knots and readable and self.cal_geometry in (25,50) else 'disabled')
             restore_ok=bool(cal_ok and ext.get("calibration_restore") and live["owner"]==1 and self.saved_calibration and self.saved_calibration["geometry"]==d.get(11) and self.s.available())
             self.cal_restore.configure(state="normal" if restore_ok else "disabled")
+    def stale_diagnostics(self,reason):
+        if self.s.cached is None:
+            self.diagnostic_readback.set(reason+" No readback available.")
+            for i,item in self.ids.items():self.tree.item(item,values=(FIELDS[i],"—"))
+        else:self.diagnostic_readback.set(reason+" Table shows cached readback from "+native_readback_time(self.s.cached)+".")
     def render(self,result,kind):
         data=result["data"]
+        note="Latest readback: "+native_readback_time(result)
+        if len(data)<len(FIELDS) or result.get("cached_fields"):
+            note+=" · Settings may reflect an earlier read."
+        if note!=self.diagnostic_readback.get():self.diagnostic_readback.set(note)
         if len(data)==len(FIELDS):
             # Do not enable a partial settings batch or reuse a stale baseline.
             mode_required={SETTINGS[modes.MODE_KEYS[0]][3]}|{v[1] for v in TUNING.values()}
@@ -1386,11 +1419,11 @@ class NativePages:
         existing=self.graph_popouts.get(view)
         if existing and existing[0].winfo_exists():
             existing[0].lift();return
-        win=tk.Toplevel(self.a.root);win.title(view+" — Live graph");win.geometry("850x520")
+        win=tk.Toplevel(self.a.root,background=theme.BACKGROUND);win.title(view+" — Live graph");win.geometry("850x520")
         caption=tk.StringVar(value="Waiting for samples");stats=tk.StringVar(value="")
         if view==current_vector.VIEW:self.build_vector_controls(win,include_range=True)
         ttk.Label(win,textvariable=caption,padding=8).pack(fill="x")
-        cv=tk.Canvas(win,background="#151a21",highlightthickness=0);cv.pack(fill="both",expand=True,padx=8)
+        cv=tk.Canvas(win,background=theme.PLOT,highlightthickness=0);cv.pack(fill="both",expand=True,padx=8)
         ttk.Label(win,textvariable=stats,padding=8,justify="left").pack(fill="x")
         self.bind_graph_canvas(cv)
         self.graph_popouts[view]=(win,cv,caption,stats)

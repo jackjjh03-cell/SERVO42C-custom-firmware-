@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from tkinter import ttk,messagebox
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[2]))
 from studio.app import Studio
+from studio.controller_windows import ControllerWindows
 from test_studio_controller_dashboard import Fake
 
 class Port:
@@ -22,6 +23,8 @@ class Client(Fake):
     def exchange(self,op,args,n):
         if op==0x8d and args==[0xfc]:return self.inhibited
         return super().exchange(op,args,n)
+    def encoder_sample(self,mode):
+        return (time.monotonic(),65536) if mode else None
     def stop_disable(self):
         self.writes.append("disable");self.inhibited=1;self.drive=0
 
@@ -85,10 +88,28 @@ def main():
         assert a.factory_window is None and a.connection_text.get()=="CONNECTED"
         assert a.connect_button.cget("text")=="Connected" and str(a.connect_button.cget("state"))=="disabled"
         assert a.dashboard_motion.winfo_ismapped()
+        # A boot response is an online diagnostic session while firmware
+        # is waiting for calibration. Write controls must track the guard.
+        normal_query=c.query
+        c.query=lambda field:0x82 if field==39 else normal_query(field)
+        wait(lambda:a.native.live and a.native.live["data"][39]==0x82)
+        assert a.native.live["verified"] and a.native.position is None
+        assert str(a.mode_picker.cget("state"))=="disabled" and str(a.dashboard_enable.cget("state"))=="disabled"
+        assert "requires a valid encoder calibration" in a.dashboard_hint.get()
+        assert not a.native.action("Mode",lambda client:client.writes.append("unsafe mode"))
+        a.disable()
+        assert "diagnostic reads" in a.message.get() and not c.writes
+        a.copy_connection_error()
+        assert "requires a valid encoder calibration" in root.clipboard_get()
+        c.query=normal_query
+        wait(lambda:a.native.live and not a.native.live["data"][39] and str(a.mode_picker.cget("state"))=="readonly")
+        assert not c.writes
         # A populated graph must render on the actual Python/Tk version.
+        wait(lambda:len(a.native.history)>=2 and all(row[1] is not None for row in list(a.native.history)[-2:]))
         root.update()
         a.native.graph()
         assert a.graph.trace_view is not None
+        assert a.graph.find_withtag("plot_strokes")
         # Reproduce the reported renderer exception: communication remains
         # valid and a later successful redraw restores the trace.
         with patch("studio.native_graph.draw",side_effect=TypeError("simulated graph font API failure")):
@@ -109,6 +130,7 @@ def main():
         pages.popout_graph("Position");root.update();a.native.graph()
         win,cv,_,_=pages.graph_popouts["Position"]
         assert cv.trace_view is not None
+        assert cv.find_withtag("plot_strokes")
         win.tk.call(win.protocol("WM_DELETE_WINDOW"))
         assert "Position" not in pages.graph_popouts
         opt["scale"].set("Minimum span");opt["span"].set(".01")
@@ -241,7 +263,183 @@ def test_window_close():
             assert a.worker._shutdown
             a.worker.shutdown(wait=True)
     print("PASS: actual window close exits Studio and its serial worker from disconnected, connecting, failed, closing and connected states.")
+
+def test_independent_controllers():
+    from controller_extended_smoke import Fake as MotionClient
+    root=tk.Tk()
+    clients={name:MotionClient() for name in ("COM12","COM13")}
+    first_client,second_client=clients.values()
+    first_client.mode=1;first_client.owner=0;first_client.inhibited=True;first_client.gates=0
+    second_client.encoder_sample=lambda mode:(time.monotonic(),3*65536) if mode else None
+    opened=[]
+    def opener(device):
+        opened.append(device)
+        return clients[device]
+    def wait(predicate):
+        deadline=time.monotonic()+6
+        while not predicate():
+            root.update();time.sleep(.01)
+            if time.monotonic()>deadline:raise AssertionError("Controller windows did not settle")
+    with tempfile.TemporaryDirectory() as folder:
+        windows=ControllerWindows(root,Studio,pathlib.Path(folder)/"prefs.json",native_opener=opener)
+        first=windows.open()
+        first.root.geometry("700x560")
+        root.update()
+        assert first.new_controller_button.winfo_ismapped()
+        assert first.new_controller_button.winfo_rootx()+first.new_controller_button.winfo_width() <= first.root.winfo_rootx()+first.root.winfo_width()
+        first.new_controller_button.invoke()
+        second=windows.sessions[2]
+        assert not first.port.get() and not second.port.get() and not opened
+        first.port.set("COM12");first.connect_native()
+        second.port.set(r"\\.\com12");second.native_address.set("E1");second.connect_native()
+        assert second.native is None and "open in Controller 1" in second.message.get()
+        second.port.set("COM13");second.connect_native()
+        wait(lambda:all(s.native and s.native.live for s in (first,second)))
+        assert sorted(opened)==["COM12","COM13"]
+        assert first.native.live["data"][0]==1 and second.native.live["data"][0]==2
+        assert first.native.position==65536 and second.native.position==3*65536
+        assert first.native.pages.mode_file!=second.native.pages.mode_file
+        assert first.native.pages.library_file!=second.native.pages.library_file
+        assert "Controller 1 · COM12 / E0" in first.root.title()
+        assert "Controller 2 · COM13 / E1" in second.root.title()
+        assert all(not c.writes for c in clients.values())
+        # Callback errors, movement controls and shutdown belong to their window.
+        def fail():raise RuntimeError("secondary callback")
+        ttk.Button(second.root,command=fail).invoke()
+        assert "secondary callback" in second.last_connection_error and not first.last_connection_error
+        second.rate.set("3");second.native.move("45")
+        wait(lambda:second_client.writes and second_client.writes[-1][0]==0xfd and second.native.future is None)
+        assert second_client.writes[-1]==(0xfd,[131,0,0,1,144]) and not first_client.writes
+        # Feed a disabled FOC leader's actual position through the chooser.
+        # Leave the follower finite move active to exercise a normal stop
+        # when the leader loses ownership as it would after restarting.
+        first_client.owner=1
+        leader_position=65536
+        first_client.encoder_sample=lambda mode:(time.monotonic(),leader_position) if mode else None
+        original=second_client.exchange
+        def finite_move(op,args,count):
+            reply=original(op,args,count)
+            if op==0xfd:second_client.motion=2
+            return reply
+        second_client.exchange=finite_move
+        wait(lambda:first.native.live and first.native.live["owner"]==1)
+        second.native.follow_button.invoke()
+        chooser=second.native.follow_dialog
+        picker=next(widget for widget in chooser.winfo_children()[0].winfo_children() if isinstance(widget,ttk.Combobox))
+        assert "Controller 1 · COM12" in picker.get()
+        engage=next(widget for widget in chooser.winfo_children()[0].winfo_children()
+                    if isinstance(widget,ttk.Button) and widget.cget("text")=="Start following")
+        before=len(second_client.writes)
+        engage.invoke()
+        assert second.native.follow is not None and len(second_client.writes)==before
+        assert str(second.dashboard_stop.cget("state"))=="normal"
+        leader_position+=800
+        wait(lambda:second_client.motion==2 and second.native.future is None)
+        assert second_client.writes[-1]==(0xfd,[129,0,0,0,39]) and not first_client.writes
+        first_client.owner=0
+        wait(lambda:second.native.follow is None and second.native.future is None and second_client.motion==0)
+        assert second_client.writes[-1]==(0xf7,[])
+        assert second_client.gates==3 and not second_client.events and not first_client.writes
+        assert "Following ended" in second.message.get()
+        after_follow=list(second_client.writes)
+        first_client.owner=1
+        wait(lambda:first.native.live and first.native.live["owner"]==1)
+        assert second.native.follow is None and second_client.writes==after_follow
+        # An accepted correction with a missing response must de-link and
+        # inhibit this follower once without replaying the move.
+        def lost_ack(op,args,count):
+            reply=finite_move(op,args,count)
+            if op==0xfd:raise IOError("response lost after follower motion started")
+            return reply
+        second_client.exchange=lost_ack
+        assert second.native.begin_follow(first.native)
+        leader_position+=800
+        wait(lambda:second.native.follow is None and second_client.events==["disable"] and second.native.future is None)
+        assert [item for item in second_client.writes[len(after_follow):] if item[0]==0xfd]==[(0xfd,[129,0,0,0,39])]
+        assert not first_client.events and not first_client.writes
+        second.disable()
+        wait(lambda:second_client.events==["disable","disable"] and second.native.future is None)
+        assert not first_client.events and not first_client.writes
+        first.root.tk.call(first.root.protocol("WM_DELETE_WINDOW"))
+        wait(lambda:1 not in windows.sessions)
+        assert first.worker._shutdown and first_client.events==["close"]
+        assert second_client.events==["disable","disable"] and second.native.live
+        third=windows.open()
+        third.port.set("COM12");third.connect_native()
+        wait(lambda:third.native and third.native.live)
+        third.close();second.close()
+        wait(lambda:not windows.sessions)
+        assert not windows.ports and first_client.events==["close","close"]
+        assert second_client.events==["disable","disable","close"] and not first_client.writes
+    root.destroy()
+    print("PASS: independent controller windows, isolated motion and Disable, and guarded following through leader reset and lost motion ACK.")
+
+def test_shared_controllers():
+    from test_studio_shared_uart import SharedWire
+    wire=SharedWire()
+    root=tk.Tk()
+    def wait(predicate):
+        deadline=time.monotonic()+12
+        while not predicate():
+            root.update();time.sleep(.01)
+            if time.monotonic()>deadline:
+                raise AssertionError([(s.message.get(),s.last_connection_error) for s in windows.sessions.values()])
+    with tempfile.TemporaryDirectory() as folder, patch("studio.app.open_serial_port",side_effect=wire.open):
+        windows=ControllerWindows(root,Studio,pathlib.Path(folder)/"prefs.json")
+        first=windows.open()
+        first.port.set("COM12");first.native_address.set("E0")
+        first.shared_uart_picker.invoke()
+        first.connect_button.invoke()
+        wait(lambda:first.native and first.native.live)
+        first.new_controller_button.invoke()
+        second=windows.sessions[2]
+        assert (second.port.get(),second.native_address.get(),second.shared_uart.get())==("COM12","E1",True)
+        assert wire.opens==1 and second.native is None
+        second.native_address.set("E0");second.connect_button.invoke()
+        assert second.native is None and "Address E0" in second.message.get()
+        second.native_address.set("E1");second.native_baud.set("57600");second.connect_button.invoke()
+        assert second.native is None and "115200 baud" in second.message.get()
+        second.native_baud.set("115200")
+        wire.shared_firmware.remove(0xe1)
+        second.connect_button.invoke()
+        wait(lambda:second.native is None)
+        assert "does not support Shared adapter mode" in second.message.get()
+        assert first.native.live and wire.opens==1 and not wire.closes
+        wire.shared_firmware.add(0xe1)
+        second.connect_button.invoke()
+        wait(lambda:second.native and second.native.live)
+        assert wire.opens==1 and all(op in (0x8d,0x30) for _,op,_ in wire.frames)
+        assert first.native.position==65536 and second.native.position==3*65536
+        assert str(first.native.pages.transport_baud_apply.cget("state"))=="disabled"
+        second.native.follow_button.invoke()
+        chooser=second.native.follow_dialog
+        picker=next(w for w in chooser.winfo_children()[0].winfo_children() if isinstance(w,ttk.Combobox))
+        assert picker.get()=="Controller 1 · COM12 / E0"
+        engage=next(w for w in chooser.winfo_children()[0].winfo_children()
+                    if isinstance(w,ttk.Button) and w.cget("text")=="Start following")
+        engage.invoke()
+        assert second.native.follow is not None
+        wire.motors[0xe0].count+=800
+        wait(lambda:wire.motors[0xe1].motion==2 and second.native.future is None)
+        assert [(a,op) for a,op,_ in wire.frames if op==0xfd]==[(0xe1,0xfd)]
+        second.dashboard_stop.invoke()
+        wait(lambda:second.native.follow is None and wire.motors[0xe1].motion==0 and second.native.future is None)
+        assert wire.motors[0xe1].drive and not wire.motors[0xe0].drive
+        second.disable()
+        wait(lambda:second.native.live and second.native.live["inhibit"]==1 and second.native.future is None)
+        assert [(a,op) for a,op,_ in wire.frames if op in (0xf7,0x8e)]==[(0xe1,0xf7),(0xe1,0x8e)]
+        first.close()
+        wait(lambda:1 not in windows.sessions)
+        assert wire.closes==0 and second.native.live
+        second.close()
+        wait(lambda:not windows.sessions)
+        assert wire.closes==1 and not windows.ports
+    root.destroy()
+    print("PASS: one live serial handle, address and baud checks, same-adapter following, Stop retains Hold, and isolated Disable.")
+
 if __name__=="__main__":
     main()
     test_window_close()
+    test_independent_controllers()
+    test_shared_controllers()
 

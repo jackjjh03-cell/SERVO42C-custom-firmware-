@@ -44,6 +44,7 @@ def main():
     for syms,ins,flash,legacy in images:
         if syms.get("sine_q14",0)>=0x20000000:
             vm=VM(flash,ins,bytearray(8192),{})
+            vm.stack_floor=syms["__stack_floor"]
             vm.execute(syms["initialize_sine_table"]&~1,limit=100000)
             offset=syms["sine_q14"]-0x20000000
             table=bytes(vm.ram[offset:offset+2560])
@@ -63,6 +64,8 @@ def main():
             if id(syms) in sine_tables:
                 offset,table=sine_tables[id(syms)];memory[offset:offset+len(table)]=table
             vm=VM(flash,ins,memory,mmio,callbacks=callbacks,legacy=legacy)
+            if not legacy:
+                vm.stack_floor=syms["__stack_floor"]
             vm.execute(syms[name]&~1,limit=200000)
             results.append((bytes(vm.ram[:0xa54]),vm.mmio,vm.calls,vm.steps))
         if len(results)==3:

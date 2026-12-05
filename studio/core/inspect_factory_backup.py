@@ -11,6 +11,18 @@ import zlib
 from pathlib import Path
 
 FLASH_SIZE = 0x10000
+NATIVE_SETTINGS_START = 0x7C00
+NATIVE_SETTINGS_END = 0x7E00
+NATIVE_RECORD_BYTES = 64
+
+
+def committed_settings(data):
+    """Yield committed settings records from newest to oldest."""
+    for address in range(NATIVE_SETTINGS_END-NATIVE_RECORD_BYTES,
+                         NATIVE_SETTINGS_START-1, -NATIVE_RECORD_BYTES):
+        record = data[address:address+NATIVE_RECORD_BYTES]
+        if record[:2] != b"\xff\xff" and record[54:56] == b"\x01\x00":
+            yield address, record
 
 def parse_hex(raw, size=FLASH_SIZE, require_complete=True):
     data = bytearray(b"\xff" * size)

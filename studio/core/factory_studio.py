@@ -11,9 +11,17 @@ except ImportError:
     from factory_tuning import PROFILES,run_trials
 from collections import deque
 try:
-    from .factory_motion import plan_increment, pulses_per_revolution
+    from .factory_motion import MotionCancelled, plan_increment, pulses_per_revolution
 except ImportError:
-    from factory_motion import plan_increment, pulses_per_revolution
+    from factory_motion import MotionCancelled, plan_increment, pulses_per_revolution
+
+SHARED_UART_SELECTOR = 0xce
+SHARED_UART_SIGNATURE = 0x42555331
+
+
+class SharedUARTFirmwareError(IOError):
+    def __init__(self):
+        super().__init__("This controller's firmware does not support Shared adapter mode. Use a dedicated adapter or install the matching shared-adapter firmware.")
 
 FIELDS=("Control mode","UART baud","UART address","Microsteps","Current raw","Direction",
 "Enable mode","Protection","Interpolation","Auto display sleep","Alternate microsteps","Motor geometry",
@@ -103,9 +111,19 @@ def parse_reply(data,address,n):
         raise IOError("Reply checksum mismatch: "+data.hex(" ").upper())
     return int.from_bytes(data[1:-1],"big")
 
+def motion_exchange(client,op,args,n,cancel):
+    """Recheck motion admission after waiting for a shared serial port."""
+    if getattr(client,"shared_endpoint",None) is None or cancel is None:
+        return client.exchange(op,args,n)
+    def check():
+        if cancel.is_set():raise MotionCancelled("Motion cancelled before transmission")
+    return client.exchange(op,args,n,before_send=check)
+
 class FactoryClient:
-    def __init__(self,port,address=0xe0,echo=False):
+    def __init__(self,port,address=0xe0,echo=False,shared_endpoint=None):
         self.port=port;self.address=address;self.echo=echo
+        self.shared_endpoint=shared_endpoint
+        self.serial_priority=2
         self._traffic=deque(maxlen=1500);self._important=deque(maxlen=250)
         self._traffic_lock=threading.Lock()
         self._next_request=0.0
@@ -124,50 +142,65 @@ class FactoryClient:
         with self._traffic_lock:
             rows=list(self._traffic if all_frames else self._important)
         return "\n".join("{:.3f} {} {} {}".format(*row).rstrip() for row in rows)
-    def exchange(self,op,args,n):
+    def exchange(self,op,args,n,*,before_send=None):
         f=packet(self.address,op,*args)
         important=op not in (0x8d,0x30)
-        self._record("TX attempted",f,important=important)
-        try:return self._exchange_frame(op,args,n,f,important)
+        # Native menu changes can include a 1.2 s OLED delay.
+        slow=(op==0x8e and args and args[0] in (1,2,3)) or op in (0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8a,0x8b,0xa1,0xa2,0xa3,0xa4,0xa5)
+        try:
+            if self.shared_endpoint is not None:
+                with self.shared_endpoint.transaction(self.serial_priority,slow) as port:
+                    return self._exchange_frame(port,op,args,n,f,important,slow,before_send)
+            delay=self._next_request-time.monotonic()
+            if delay>0:time.sleep(delay)
+            try:return self._exchange_frame(self.port,op,args,n,f,important,slow)
+            finally:
+                # Native UART returns to receive on the final TX IRQ.
+                self._next_request=time.monotonic()+.003
+        except (MotionCancelled,ValueError):
+            raise
         except Exception as exc:
             detail="TX {}: {}".format(f.hex(" ").upper(),exc)
             self._record("ERROR",f,detail,True)
             raise IOError(detail) from exc
-        finally:
-            # Native UART returns to receive on the final TX IRQ.
-            self._next_request=time.monotonic()+.003
-    def _exchange_frame(self,op,args,n,f,important):
-        delay=self._next_request-time.monotonic()
-        if delay>0:time.sleep(delay)
-        self.port.reset_input_buffer()
-        if self.port.write(f)!=len(f):raise IOError("Partial factory write; outcome unknown. No automatic retry.")
+    def _exchange_frame(self,port,op,args,n,f,important,slow,before_send=None):
+        port.reset_input_buffer()
+        if before_send is not None:before_send()
+        self._record("TX attempted",f,important=important)
+        if port.write(f)!=len(f):raise IOError("Partial factory write; outcome unknown. No automatic retry.")
         # Serial.write already uses a finite write timeout. On Windows
         # pySerial.flush polls the driver's output queue without a deadline;
         # a stalled USB adapter can strand the only serial worker there.
         # Reading the validated reply provides end-to-end confirmation.
         # Do not reset/discard pending TX or retransmit the command.
-        # Native menu changes can include a 1.2 s OLED delay.
-        # Allow one bounded response window; never retransmit a write.
-        slow=(op==0x8e and args and args[0] in (1,2,3)) or op in (0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8a,0x8b,0xa1,0xa2,0xa3,0xa4,0xa5)
-        timeout=self.port.timeout
+        timeout=port.timeout
         try:
-            if slow and timeout is not None and timeout<3:self.port.timeout=3
+            if slow and timeout is not None and timeout<3:port.timeout=3
             if self.echo is True:
-                echoed=self.port.read(len(f));self._record("ECHO",echoed,important=important)
+                # On a shared adapter, read known echo and reply together so
+                # a failed transaction occupies only one response window.
+                if self.shared_endpoint is not None:
+                    combined=port.read(len(f)+n+2)
+                    echoed,raw=combined[:len(f)],combined[len(f):]
+                else:
+                    echoed=port.read(len(f))
+                self._record("ECHO",echoed,important=important)
                 if echoed!=f:raise IOError("Serial echo mismatch")
-            raw=self.port.read(n+2)
+            if self.echo is not True or self.shared_endpoint is None:raw=port.read(n+2)
             self._record("RX",raw,important=important)
             # Discover echo only with the read-only native identity request.
             # Never retransmit a write or accept an unchecked response.
-            if self.echo is None and op==0x8d and args[0] in (0xfe,0,2):
+            if self.echo is None and op==0x8d and args[0] in (0xfe,0,2,SHARED_UART_SELECTOR):
                 try:
                     value=parse_reply(raw,self.address,n)
-                    if (args[0]==0xfe and value in (0x4f533432,0xffffffff)) or (args[0]==0 and value in (0,1,2)) or (args[0]==2 and value==self.address):
+                    if ((args[0]==0xfe and value in (0x4f533432,0xffffffff)) or
+                        (args[0]==0 and value in (0,1,2)) or (args[0]==2 and value==self.address) or
+                        (args[0]==SHARED_UART_SELECTOR and value in (SHARED_UART_SIGNATURE,0xffffffff))):
                         self.echo=False;return value
                 except IOError:
                     pass
                 if raw.startswith(f):
-                    tail=self.port.read(len(f))
+                    tail=port.read(len(f))
                     self._record("ECHO",f,important=True)
                     reply=raw[len(f):]+tail
                     value=parse_reply(reply,self.address,n)
@@ -175,10 +208,13 @@ class FactoryClient:
                     self.echo=True;return value
             return parse_reply(raw,self.address,n)
         finally:
-            if self.port.timeout!=timeout:self.port.timeout=timeout
+            if port.timeout!=timeout:port.timeout=timeout
     def query(self,index):
         if not 0<=index<len(FIELDS):raise ValueError("Unknown field")
         return self.exchange(0x8d,[index],4)
+    def verify_shared_adapter(self):
+        if self.exchange(0x8d,[SHARED_UART_SELECTOR],4)!=SHARED_UART_SIGNATURE:
+            raise SharedUARTFirmwareError()
     def identify(self):
         # Identity selectors are metadata, not an admission requirement.
         abi=None;interface="Native diagnostics (unversioned)"
@@ -321,7 +357,7 @@ class FactoryClient:
             if self.exchange(0x8d,[0xf1],4) not in (0,4):
                 raise ValueError("Native calibration state invalid for enable")
             if cancel is not None and cancel.is_set():raise ValueError("Enable cancelled before transmission")
-        if self.exchange(0x8e,[4],1)!=1:raise ValueError("Enable rejected by factory-core interlock")
+        if motion_exchange(self,0x8e,[4],1,cancel)!=1:raise ValueError("Enable rejected by factory-core interlock")
         if self.pc_inhibited():raise IOError("Inhibit release not confirmed")
         # External EN can remain inactive. Return actual drive state, not an ACK.
         for _ in range(10):
@@ -407,7 +443,7 @@ class FactoryClient:
         raise IOError("Invalid native trajectory configuration")
     def configure_profile(self,curve,ramp_shift,cancel=None):
         def check():
-            if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before profile transmission")
+            if cancel is not None and cancel.is_set():raise MotionCancelled("Move cancelled before profile transmission")
         check()
         if type(curve) is not int or type(ramp_shift) is not int:
             raise ValueError("Invalid native trajectory shape or ramp")
@@ -426,10 +462,10 @@ class FactoryClient:
             raise IOError("Trajectory configuration rejected")
         if self.profile_config()!=(curve,ramp_shift):
             raise IOError("Trajectory configuration readback differs")
-    def start_increment(self,degrees,speed_raw,profile=None,cancel=None,expected_geometry=None,absolute=False):
+    def start_increment(self,degrees,speed_raw,profile=None,cancel=None,expected_geometry=None,absolute=False,expected_direction=None):
         # No automatic mode change, enable, retry or continuous velocity.
         def check():
-            if cancel is not None and cancel.is_set():raise ValueError("Move cancelled before transmission")
+            if cancel is not None and cancel.is_set():raise MotionCancelled("Move cancelled before transmission")
         def query(i):
             check();return self.query(i)
         check()
@@ -478,8 +514,10 @@ class FactoryClient:
         # A profile write can outlast the status used for admission.
         # Confirm native gates and faults again before dispatching FD.
         check_native_motion()
+        if expected_direction is not None and query(5)!=expected_direction:
+            raise ValueError("Direction changed during admission; no move sent")
         check()
-        if self.exchange(0xfd,list(args),1)!=1:
+        if motion_exchange(self,0xfd,list(args),1,cancel)!=1:
             raise IOError("Native finite move rejected; no automatic retry")
         return count
 
@@ -578,6 +616,8 @@ class FactoryClient:
         Factory replies at the NEW baud/address. Do not interpret the old
         endpoint's timeout as permission to repeat the setting write.
         """
+        if getattr(self,"shared_endpoint",None) is not None:
+            raise ValueError("Set baud and address from the controller menu or connect it individually to make this change.")
         bauds=(9600,19200,25000,38400,57600,115200)
         if type(baud) is not int or baud not in bauds or type(address) is not int or not 0xe0<=address<=0xe9:
             raise ValueError("Invalid factory UART settings")
@@ -662,6 +702,9 @@ def gui(c, parent=None, on_close=None):
     import tkinter as tk
     from tkinter import ttk,messagebox,filedialog
     from concurrent.futures import ThreadPoolExecutor
+    plot_lines=None
+    if __package__=="studio.core":
+        from .. import plot_lines
 
     # Inside main Studio, use its existing root and theme, not another window.
     standalone=parent is None
@@ -805,7 +848,8 @@ def gui(c, parent=None, on_close=None):
     ttk.Label(trace,text="Sequential host snapshots, not control-loop timing. OPEN does not expose a closed-loop encoder accumulator.",wraplength=690).pack(anchor="w")
     plot=tk.Canvas(trace,background="#151a21",highlightthickness=0,height=230);plot.pack(fill="both",expand=True,pady=5)
     def draw_trace(event=None):
-        plot.delete("all")
+        if plot_lines is None:plot.delete("all")
+        else:plot_lines.clear(plot)
         w=max(plot.winfo_width(),80);h=max(plot.winfo_height(),80)
         if len(history)<2:
             plot.create_text(w/2,h/2,text="Waiting for closed-loop samples",fill="#bac6d4");return
@@ -816,7 +860,11 @@ def gui(c, parent=None, on_close=None):
         plot.create_text(12,12,text="Relative encoder position (deg) | last {} samples".format(len(rows)),anchor="nw",fill="#bac6d4")
         pts=[]
         for x,y,*_ in rows:pts.extend((42+(w-54)*(x-x0)/max(x1-x0,0.001),h-24-(h-52)*(y-lo)/(hi-lo)))
-        plot.create_line(*pts,fill="#60a5fa",width=2)
+        if plot_lines is None:plot.create_line(*pts,fill="#60a5fa",width=2)
+        else:
+            strokes=plot_lines.Strokes(plot)
+            strokes.line(pts,"#60a5fa")
+            strokes.paint()
         plot.create_text(6,30,text="{:.1f}".format(hi),anchor="nw",fill="#bac6d4")
         plot.create_text(6,h-24,text="{:.1f}".format(lo),anchor="nw",fill="#bac6d4")
     plot.bind("<Configure>",draw_trace)

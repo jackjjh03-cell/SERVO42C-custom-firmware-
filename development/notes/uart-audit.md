@@ -1,6 +1,6 @@
 # UART audit
 
-The UART setup routine in the pinned factory source does not depend on the motor-control mode. The factory's blocking startup/calibration sequence starts UART only after normal startup; its magnet-lock path deliberately disables UART and keeps the motor disabled. That path is not changed by this audit.
+The UART setup routine in the pinned factory source does not depend on the motor-control mode. Stock firmware starts UART after normal startup and disables it in magnet lock. The current candidate starts read-only diagnostics before its ADC and magnet checks and rejects motor and settings commands until startup completes. See the [startup recovery notes](../firmware/README.md#startup-recovery).
 
 The new transport checks retain the original hardware initialization and serial format. Valid saved baud rates (9600, 19200, 25000, 38400, 57600 and 115200) and E0-E9 addresses are retained. Invalid stored values fall back to 115200 and E0. Baud changes made locally during startup remain deferred until normal startup; a normal running controller may reconfigure baud even if its runtime feedback state is nonzero.
 
@@ -8,7 +8,15 @@ The packet parser now requires a real received address at the start, selects the
 
 The compiled regression exercises all diagnostic selector bytes at all ten addresses, checksum and noise recovery, and modeled native RX/TX interrupt operation across all three modes and six supported baud rates. This is not a physical electrical UART or motor test.
 
-Known limits: UART is unavailable before normal startup completes or during the original magnet-lock state. Native remote baud/address commands change the endpoint without a guaranteed acknowledgement at the old settings. On UAR1-capable firmware Studio supports a guarded one-at-a-time change, with output inhibited and read-only probing at the old/new endpoints. Older firmware requires the OLED menu. No setter is retried. A truncated byte stream is not unambiguously distinguishable from valid payload without an inter-byte timeout; bounded read-only retries remain appropriate.
+Native remote baud/address commands change the endpoint without a guaranteed acknowledgement at the old settings. On UAR1-capable firmware Studio supports a guarded one-at-a-time change, with output inhibited and read-only probing at both endpoints. Older firmware requires the OLED menu. Studio sends each setter once. The firmware expires a partial frame after an idle gap and drops bytes that fail hardware framing or parity checks.
+
+In a two-controller test of the compiled UART interrupt code, the peer ignored the host's request to the other address. The peer then issued its own diagnostic reply when fed the first controller's valid encoder response. Native replies and requests use the same address range and checksum. A shared-adapter implementation needs a topology that keeps controller replies out of peer RX pins and must satisfy the [shared-adapter bench checks](../../docs/factory-candidate-validation.md#shared-uart-adapter).
+
+A Linux virtual-port test measured 3.003 seconds of queueing for the second address when a single lock serialized both sessions and a native mode change timed out at the first address. That matches Studio's three-second response window for slow commands. A shared-port scheduler needs an admission rule for slow transactions while another address needs time-critical Stop, Disable or lease renewal. The test measured the host queue and used a read-only request at the second address.
+
+Studio's shared-adapter mode serializes individual native request/reply pairs. It gives Stop and Disable priority, followed by active lease renewal, and reserves slow operations for an exclusive session. Missing or invalid replies leave a recovery gap before the next frame. The shared mode uses the existing addressed firmware. The compiled checks cover the controller's idle and receive-to-reply pin states. Physical behavior with a powered-off controller on the return path remains a bench check.
+
+Diagnostic selector `0xCE` returns the BUS1 signature on firmware with complete foreign-frame consumption and idle-gap receive recovery. Studio requires it on each shared connection. A comparison against the byte-matched older published application reproduced an unsolicited diagnostic response to a foreign request containing address-like payload data. The BUS1 parser consumes the entire foreign frame. Dedicated adapters retain the existing protocol and support for older firmware.
 
 Local UartBaud Disable is a volatile transport latch, not an output-inhibit or flash setting. A stationary motor remains energized if already holding. Active UART movement blocks local transport disable, and reselecting the saved baud rate restores communication without a settings write. The compiled transport regression checks the latch, unchanged motor state and preserved settings. Physical UART timing and holding torque remain bench-test items.
 

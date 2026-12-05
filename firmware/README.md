@@ -28,7 +28,7 @@ Reference: [HC32L13x datasheet, pages 28 and 37](https://unirec.ru/upload/datash
 | FOC | Closed-loop external STEP/DIR with encoder feedback |
 | UART | Serial position, jog, continuous velocity and bounded raw torque commands |
 
-UART communication remains available for configuration and monitoring in all three modes. The OLED provides local mode selection, calibration, UART baud/address and enable settings. Initial calibration may need to be completed onboard before the serial interface becomes available.
+UART communication remains available for configuration and monitoring in all three modes. The OLED provides local mode selection, calibration, UART baud/address and enable settings. Perform initial calibration onboard. The recovery firmware offers read-only UART diagnostics while startup is waiting for calibration or fault recovery.
 
 Supported baud rates: 9600, 19200, 25000, 38400, 57600 and 115200. Addresses range from E0 to E9. A stored baud value of zero defaults to 115200. The local UartBaud Disable selection turns communication off for the current session without changing the stored baud rate or releasing stationary motor hold. Select a baud rate to resume communication. Local UART disable is blocked during commanded UART motion.
 
@@ -36,7 +36,7 @@ Supported baud rates: 9600, 19200, 25000, 38400, 57600 and 115200. Addresses ran
 
 UART position movements use the factory motor-control path with constant-speed, trapezoidal or S-curve pulse scheduling. Acceleration and deceleration can be configured independently with the matching Studio package.
 
-In all three operating modes, EN L means active low, EN H means active high, and EN Hold ignores the external pin. In UART the software enable request must also be armed. Entering UART locally arms it unless software inhibit or a fault prevents output; Studio arms it after verifying its mode/profile transition. Physical EN deassertion stops UART movement. Reassertion establishes a fresh stationary hold, not the previous move. An interrupted leased movement retains its protective inhibit. The legacy automatic startup return-to-origin is skipped in UART because the input is not initialized at that stage; explicit origin return requires enabled output. Calibration is a separate explicit service operation.
+In all three operating modes, EN L means active low, EN H means active high, and EN Hold ignores the external pin. In UART the software enable request must also be armed. Entering UART locally arms it unless software inhibit or a fault prevents output. Studio arms it after verifying its mode/profile transition. Physical EN deassertion stops UART movement. Reassertion establishes a fresh stationary hold at the current position. An interrupted leased movement retains its protective inhibit. A cold restart clears saved motion, and returning to the origin requires an explicit request with output enabled. Calibration is a separate explicit service operation.
 
 A normal stop of Studio-controlled incremental, absolute, velocity or hold-to-jog movement stops pulse progression and leaves the position loop active. Disable, experimental torque shutdown, lease expiration and protective faults use the output shutdown path instead. Studio verifies the resulting controller state before admitting another movement. With EN configured as Hold, Studio can leave a verified stationary UART motor energized when disconnecting or closing. Active movement and explicit Disable retain their separate shutdown paths.
 
@@ -65,6 +65,26 @@ Studio can restore a checked archive for the same motor, controller, encoder and
 | `0x8000–0xFFFF` | Encoder lookup table |
 
 The published HEX is restricted to the application region. The build manifest records the application extent, available flash and RAM usage.
+
+### Recover settings after an interrupted rollover
+
+When the controller's settings journal has no usable record, a complete same-board backup can supply the last usable record. Preserve a new full flash read of the failed controller before programming. Use the application HEX and `BUILD.json` that match the application in that read.
+
+From the package directory, create a settings-only recovery image. The tool compares the firmware checksum, identity region and calibration bytes, then copies the newest usable settings record from the backup with the saved motion field cleared.
+
+An OPEN-mode backup can also be restored when both reads have erased calibration and matching populated identity bytes. A previously uncalibrated OPEN unit with an erased settings journal can look like a new unit. When the OLED shows **No config / Press ENT**, keep the motor isolated while inspecting or recovering its flash. For deliberate first commissioning, secure the unloaded motor and press and release Enter to start the factory phase test. That test can energize the motor. Studio can read diagnostics while the controller waits for Enter.
+
+```sh
+python -m studio.core.recover_settings before.bin current.bin --application firmware/OpenSERVO42C-application.hex --output settings-recovery.hex
+```
+
+Use a programmer that can erase and verify just the settings page at `0x7C00–0x7DFF`, with motor power isolated. Read the complete flash again before restarting the controller. Verify the programmed page and every byte outside it with the same inputs.
+
+```sh
+python -m studio.core.recover_settings before.bin current.bin --application firmware/OpenSERVO42C-application.hex --verify-after programmed.bin
+```
+
+Keep the two original reads. Recovered settings include the stored EN policy, so check that policy before applying motor power.
 
 ## Operation and commissioning
 

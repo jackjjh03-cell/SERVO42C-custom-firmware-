@@ -12,6 +12,10 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 NATIVE_FINITE_MAX_PULSES=102400
 
 
+class MotionCancelled(ValueError):
+    """Operator cancellation observed between native serial transactions."""
+
+
 def pulses_per_revolution(geometry, microsteps):
     if type(geometry) is not int or geometry not in (25, 50):
         raise ValueError("Factory motor geometry must be 25 or 50")

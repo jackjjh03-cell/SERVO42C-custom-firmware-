@@ -9,16 +9,19 @@ import sys
 from collections import deque
 from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
-from studio.core.factory_studio import FactoryClient, FIELDS, show, signed_delta48
-from .absolute_motion import execute_absolute_move, uart_hold_state, uart_waiting_for_en
-from . import units, native_graph, current_vector
-from .diagnostics import native_error_lines
+from studio.core.factory_studio import FactoryClient, FIELDS, SharedUARTFirmwareError, show, signed_delta48
+from .absolute_motion import AbsoluteMoveResult, execute_absolute_move, uart_hold_state, uart_waiting_for_en
+from . import units, native_graph, current_vector, theme
+from .diagnostics import native_error_lines, native_readback_time
 from .controller_pages import NativePages
 from decimal import Decimal
 from threading import Event
 from .native_timing import TimingObservation
 from queue import SimpleQueue, Empty
+from typing import NamedTuple
 from . import controller_native as native
+from .position_follow import PositionFollow
+from .shared_uart import SharedUARTBusy, LEASE, NORMAL, STOP
 
 def package_build_info(path=None):
     """Identify the local matched package, not the controller's flashed image."""
@@ -26,10 +29,15 @@ def package_build_info(path=None):
         path=Path(__file__).resolve().parent.parent/"firmware"/"BUILD.json"
     try:
         doc=json.loads(path.read_text(encoding="utf-8"))
-        value=doc["integration_commit"]
+        if not isinstance(doc,dict):return "not available"
+        if doc.get("local_build") is True:
+            value=doc.get("application_sha256")
+            if isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value):
+                return "local candidate SHA-256 "+value
+        value=doc.get("integration_commit")
         if isinstance(value,str) and len(value)==40 and all(c in "0123456789abcdef" for c in value):
             return value
-    except (OSError,ValueError,TypeError,KeyError):
+    except (OSError,ValueError,TypeError):
         pass
     return "not available"
 # Missing optional telemetry is not evidence that the controller is offline.
@@ -104,23 +112,64 @@ def close_controller(client):
             client.serial_timer_release=None
             release()
 
-def open_controller(device,baud=115200,address=0xe0):
+def open_serial_port(device,baud,timeout,write_timeout):
     import serial
-    if baud not in (9600,19200,25000,38400,57600,115200) or address not in range(0xe0,0xea):
-        raise ValueError("Unsupported factory UART settings")
-    port=serial.Serial(port=None,baudrate=baud,timeout=.5,write_timeout=.5)
+    port=serial.Serial(port=None,baudrate=baud,timeout=timeout,write_timeout=write_timeout)
     try:
         port.dtr=False;port.rts=False;port.port=device;port.open()
-        client=FactoryClient(port,address=address,echo=None)
-        client.serial_timer_release=request_serial_timer()
-        return client
+        return port
     except Exception:
         port.close()
         raise
 
 
+def open_controller(device,baud=115200,address=0xe0):
+    if baud not in (9600,19200,25000,38400,57600,115200) or address not in range(0xe0,0xea):
+        raise ValueError("Unsupported factory UART settings")
+    client=FactoryClient(open_serial_port(device,baud,.5,.5),address=address,echo=None)
+    client.serial_timer_release=request_serial_timer()
+    return client
+
+
+def open_shared_controller(endpoint):
+    endpoint.connect()
+    client=FactoryClient(endpoint,address=endpoint.address,echo=None,shared_endpoint=endpoint)
+    client.serial_timer_release=request_serial_timer()
+    try:
+        # A reset or USB reconnect must pass the same read-only check again.
+        # Retry a missing or incomplete read, never a valid unsupported reply.
+        for attempt in range(3):
+            try:
+                client.verify_shared_adapter()
+                return client
+            except SharedUARTFirmwareError:
+                raise
+            except IOError:
+                if attempt==2:raise
+                endpoint.connect()
+    except Exception:
+        close_controller(client)
+        raise
+
+
+def bus_maintenance(kind,live):
+    return (kind in ("Mode","Calibration","Restore calibration","Save system settings") or
+            kind.startswith("Apply ") and kind.endswith(" profile") or
+            kind=="Enable" and live is not None and live["data"].get(7)==0)
+
+
 class SnapshotCancelled(RuntimeError):
     pass
+
+
+class ModePreflightError(ValueError):
+    """Local mode-profile validation failed before any controller write."""
+
+class FollowLink(NamedTuple):
+    leader: "NativeDashboard"
+    generation: int
+    position: PositionFollow
+    profile: tuple
 
 
 def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=False,progress_cache=None):
@@ -159,6 +208,10 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
     check()
     if not hasattr(client,"abi"):client.identify()
     check()
+    if getattr(client,"shared_endpoint",None) is not None:
+        client.verify_shared_adapter()
+        requests+=1
+        check()
     warnings=[]
     try:ext=native.read_extension(client,exchange,progress_cache=progress_cache if monitor and not full else None)
     except (IOError,ValueError) as exc:
@@ -268,7 +321,8 @@ def read_snapshot(client,full=False,cancel=None,settings_cache=None,monitor=Fals
     for i in ENCODER_FIELDS:data[i]=query(i)
     if data[35] not in (0,1):raise IOError("Invalid native readback: LUT ready={}".format(data[35]))
     try:
-        if hasattr(client,"encoder_sample_from_snapshot"):
+        if native.startup_diagnostic(data[39]):sample=None
+        elif hasattr(client,"encoder_sample_from_snapshot"):
             if data[0] in (1,2) and all(data[i]==v for i,v in ((34,0),(35,1),(36,1),(37,1))):requests+=1
             sample=client.encoder_sample_from_snapshot(data,check)
         elif hasattr(client,"encoder_sample_checked"):sample=client.encoder_sample_checked(data[0],check)
@@ -396,13 +450,20 @@ class NativeDashboard:
         self.absolute_updates=SimpleQueue()
         self.origin=None;self.target=None;self.first=True;self.enable_confirmed=False;self.recovery_attempted=False
         self.velocity=None;self.cal_busy=False;self.hold_active=False;self.hold_stop_pending=False;self.auto_stop_sent=False
+        self.follow=None;self.follow_generation=0;self.follow_dialog=None;self.follow_stop_reason=""
         self.motion_choice=tk.StringVar(value="Increment")
         self.motion_selector=ttk.Frame(app.dashboard_motion)
-        ttk.Label(self.motion_selector,text="UART movement").pack(side="left")
-        self.motion_picker=ttk.Combobox(self.motion_selector,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=28)
+        choices=ttk.Frame(self.motion_selector)
+        self.motion_tools=ttk.Frame(self.motion_selector)
+        theme.wrap_control_groups(self.motion_selector,choices,self.motion_tools)
+        self.motion_tools.grid(row=1,column=0,sticky="w",pady=(3,0))
+        ttk.Label(choices,text="UART movement").pack(side="left")
+        self.motion_picker=ttk.Combobox(choices,textvariable=self.motion_choice,values=MOTION_LABELS,state="readonly",width=28)
         self.motion_picker.pack(side="left",padx=4);self.motion_picker.bind("<<ComboboxSelected>>",lambda _:(self.hold_release(abort=True),self.controls()))
-        app.dashboard_stop.configure(text="Stop motion",command=self.stop_motion)
+        self.follow_button=ttk.Button(self.motion_tools,text="Follow controller…",command=self.choose_follow_leader)
+        app.dashboard_stop.configure(text="Stop motion",command=self.stop_motion,style="Brake.TButton")
         self.pages=NativePages(self)
+        if app.controller_windows is not None:self.follow_button.pack(side="left",padx=4)
         for cv in (app.graph,self.pages.trace_canvas):
             cv.bind("<Motion>",lambda e,c=cv:native_graph.cursor(c,e),add="+")
             cv.bind("<Leave>",lambda _,c=cv:c.delete("cursor"),add="+")
@@ -426,8 +487,15 @@ class NativeDashboard:
         assert self.future is None
         self.render_progress()
         if kind!="poll":self.lost_stationary_hold=False
+        client=self.client
+        if kind in ("disable","Hold release") and getattr(client,"shared_endpoint",None) is not None:
+            original=work
+            def work():
+                client.serial_priority=STOP
+                try:return original()
+                finally:client.serial_priority=NORMAL
         self.kind=kind;self.future=self.app.worker.submit(work)
-        if kind!="poll":
+        if kind not in ("poll","Follow move"):
             self.app.operation_text.set(kind+"…")
             self.app.operation_label.pack(side="right",padx=3)
             self.app.operation_bar.pack(side="right",padx=3)
@@ -435,6 +503,8 @@ class NativeDashboard:
             self.app.operation_bar.start(15)
     def start(self):
         a=self.app
+        self.follow_generation+=1
+        self.follow_stop_reason=""
         a.snapshot=None;a.clear_history();a.graph_paused.set(False)
         self.pages.navigate("Dashboard");self.controls()
         a.native_report_button.pack(side="left",padx=4);a.native_save_button.pack(side="left",padx=4)
@@ -451,6 +521,7 @@ class NativeDashboard:
         self.timing.clear()
         self.pages.planner.clear_confirmed_timing()
         self.cached=None;self.full.clear();self.previous=None;self.position=self.speed=None;self.settings_poll_at=0;self.last_monitor_stamp=None;self.monitor_period=None;self.graph_draw_at=0 # Never transfer previous-session readings.
+        self.pages.stale_diagnostics("Connecting.")
         a.last_native_attempt="Connecting to {} / {} baud / address {}.".format(self.device,a.native_baud.get(),a.native_address.get())
         a.message.set("Reading controller settings — no writes or motion.")
         self.schedule("open",self.open_readonly)
@@ -475,7 +546,13 @@ class NativeDashboard:
                 if attempt<2:time.sleep(.15)
         raise error
     def available(self):
-        return self.pending_action is None and (self.future is None or self.kind=="poll") and not self.disable_pending and not self.close_pending and not self.hold_stop_pending
+        return self.follow is None and self.pending_action is None and (self.future is None or self.kind=="poll") and not self.disable_pending and not self.close_pending and not self.hold_stop_pending
+    def write_lock_reason(self):
+        if self.live is None:return ""
+        stage=native.startup_diagnostic(self.live["data"][39])
+        if stage:return stage+". UART diagnostics are available."
+        if self.live.get("storage"):return "Controller storage fault. Diagnostics and Disable remain available."
+        return ""
     def ready(self,require_protection=True):
         if self.live is None or not self.live.get("verified") or self.cal_busy or not self.available():return False
         d=self.live["data"]
@@ -497,13 +574,14 @@ class NativeDashboard:
         negative,positive=self.direction_labels()
         a.dashboard_reverse.configure(text=negative);a.dashboard_forward.configure(text=positive)
         online=self.live is not None and self.available()
-        disabled=online and self.live.get("verified") and not self.cal_busy and self.live["inhibit"]==1 and not d[24] and not d[25] and (not self.live.get("extension") or self.live["extension"]["gates"]==0)
+        write_locked=self.write_lock_reason()
+        disabled=online and not write_locked and self.live.get("verified") and not self.cal_busy and self.live["inhibit"]==1 and not d[24] and not d[25] and (not self.live.get("extension") or self.live["extension"]["gates"]==0)
         ready=self.ready()
         selected=self.selected_motion()
         calibrated=bool(d.get(35)==d.get(36)==d.get(37)==1 and d.get(34)==0)
         extended=bool(self.live and self.live.get("extension"))
         move=ready and calibrated and selected>=2 and d[0]==2 and d[24]==1 and d[25]==0 and d[31]==1 and self.live["owner"]==1 and not self.live["inhibit"] and (not extended or uart_hold_state(self.live,True))
-        switch_allowed=bool(online and self.live.get("verified") and not self.cal_busy)
+        switch_allowed=bool(online and not write_locked and self.live.get("verified") and not self.cal_busy)
         a.mode_picker.configure(values=MODE_LABELS,state="readonly" if switch_allowed else "disabled")
         # A failed/partial read is not proof that trajectory support is absent.
         # Retain the user\'s motion selection across link recovery; controls
@@ -518,6 +596,8 @@ class NativeDashboard:
             if not self.motion_selector.winfo_manager():self.motion_selector.pack(fill="x",pady=3,before=a.dashboard_stop.master)
             self.motion_picker.configure(values=MOTION_LABELS if extended else ("Increment","Absolute"),state="readonly" if online and not self.hold_active and not d.get(25) else "disabled")
         else:self.motion_selector.pack_forget()
+        self.follow_button.configure(text="Stop following" if self.follow else "Follow controller…",
+                                     state="normal" if self.follow or (online and not write_locked) else "disabled")
         a.apply_mode_button.configure(text="Apply mode",state="normal" if switch_allowed and min(selected,2)!=d[0] else "disabled")
         a.save_mode_button.configure(state="disabled")
         a.save_mode_button.pack_forget()
@@ -526,7 +606,9 @@ class NativeDashboard:
         released=verified and not self.live["inhibit"]
         edits=self.pages.pending_controller_edits() if disabled else ""
         can_hold=(ready or (d.get(0)==2 and self.ready(False))) and disabled and min(selected,2)==d[0] and (not selected or calibrated) and not edits
-        if released or self.cal_busy or (self.future is not None and self.kind in ("Enable","PID trial","Performance test","Calibration","Mode")):
+        if native.startup_diagnostic(d.get(39,0)):
+            a.dashboard_enable.configure(text="Enable",style="Enable.TButton",state="disabled")
+        elif released or self.cal_busy or (self.future is not None and self.kind in ("Enable","PID trial","Performance test","Calibration","Mode")):
             a.dashboard_enable.configure(text="Disable",style="Stop.TButton",state="normal" if self.client is not None and not self.close_pending and not self.disable_pending else "disabled")
         elif not verified and self.client is not None and self.cached is not None:
             a.dashboard_enable.configure(text="Disable",style="Stop.TButton",state="normal" if not self.close_pending and not self.disable_pending else "disabled")
@@ -554,6 +636,8 @@ class NativeDashboard:
         hints=("External STEP/DIR; native EN mode applies.","External STEP/DIR; native EN mode applies.","Click a direction to move by the selected increment.","Continuous rotation: click a direction to start; Stop motion retains holding torque. Disable removes output. Lease expiry disables output.","Press and hold a direction button; release to stop and hold position.","Experimental bounded raw torque request; not calibrated N·m. Direction buttons apply the demand.","Enter a target coordinate and click Absolute move. Set local zero first.")
         if self.client is None:hint="Connecting — select mode after readback."
         elif self.cal_busy:hint="Calibration in progress. Disable cancels the sweep."
+        elif write_locked:hint=write_locked
+        elif self.follow:hint="Following Controller {}. Stop motion ends following and retains healthy position hold.".format(self.follow.leader.app.controller_number)
         elif not self.available():hint="Controller busy — Disable remains available."
         elif not online or not self.live.get("verified"):hint="Control state unknown; use Diagnostics to inspect communication."
         elif not self.live["inhibit"] and not self.live["owner"]:hint="Monitoring only. Apply a mode to take control automatically, or Disable before editing settings."
@@ -569,19 +653,25 @@ class NativeDashboard:
         elif d[0]==2 and not d[25]:hint="UART enable readback incomplete; inspect controller status before motion."
         else:hint="Motor enabled. Apply a mode to switch with output inhibited; Disable before editing settings."
         if input_error:hint="Motion blocked: "+input_error+". "+hint
-        a.dashboard_hint.set(hint+" "+hints[selected])
+        a.dashboard_hint.set(hint if self.follow or write_locked else hint+" "+hints[selected])
         if not uart_visible and self.pages.planner.frame.winfo_manager():
             self.pages.planner.frame.pack_forget();self.pages.planner_button.configure(text="Motion planner")
         self.pages.native_motion_controls(visible_motion,extended,move and uart_visible)
         self.pages.controls(online,disabled,ready)
     def action(self,kind,fn,confirm=None,full=False):
         a=self.app
+        read_only=kind in ("Read settings","Diagnostic read")
         def admissible():
             return (self.client is not None and self.live is not None and
-                (self.live.get("verified") or kind in ("Diagnostic read","Read settings")) and
+                (read_only or self.live.get("verified") and not self.write_lock_reason()) and
                 not self.cal_busy and self.available() and (self.velocity is None or kind=="Mode"))
         if not admissible():
-            a.message.set("Controller busy, moving or link unknown. Disable remains available.");return False
+            a.message.set(self.write_lock_reason() or "Controller busy, moving or link unknown. Disable remains available.");return False
+        endpoint=getattr(self.client,"shared_endpoint",None)
+        if endpoint is not None and bus_maintenance(kind,self.live):
+            try:endpoint.check_exclusive()
+            except SharedUARTBusy as exc:
+                a.message.set(str(exc));return False
         if confirm and not messagebox.askyesno("Confirm "+kind,confirm,parent=a.root):return False
         # A modal confirmation may have allowed a fault or shutdown to
         # arrive. Recheck before queueing; native handlers recheck again.
@@ -595,9 +685,11 @@ class NativeDashboard:
     def run_action(self,kind,fn,full):
         self.cancel.clear()
         expected_uart=kind=="Enable" and bool(self.live and self.live["data"][0]==2)
-        if kind not in ("manual-read","Diagnostic read","Read settings") and not kind.startswith("Capture "):self.initial_read_only=False
+        if kind not in ("Mode","manual-read","Diagnostic read","Read settings") and not kind.startswith("Capture "):self.initial_read_only=False
         if kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Enable","Calibration","PID trial","Performance test"):self.auto_stop_sent=False
         def work():
+            if not self.cancel.is_set() and getattr(self.client,"shared_endpoint",None) is not None:
+                self.client.verify_shared_adapter()
             if self.cancel.is_set():raise SnapshotCancelled("Action cancelled before transmission")
             read_error=None
             try:value=fn(self.client)
@@ -634,6 +726,11 @@ class NativeDashboard:
             result["action_value"]=value
             if read_error:result["calibration_read_error"]=read_error
             return result
+        endpoint=getattr(self.client,"shared_endpoint",None)
+        if endpoint is not None and bus_maintenance(kind,self.live):
+            operation=work
+            def work():
+                with endpoint.exclusive():return operation()
         self.schedule(kind,work);self.controls();self.app.message.set(kind+" requested…")
     def diagnostic_read(self,request):
         # A failed normal snapshot must not hide the one tool which can
@@ -664,7 +761,11 @@ class NativeDashboard:
             # Validate all destination values and the saved-file baseline
             # before releasing torque or writing anything to the controller.
             from . import mode_profiles as mode_profiles
-            mode_profiles.preflight(mode,profiles,location,self.cancel)
+            try:
+                mode_profiles.preflight(mode,profiles,location,self.cancel)
+            except (OSError,ValueError) as exc:
+                raise ModePreflightError(str(exc)) from exc
+            self.initial_read_only=False
             c.stop_disable()
             shutdown=confirm_shutdown(c,read_snapshot(c,cancel=self.cancel))
             if not shutdown.get("verified") or shutdown.get("owner")!=1:
@@ -689,16 +790,18 @@ class NativeDashboard:
                 if self.cancel.is_set():raise SnapshotCancelled("Mode hold cancelled")
                 return switched,"UART selected; hold unavailable, output inhibited: "+str(exc)
             return switched,("UART selected; stationary position hold confirmed." if uart_hold_state(final,True) else "UART selected; armed and waiting for physical EN input.")
-        if self.action("Mode",work,full=True):
-            self.velocity=None;self.hold_active=False
+        self.action("Mode",work,full=True)
     def sync_transport(self):
         c=self.client
-        if c is None:return
+        if c is None or getattr(c,"shared_endpoint",None) is not None:return
         baud,address=c.port.baudrate,c.address
         self.app.native_baud.set(str(baud));self.app.native_address.set("{:02X}".format(address))
         self.opener=lambda port:open_controller(port,baud,address)
         self.pages.transport_baud.set(str(baud));self.pages.transport_address.set("{:02X}".format(address))
     def change_transport(self,baud,address):
+        if getattr(self.client,"shared_endpoint",None) is not None:
+            self.app.message.set("Set baud and address from the controller menu or connect it individually to make this change.")
+            return
         self.action("UART transport",lambda c:c.change_transport(baud,address,self.cancel),
                     "Change the controller's stored UART setting while output is inhibited? Studio will reconnect at the requested setting. If communication is lost, check the OLED and reconnect manually.",True)
     def toggle_motor(self):
@@ -789,15 +892,109 @@ class NativeDashboard:
             return 'break'
         if self.app.mode_choice.get()==MODE_LABELS[2] and self.motion_choice.get()=="Hold-to-jog":return 'break'
         return None
+
+    def choose_follow_leader(self):
+        if self.follow:
+            self.end_follow("Stopped by operator")
+            return
+        if self.follow_dialog is not None and self.follow_dialog.winfo_exists():
+            self.follow_dialog.lift()
+            return
+        app=self.app
+        candidates=[window.native for window in app.controller_windows.sessions.values()
+                    if window.native is not None and window.native.live is not None and
+                    self.follow_source_available(window.native)]
+        if not candidates:
+            app.message.set("No independent leader is ready. Check the other controller's connection and current operation.")
+            return
+        win=self.follow_dialog=tk.Toplevel(app.root)
+        win.title("Controller {} follows…".format(app.controller_number));win.transient(app.root)
+        frame=ttk.Frame(win,padding=12);frame.pack(fill="both",expand=True)
+        ttk.Label(frame,text="Leader controller").pack(anchor="w")
+        names=["Controller {} · {} / {}".format(leader.app.controller_number,leader.device,leader.app.native_address.get()) for leader in candidates]
+        picker=ttk.Combobox(frame,state="readonly",values=names,width=36)
+        picker.current(0);picker.pack(fill="x",pady=4)
+        reverse=tk.BooleanVar(master=win,value=False)
+        ttk.Checkbutton(frame,text="Reverse following direction",variable=reverse).pack(anchor="w")
+        note=tk.StringVar(master=win,value="This uses motion from the current shaft positions, at 1 pulse per tick and up to 5° per correction. Following ends on feedback loss or more than 45° of lag.")
+        ttk.Label(frame,textvariable=note,wraplength=370,justify="left").pack(anchor="w",pady=8)
+        def engage():
+            if self.begin_follow(candidates[picker.current()],reverse.get()):win.destroy()
+            else:note.set(app.message.get())
+        ttk.Button(frame,text="Start following",command=engage).pack(side="left")
+        ttk.Button(frame,text="Cancel",command=win.destroy).pack(side="right")
+
+    def follow_source_available(self,leader):
+        return (leader is not self and leader.app.native is leader and leader.app.controller_windows is self.app.controller_windows
+                and leader.follow is None and not leader.close_pending and not leader.disable_pending
+                and not (leader.future is not None and leader.kind in ("disable","Mode","Calibration","Restore calibration")))
+
+    def begin_follow(self,leader,reverse=False):
+        if self.app.native is not self or not self.available() or self.hold_active or self.velocity is not None:
+            self.app.message.set("Wait for the follower to finish its current operation.")
+            return False
+        if not self.follow_source_available(leader):
+            self.app.message.set("Select a connected leader that is operating independently.")
+            return False
+        try:
+            position=PositionFollow(leader.live,self.live,reverse,time.monotonic())
+            _,profile=self.pages.motion_values()
+        except ValueError as exc:
+            self.app.message.set(str(exc));return False
+        self.follow=FollowLink(leader,leader.follow_generation,position,profile)
+        self.initial_read_only=False;self.follow_stop_reason=""
+        self.app.message.set("Following Controller {} from the current shaft positions.".format(leader.app.controller_number))
+        self.controls()
+        return True
+
+    def end_follow(self,reason,stop=True):
+        link=self.follow
+        if link is None:return
+        self.follow=None
+        if not stop:return
+        message="Following ended. "+reason.rstrip(".")+"."
+        known_standalone=self.live is not None and self.live.get("owner")==0
+        if not known_standalone and (link.position.pending is not None or (self.live and self.live["data"].get(25))):
+            self.follow_stop_reason=message
+            self.cancel.set();self.poll_cancel.set();self.hold_stop_pending=True
+        self.app.message.set(message)
+        self.controls()
+
+    def advance_follow(self):
+        link=self.follow
+        if link is None:return
+        leader=link.leader
+        if not self.follow_source_available(leader) or leader.follow_generation!=link.generation:
+            self.end_follow("Leader disconnected or changed state")
+            return
+        now=time.monotonic()
+        try:correction=link.position.correction(leader.live,self.live,now)
+        except ValueError as exc:
+            self.end_follow(str(exc));return
+        if correction is None or self.future is not None:return
+        self.cancel.clear();self.auto_stop_sent=False
+        link.position.dispatched(correction,now)
+        client=self.client
+        def work():
+            if getattr(client,"shared_endpoint",None) is not None:
+                client.verify_shared_adapter()
+            link.position.send(client,correction,link.profile,self.cancel)
+            return read_snapshot(client,cancel=self.cancel,monitor=True)
+        self.schedule("Follow move",work)
+
     def can_stop_motion(self):
         if self.client is None or self.disable_pending or self.close_pending or self.hold_stop_pending:return False
+        if self.follow:return True
         live=self.live
-        if not live or not live.get("verified") or live.get("owner")!=1 or live["data"][0]!=2:return False
+        if not live or not live.get("verified") or live.get("owner")!=1 or live["data"][0]!=2 or self.write_lock_reason():return False
         return bool(self.hold_active or self.velocity is not None or live["data"][25] or
             (self.future is not None and self.kind in ("Move","Absolute progress","Velocity","Hold jog","Raw torque")) or
             (self.pending_action and self.pending_action[0] in ("Move","Velocity","Hold jog","Raw torque")))
     def stop_motion(self):
         if not self.can_stop_motion():return
+        if self.follow:
+            self.end_follow("Stopped by operator")
+            return
         self.hold_active=False;self.velocity=None;self.hold_stop_pending=True
         self.cancel.set();self.poll_cancel.set()
         self.pending_action=None
@@ -861,6 +1058,7 @@ class NativeDashboard:
         self.lost_stationary_hold=False
         a=self.app
         if result.get('cal_busy'):
+            if not self.cal_busy:self.follow_generation+=1
             self.pages.invalidate_trial('Calibration changed the reference')
             self.timing.clear();self.pages.planner.clear_confirmed_timing()
             self.vector_history.clear();self.vector_frozen=[]
@@ -875,6 +1073,7 @@ class NativeDashboard:
                 a.workspace_status.set("Calibrating: {}/400".format(ext["cal_progress"]))
                 a.setup_detail.set('Sweep {}/400; gate bits {}. Disable cancels before commit; independent stop remains essential.'.format(ext['cal_progress'],ext['gates']))
             self.pages.encoder_info.set("Encoder readings suspended during calibration.")
+            self.pages.stale_diagnostics("Readback paused during calibration.")
             self.pages.cal_info.set(a.setup_detail.get());self.pages.cal_progress.set(ext['cal_progress']);self.controls();self.units();self.graph();return
         was_cal=self.cal_busy;self.cal_busy=False
         data=result["data"]
@@ -886,6 +1085,7 @@ class NativeDashboard:
             self.last_monitor_stamp=now
         else:self.last_monitor_stamp=None;self.monitor_period=None
         previous_mode=self.cached["data"][0] if self.cached else None
+        previous_startup=bool(self.cached and native.startup_diagnostic(self.cached["data"][39]))
         previous_drive=self.cached["data"][24] if self.cached else None
         previous_owner=self.cached.get("owner") if self.cached else None
         previously_moving=bool(self.kind=="poll" and (self.velocity is not None or (self.cached and self.cached["data"].get(25))))
@@ -901,7 +1101,7 @@ class NativeDashboard:
         direction_changed=bool(self.cached and result.get("direction_capable") and self.cached["data"].get(5)!=data.get(5))
         self.full.update(data);self.live=result;self.cached=result
         # Retain only rendered error lines across sessions, never live control data.
-        a.last_native_errors=tuple(native_error_lines(result))
+        a.last_native_errors=("Readback from {} at {}".format(self.device,native_readback_time(result)),*native_error_lines(result))
         if direction_changed:
             self.target=None;self.previous=None
             self.history.clear();self.frozen=[];self.vector_history.clear();self.vector_frozen=[];a.graph_paused.set(False)
@@ -951,13 +1151,14 @@ class NativeDashboard:
         if self.first or changed or self.kind=="Mode" and min(selected,2)!=data[0]:
             a.mode_choice.set(MODE_LABELS[data[0]])
         if len(data)==len(FIELDS):self.first=False
+        elif previous_startup and not native.startup_diagnostic(data[39]):self.first=True
         a.active_mode.set("Controller mode: "+MODE_LABELS[data[0]])
         faults=[]
         if data[26]:faults.append("Stall")
         if data[34]:faults.append("Encoder status "+str(data[34]))
         if result["calibration"]:faults.append("Calibration failed")
         if result["storage"]:faults.append("Flash/storage fault")
-        if data[39]:faults.append("Startup state "+str(data[39]))
+        if data[39]:faults.append(native.startup_diagnostic(data[39]) or "Startup state "+str(data[39]))
         a.setup_state.set(" / ".join(faults) if faults else "Output "+("enabled" if data[24] else "disabled (readback)"))
         a.setup_detail.set("PC inhibit: {} | Protection: {} | Stored OPEN Ma: {}".format("unknown" if result["inhibit"] is None else "active" if result["inhibit"] else "released","on" if data[7] else "off",str(data[4])+" raw" if data[4] is not None else "unavailable"))
         a.telemetry_text.set("Encoder status {} | LUT {} / {} / {} | ADC raw {} / {}".format(data[34],data[35],data[36],data[37],show(42,data[42]),show(43,data[43]))+(" | Monitor {:.1f} Hz".format(1/self.monitor_period) if self.monitor_period else "")+(" | {:.0f} ms read".format(1000*result["acquisition_seconds"]) if "acquisition_seconds" in result else "")+(" | Fast telemetry" if result.get("packed_monitor") else ""))
@@ -973,8 +1174,15 @@ class NativeDashboard:
         a.workspace_status.set(state)
         a.status_text.set(a.setup_state.get()+"\n"+a.setup_detail.get()+"\n"+a.telemetry_text.get())
         if self.kind=="Move":
-            angle,count,self.target=result["action_value"]
-            a.message.set("Native move accepted: "+str(count)+" pulses; physical position still monitored." if count else "Requested target is within native pulse resolution; no movement command sent.")
+            value=result["action_value"]
+            if isinstance(value,AbsoluteMoveResult):
+                self.target=value.target
+                if value.settled is None:a.message.set("Requested target is within native pulse resolution; no movement command sent.")
+                elif value.settled:a.message.set("Absolute target reached within tolerance (encoder readback).")
+                else:a.message.set("Absolute move finished outside the settling tolerance. Check the position and following error.")
+            else:
+                _,count,self.target=value
+                a.message.set("Native move accepted: "+str(count)+" pulses; physical position still monitored." if count else "Requested target is within native pulse resolution; no movement command sent.")
         elif self.kind in ("Hold jog","Jog","Velocity","Raw torque"):self.target=None
         sample=result["sample"];self.position=None;self.speed=None
         if data[0] and (data[34] or not all(data[i]==1 for i in (35,36,37)) or result["calibration"] or result["storage"]):
@@ -1028,6 +1236,8 @@ class NativeDashboard:
         baud=getattr(getattr(self.client,"port",None),"baudrate",0)
         self.next_poll=time.monotonic()+monitor_gap(baud,result.get("acquisition_seconds",0),bool(self.velocity or active))
     def unknown(self,exc):
+        self.follow_generation+=1
+        self.end_follow("Follower link unknown",stop=False)
         # A read-only link loss after verified stationary Hold is distinct
         # from uncertainty after a write, active motion or a requested stop.
         self.lost_stationary_hold=bool(self.kind=="poll" and not self.disable_pending and not self.hold_stop_pending and not self.pending_action and not self.cal_busy and self.velocity is None and not self.hold_active and (self.lost_stationary_hold or disconnect_hold_ready(self.live)))
@@ -1056,6 +1266,7 @@ class NativeDashboard:
         a.setup_detail.set("Use independent stop if necessary. "+str(exc))
         a.telemetry_text.set("No valid current snapshot.")
         self.pages.encoder_info.set("Encoder feedback unavailable — link unknown.")
+        self.pages.stale_diagnostics("Serial link unknown.")
         a.workspace_status.set("LINK UNKNOWN")
         a.status_text.set(a.setup_state.get()+"\n"+a.setup_detail.get()+"\n"+a.telemetry_text.get())
         a.message.set(connection_hint(str(exc))+" "+str(exc)+" — Open Diagnostics → Copy active errors for details.")
@@ -1063,12 +1274,18 @@ class NativeDashboard:
     def request_motion_inhibit(self):
         # Only one automatic attempt per active episode. An explicit STOP
         # remains available even if the automatic attempt was unconfirmed.
+        self.end_follow("Follower output inhibited",stop=False)
+        self.follow_stop_reason=""
         self.velocity=None;self.cancel.set();self.hold_active=False;self.hold_stop_pending=False
         if not self.auto_stop_sent:
             self.auto_stop_sent=True;self.disable_pending=True
     def disable(self):
         if self.client is None or self.close_pending:
             self.app.message.set("No active controller serial session. Use independent hardware stop.");return
+        if self.live and native.startup_diagnostic(self.live["data"][39]):
+            self.app.message.set("Startup accepts diagnostic reads. Use independent power cutoff for an immediate stop.");return
+        self.end_follow("Follower disabled",stop=False)
+        self.follow_stop_reason=""
         self.initial_read_only=False;self.lost_stationary_hold=False
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
         self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.disable_pending=True
@@ -1143,6 +1360,7 @@ class NativeDashboard:
             self.app.message.set("Controller state changed during confirmation. Retry disconnect to verify shutdown.")
             return
         self.cancel.set();self.poll_cancel.set();self.pending_action=None
+        self.end_follow("Follower disconnected",stop=False)
         self.velocity=None;self.hold_active=False;self.hold_stop_pending=False;self.exit_app=exit_app;self.close_pending=True;self.reopen=False;self.close_hold_pending=preserve_hold
         self.app.connect_button.configure(text="Closing…",state="disabled")
         self.app.message.set("Closing serial connection…")
@@ -1163,9 +1381,10 @@ class NativeDashboard:
             finally:self.kind="Move"
             self.controls()
         if self.future is not None:
-            if not self.future.done():return
+            if not self.future.done():
+                self.advance_follow();return
             f=self.future;kind=self.kind;self.future=None
-            if kind!="poll":
+            if kind not in ("poll","Follow move"):
                 self.app.operation_bar.stop();self.app.operation_bar.pack_forget();self.app.operation_label.pack_forget()
             try:
                 result=f.result()
@@ -1181,6 +1400,7 @@ class NativeDashboard:
                     self.next_poll=time.monotonic()+.1
                 else:
                     if kind=="UART transport":self.sync_transport()
+                    if kind=="Mode":self.velocity=None;self.hold_active=False
                     self.render(result)
                 if kind=="open":
                     self.app.last_native_attempt="{} / {} baud / address {} — {}".format(self.device,self.app.native_baud.get(),self.app.native_address.get(),"connected" if result.get("verified") else "connected; read-only status")
@@ -1188,7 +1408,10 @@ class NativeDashboard:
                 if kind=="disable":self.app.message.set("Output inhibit confirmed by native readback.")
                 elif kind=="Hold release":
                     reason=result.get("hold_release_disabled")
-                    self.app.message.set("Normal release unavailable; output disabled: "+reason if reason else "Motion stopped; position loop enabled (controller readback).")
+                    if result.get("hold_release_standalone"):message="Controller returned to standalone control."
+                    else:message="Normal release unavailable; output disabled: "+reason if reason else "Motion stopped; position loop enabled (controller readback)."
+                    self.app.message.set((self.follow_stop_reason+" " if self.follow_stop_reason else "")+message)
+                    self.follow_stop_reason=""
                 elif kind=="Diagnostic read":self.app.message.set(result["action_value"])
                 elif kind in ("Read knots","Restore calibration") and result.get("calibration_read_error"):self.app.message.set(result["calibration_read_error"])
                 elif kind=="Restore calibration":self.app.message.set("Calibration restored and all 200 committed records verified; motor disabled.")
@@ -1196,10 +1419,21 @@ class NativeDashboard:
                 elif kind=="Mode" and result.get("mode_hold_note"):self.app.message.set(result["mode_hold_note"])
                 elif kind=="Enable" and result.get("enable_hold_note"):self.app.message.set(result["enable_hold_note"])
                 elif kind=="Enable" and not result.get("action_value"):self.app.message.set("UART armed; waiting for physical EN input." if uart_waiting_for_en(result) else "PC inhibit released; motor not enabled. Check native EN input and drive status.")
-                elif kind not in ("open","poll","Move","manual-read","Review PID gains") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
+                elif kind not in ("open","poll","Move","Follow move","manual-read","Review PID gains") and not kind.startswith("Capture "):self.app.message.set(kind+" completed; native readback refreshed.")
+            except ModePreflightError as exc:
+                self.app.message.set("Mode change blocked: "+str(exc))
+                self.next_poll=0
+                self.controls()
+            except SharedUARTBusy as exc:
+                self.app.message.set(str(exc))
+                self.next_poll=0
+                self.controls()
             except (SnapshotCancelled,native.MotionCancelled) as exc:
                 expected_stop=self.hold_stop_pending or self.disable_pending or self.close_pending
-                if not expected_stop and (kind!="poll" or not self.pending_action):
+                if kind=="Follow move" and isinstance(exc,native.MotionCancelled) and self.follow is not None:
+                    self.follow.position.pending=None  # Admission ended before sending the increment.
+                    self.end_follow("Encoder feedback expired before transmission")
+                elif not expected_stop and (kind!="poll" or not self.pending_action):
                     self.unknown(exc)
             except Exception as exc:
                 # A write acknowledgement may be lost after motion starts.
@@ -1212,7 +1446,8 @@ class NativeDashboard:
                 # An owned active motion or calibration gets one inhibit,
                 # never a retransmitted move or a standalone stop.
                 cached_active=bool(self.live and self.live.get("data",{}).get(25))
-                motion_failed=(kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Mode","Enable","Calibration","PID trial","Performance test") or
+                motion_failed=(kind in ("Hold jog","Velocity","Jog","Raw torque","Move","Follow move","Mode","Enable","Calibration","PID trial","Performance test") or
+                               bool(self.follow and self.follow.position.pending is not None) or
                                self.velocity is not None or cached_active or (self.cal_busy and self.failures==0))
                 if kind in ("disable","Hold release"):motion_failed=False # release worker already attempted verified Disable
                 if kind=="UART transport":self.sync_transport()
@@ -1290,8 +1525,13 @@ class NativeDashboard:
         if self.client is None:return
         if self.hold_stop_pending:
             self.hold_stop_pending=False;self.pending_action=None
+            ending_follow=bool(self.follow_stop_reason)
             def stop_hold():
                 try:
+                    if ending_follow and self.client.exchange(0x8d,[0xfb],4)==0:
+                        result=read_snapshot(self.client)
+                        result["hold_release_standalone"]=True
+                        return result
                     native.stop_hold(self.client)
                     result=read_snapshot(self.client)
                     if not uart_hold_state(result,True):
@@ -1306,9 +1546,12 @@ class NativeDashboard:
             self.schedule("Hold release",stop_hold);self.controls();return
         if self.pending_action is not None:
             kind,fn,full=self.pending_action;self.pending_action=None
-            if self.cal_busy or (kind!="manual-read" and (self.live is None or (not self.live.get("verified") and kind not in ("Read settings","Diagnostic read")))):
+            if self.cal_busy or (kind!="manual-read" and (self.live is None or
+                    (kind not in ("Read settings","Diagnostic read") and (not self.live.get("verified") or self.write_lock_reason())))):
                 self.app.message.set(kind+" cancelled: controller state changed.");self.controls();return
             self.run_action(kind,fn,full);return
+        self.advance_follow()
+        if self.future is not None or self.hold_stop_pending:return
         if self.pages.stall_recovery.get()=="Clear isolated stall once" and not self.recovery_attempted and stall_recovery_ready(self.live) and self.available():
             self.recovery_attempted=True
             def recover(c):
@@ -1330,11 +1573,18 @@ class NativeDashboard:
             progress_cache=None if refresh_settings or full or not self.live else self.live.get("extension")
             if refresh_settings:self.settings_poll_at=time.monotonic()+1.0
             def poll():
-                if velocity is not None:native.renew(self.client,*velocity,self.cancel)
+                if velocity is not None:
+                    client=self.client
+                    if getattr(client,"shared_endpoint",None) is not None:
+                        client.serial_priority=LEASE
+                        try:native.renew(client,*velocity,self.cancel)
+                        finally:client.serial_priority=NORMAL
+                    else:native.renew(client,*velocity,self.cancel)
                 return read_snapshot(self.client,full=full,cancel=self.poll_cancel,settings_cache=settings_cache,monitor=True,progress_cache=progress_cache)
             self.schedule("poll",poll)
     def finish(self):
         a=self.app
+        if self.follow_dialog is not None and self.follow_dialog.winfo_exists():self.follow_dialog.destroy()
         # The serial close has completed on the worker. Exit directly;
         # rebuilding the disconnected dashboard is unnecessary on exit and
         # can run widget callbacks after their native controls are destroyed.
@@ -1347,7 +1597,7 @@ class NativeDashboard:
         try:a.save_ui_preferences()
         except OSError as exc:a.message.set("Preferences not saved: "+str(exc))
         a.graph.unbind("<Motion>");a.graph.unbind("<Leave>")
-        a.dashboard_stop.configure(command=a.disable);self.pages.close();a.native=None
+        a.dashboard_stop.configure(command=a.disable,style="Stop.TButton");self.pages.close();a.native=None
         a.mode_picker.configure(values=__import__("studio.presentation",fromlist=["MODE_LABELS"]).MODE_LABELS)
         a.apply_mode_button.configure(text="Apply mode")
         a.save_mode_button.pack(side="left",padx=4,after=a.apply_mode_button)
@@ -1435,7 +1685,7 @@ class NativeDashboard:
                           "", "Last 40 raw traffic records:", "\n".join(self.client.traffic_text(True).splitlines()[-40:])))
         report="\n".join(lines)
         if save:
-            path=filedialog.asksaveasfilename(defaultextension=".txt",initialfile="OpenSERVO42C-report.txt",filetypes=[("Text","*.txt")])
+            path=filedialog.asksaveasfilename(parent=a.root,defaultextension=".txt",initialfile="OpenSERVO42C-report.txt",filetypes=[("Text","*.txt")])
             if path:
                 try:
                     with open(path,"w",encoding="utf-8") as f:f.write(report+"\n")
@@ -1444,7 +1694,7 @@ class NativeDashboard:
         else:a.root.clipboard_clear();a.root.clipboard_append(report)
         a.message.set("Cached native controller report "+("saved." if save else "copied."))
     def export(self):
-        path=filedialog.asksaveasfilename(defaultextension=".csv",filetypes=[("CSV","*.csv")])
+        path=filedialog.asksaveasfilename(parent=self.app.root,defaultextension=".csv",filetypes=[("CSV","*.csv")])
         if path:
             try:
                 with open(path,"w",newline="",encoding="utf-8") as f:
@@ -1458,8 +1708,10 @@ def connection_hint(error):
         return "Cannot open serial port. Check the selected COM port and close other serial applications."
     if "checksum" in detail or "echo mismatch" in detail:
         return "Serial data corrupt or echoed incorrectly. Check baud, common ground, TX/RX and adapter signal levels."
+    if "does not support shared adapter mode" in detail:
+        return "Shared adapter connection blocked."
     if "reply address" in detail or "mode/address" in detail:
-        return "Unexpected controller address or reply. Match the OLED UART address and use one controller on the link."
+        return "Unexpected controller address or reply. Verify the OLED UART address and check for duplicate addresses on a shared port."
     if "no bytes" in detail or "timeout" in detail or "reply bytes" in detail:
         return "Controller reply missing or incomplete. Check power, completed startup/calibration, UART baud/address and wiring."
     return "Controller request failed: "+error+". No command automatically retried."

@@ -396,10 +396,30 @@ def apply(root):
    if a==0x40000808:return 6
    if a==0x4000080c:return 4  # nonzero encoder status, no fault bit
    return super().read(a,n)
- image=bytearray(flash)
- image[0x7c00:0x7e00]=bytes([255])*512
- put(image,0x7f94,1,2);put(image,0x7f96,1,2)
- for i in range(200):put(image,0x7e00+2*i,(i*16384//200)&16383,2)
+ def factory_calibration_values(knots):
+  # Independently evaluate the factory's first matching interval and its
+  # quotient. The loader instead checks the quotient by its remainder.
+  values=[None]*16384;minimum=min(knots)
+  for i,(a,b) in enumerate(zip(knots,knots[1:]+knots[:1])):
+   if abs(a-b)>8192:
+    if a<b:a+=16384
+    else:b+=16384
+   y0=(i*8192+12)//25;y1=((i+1)*8192+12)//25;dx=b-a
+   for x in range(min(a,b),max(a,b)+1):
+    raw=x&16383
+    if raw+(16384 if raw<minimum else 0)==x and values[raw] is None:
+     values[raw]=(((y1-y0)*(x-a)+(dx>>1))//dx+y0)&65535
+  assert None not in values
+  return values
+ def calibration_fixture(image,knots):
+  for i,knot in enumerate(knots):put(image,0x7e00+2*i,knot,2)
+  put(image,0x7f90,max(knots),2);put(image,0x7f92,min(knots),2)
+  put(image,0x7f94,1,2);put(image,0x7f96,1,2)
+  for i,value in enumerate(factory_calibration_values(knots)):put(image,0x8000+2*i,value,2)
+ configured=settings_board(0,0)
+ assert setting_packet(configured,0x85,[2])==1
+ image=bytearray(configured.flash)
+ calibration_fixture(image,[i*16384//200 for i in range(200)])
  board=ModeBoard(image,ins,bytearray(8192),{0x4000580c:0x401,0x40000004:1})
  board.execute(addr('initialize_factory_data'))
  board.execute(addr('load_or_initialize_settings'))
